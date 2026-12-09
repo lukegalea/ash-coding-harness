@@ -49,7 +49,7 @@ RUN curl -fsSL -o /usr/local/bin/omp \
         "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/omp-linux-x64" \
     && echo "${OMP_SHA256}  /usr/local/bin/omp" | sha256sum -c - \
     && chmod +x /usr/local/bin/omp
-# The ash-local bench profile — verbatim copy of the 153 daily driver's
+# The ash-local bench profile — a local machine's daily driver
 # models.yml/config.yml (auth: none throughout, no secrets), committed so the
 # bench is reproducible.
 COPY harness/priv/bench/omp-profile/ /root/.omp/profiles/ash-local/agent/

@@ -13,11 +13,22 @@ defmodule Harness.Mission.DoneCondition do
     * `changes`: the files the run changed, since the workspace's base;
     * `tree`: the worktree's HEAD.
 
+  Each check is stamped with its environment, and with HEAD when the worktree
+  had no uncommitted change, and the stamped checks are recorded on the run's
+  trace (`Harness.Mission.Evidence`), so the run can later be read as evidence.
+  A harness check is never attested to a release: it ran in the worktree, not in
+  a CI run.
+
   A run with no workspace adds nothing, so a criterion that reads checks or
   changes is `unknown` and the run waits on a person: unknown never passes.
 
   The self-check turn lists the criteria's wording
-  (`Harness.Mission.Catalogue.self_check_prompt/1`). No journeys yet.
+  (`Harness.Mission.Catalogue.self_check_prompt/1`).
+
+  Journeys (stage 2, `Harness.Mission.Journeys`): the criteria that name a journey
+  are taken out of the staged check's criteria and decided in its journeys stage,
+  with the journeys the run's change touches; neither reaches the judge. An
+  application that declares no journeys pays nothing for the stage.
 
   A judged criterion (one with no deterministic observation) goes to
   `Harness.Mission.Judge`, over the evidence the observed stage already gathered
@@ -27,13 +38,42 @@ defmodule Harness.Mission.DoneCondition do
 
   use AshAgent.Mission.DoneCondition
 
-  alias Harness.Mission.{Catalogue, Checks}
+  alias AshAgent.Mission.DoneCondition, as: Staged
+  alias Harness.Mission.{Catalogue, Checks, Journeys, Evidence}
+
+  # Journey criteria are the journeys stage's: the staged check sees the others (a
+  # criterion with no `"observe"` would otherwise reach the judged stage).
+  @impl true
+  def check(run, mission, output, opts) do
+    criteria = Enum.map(mission.criteria || [], &stringify/1)
+    {journeys, others} = Enum.split_with(criteria, &AshJourneys.Criterion.journey?/1)
+
+    Staged.staged(
+      __MODULE__,
+      run,
+      %{mission | criteria: others},
+      output,
+      Keyword.put(opts, :journey_criteria, journeys)
+    )
+  end
+
+  @impl true
+  def journeys(run, _mission, _observed, opts) do
+    worktree =
+      case workspace(run) do
+        %{path: path} -> path
+        nil -> nil
+      end
+
+    {:ok, Journeys.entries(opts[:journey_criteria] || [], worktree)}
+  end
 
   @impl true
   def self_check_prompt(_run, mission), do: Catalogue.self_check_prompt(mission.criteria || [])
 
   @impl true
-  def judge(criterion, run, _mission, opts), do: Harness.Mission.Judge.verdict(criterion, run, opts)
+  def judge(criterion, run, _mission, opts),
+    do: Harness.Mission.Judge.verdict(criterion, run, opts)
 
   # Slack for the git reads and the verdict around the checks.
   @lease_margin_ms 60_000
@@ -62,11 +102,21 @@ defmodule Harness.Mission.DoneCondition do
 
       workspace ->
         specs = specs(mission)
+        # Read before the checks run: the code they run on is HEAD plus whatever
+        # is uncommitted at this moment.
+        clean? = Checks.clean?(workspace.path)
+        tree = Evidence.tree(Checks.tree(workspace.path), clean?)
+        checks = Evidence.stamp(runner().(workspace.path, specs))
+
+        # Recorded before the verdict uses it, so the run's trace holds what it
+        # was decided on (`Harness.Mission.Evidence`). A failed write loses only
+        # that record, never the verdict.
+        _ = Evidence.record(run, checks, tree)
 
         [
-          checks: runner().(workspace.path, specs),
+          checks: checks,
           changes: Checks.changes(workspace.path, workspace.base),
-          tree: Checks.tree(workspace.path)
+          tree: tree
         ]
         |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     end
@@ -97,4 +147,6 @@ defmodule Harness.Mission.DoneCondition do
   end
 
   defp workspace(_run), do: nil
+
+  defp stringify(%{} = map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
 end

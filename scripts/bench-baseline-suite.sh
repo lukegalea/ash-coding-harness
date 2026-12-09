@@ -72,7 +72,7 @@ for t in "${tickets[@]}"; do
   # A full suite run must leave the worktree exactly as the baseline was committed. A test that writes
   # under the project directory (ExUnit's `@tag :tmp_dir` makes harness/tmp/<Module>/<test>) leaves
   # untracked files outside the mission arm's footprint, so the done-check reads AC-scope as not met and
-  # the agent chases files it never made (rep 4, mission arm, 12-06: every ticket ran to the cap).
+  # the agent chases files it never made (mission arm: every ticket ran to the cap).
   leaked=$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null | head -8)
   n_u=$(printf '%s\n' "$u_failed" | grep -c . || true); n_h=$(printf '%s\n' "$h_failed" | grep -c . || true)
   if [ "$u_failed" = "$h_failed" ] && { [ "$t" != none ] || [ "$n_h" -eq 0 ]; } && { [ "$t" = none ] || [ "$n_h" -gt 0 ] || [ "$scripted" = 1 ]; }; then st=ok; else st=FAIL; fails=$((fails + 1)); fi

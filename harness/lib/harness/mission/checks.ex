@@ -312,6 +312,15 @@ defmodule Harness.Mission.Checks do
     end
   end
 
+  @doc """
+  Whether `worktree` has no uncommitted change (untracked files included), so
+  its HEAD names exactly the code in it. `false` when git cannot say.
+  """
+  @spec clean?(String.t()) :: boolean()
+  def clean?(worktree) do
+    match?({:ok, 0, ""}, sh(worktree, "git status --porcelain=v1 -uall"))
+  end
+
   @doc "The worktree's HEAD as `%{\"commit\", \"id\"}` (full SHAs), or `nil`."
   @spec tree(String.t()) :: map() | nil
   def tree(worktree) do
@@ -344,7 +353,8 @@ defmodule Harness.Mission.Checks do
 
   # `System.cmd` only (AGENTS.md): the cwd rides on `sh -c`, the cap on `timeout`.
   defp sh(cwd, command) do
-    full = "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
+    full =
+      "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
     case System.cmd("/bin/sh", ["-c", full], env: child_env()) do
       {_out, 124} -> :error

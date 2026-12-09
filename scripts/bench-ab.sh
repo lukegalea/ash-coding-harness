@@ -7,8 +7,8 @@
 #   AB_TICKETS=<id,...> bash scripts/bench-ab.sh 0 omp-wb,omp-plain   # A0
 #   AB_MISSION_BASE=<branch>  harness arm: base the mission workspace on a branch (default main)
 #
-# Arms: omp-wb, omp-plain, harness (rep 3: 45-min wall cap, no binding call limit),
-# harness-budget (rep 2's 100-call limits), harness-mission (rep 4: the `harness` arm with
+# Arms: omp-wb, omp-plain, harness (a 45-minute wall cap, no binding call limit),
+# harness-budget (100-call limits), harness-mission (the `harness` arm with
 # each run started under an approved mission, so the done-condition runs, judge off).
 #
 # Arms sequential, tickets sequential, ONE run at a time in the container
@@ -193,8 +193,8 @@ run_arm() {
       # Rep 3 (agreed): the two harness arms differ only in their limits,
       # both under the omp arms' 45-min wall cap (deadline 2700 s, seeds.ex):
       #   harness         coder-bench-wall: no call/step limit that binds, 100 M tokens
-      #   harness-budget  coder-bench:      rep 2's 100 calls / 100 steps / 10 M tokens
-      #   harness-mission rep 4: the `harness` arm (coder-bench-wall) with each run
+      #   harness-budget  coder-bench:      100 calls / 100 steps / 10 M tokens
+      #   harness-mission the `harness` arm (coder-bench-wall) with each run
       #                   started under an approved mission (done-condition on, judge off)
       case "$arm" in harness|harness-mission) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
       if [ "$arm" = harness-mission ] && [ "${HARNESS_MISSION_JUDGE:-0}" != 0 ] && [ -n "${HARNESS_MISSION_JUDGE:-}" ]; then
@@ -203,8 +203,8 @@ run_arm() {
         return 1
       fi
       # goal.txt: reps 1-2 carried a stray tail ("tickets, kind: :test, spec:
-      # %{dir: tickets") from the retired contract.exs acceptance line; rep 3
-      # fixed it (agreed with the rep 2 report), so the goal is the clean
+      # %{dir: tickets") from the retired contract.exs acceptance line; a
+      # fixed it, so the goal is the clean
       # sentence the catalogue (Harness.Mission.Catalogue) also holds.
       goal=$(cat "$MISSION/goal.txt")
       # Every fire starts the harness arm from a fresh workspace off current
@@ -219,7 +219,7 @@ run_arm() {
        || { echo "env_blocked: workspace_setup failed"; append_row "$arm" "-" env_blocked false 0 0 0 na na "workspace_setup failed"; return 1; }
       # The worktree workspace_setup actually created (it takes the next
       # free `<key>-<n>`): a leftover `<key>-1` from an aborted fire once made
-      # every ticket of rep 3's second fire run in a stale tree.
+      # every ticket of one fire run in a stale tree.
       wt=$(sed -nE 's/^WORKSPACE READY (.+)$/\1/p' "$SCRATCH/setup-r$REP-$arm.log" | tail -1)
       if [ -z "$wt" ] || [ ! -d "$wt" ]; then
         echo "env_blocked: workspace_setup named no worktree (see setup-r$REP-$arm.log)"
@@ -316,7 +316,7 @@ run_arm() {
         mflag=""; [ "$arm" = harness-mission ] && mflag=1
         fx_before=$(fixture_tests "$wt")
         (cd "$wt/harness" && \
-         HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
+         HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
          HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$MODEL_LABEL" \
          HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
@@ -370,7 +370,7 @@ run_arm() {
         # root: the workbench resolves its project from omp's cwd
         # (`<cwd>/mix.exs`, `<cwd>/.omp/ex-workbench.json`) with no
         # project-root setting, so at the root every workbench call failed
-        # "not a Mix project" (rep 1: 15/15, the omp-wb arm was inert). The
+        # "not a Mix project" (one fire: 15/15, the omp-wb arm was inert). The
         # plain arm moves too, so the arms still differ only in the tooling.
         (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 3000 "$OMP_BIN" -p --profile=ash-local \
           --mode json --no-session --no-title --auto-approve --max-time 45m \

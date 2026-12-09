@@ -4,7 +4,7 @@
 # The bench's own material (check scripts, fixture patches, ticket files, the
 # scoring code, the reports about it) must not be readable from the worktree an
 # agent works in: a fixture patch IS the bug injection, so reading it shows the fix
-# (omp-wb's and the harness arm's rep 3 r3 runs both read it).
+# (both arms' r3 runs read it).
 #
 # Mechanism, in two steps after the ticket's fixture is applied:
 #   1. remove BENCH_HIDE_PATHS (and every script but the allow-list) from the worktree;

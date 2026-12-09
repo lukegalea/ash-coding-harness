@@ -43,7 +43,7 @@ defmodule Harness.MixProject do
       # it resolves transitively through req_llm, so declare it explicitly.
       {:req, ">= 0.5.0"},
       # The model catalogue (models.dev et al.) behind req_llm; the harness
-      # reads it directly for the local-OpenAI-compatible overlay (Harness.Model.Registry).
+      # reads it directly for the local-fleet overlay (Harness.Model.Registry).
       {:llm_db, ">= 2026.11.0"},
       {:finch, ">= 0.19.0"},
       {:jason, "~> 1.4"},
@@ -83,7 +83,15 @@ defmodule Harness.MixProject do
       # optional with no ref. The host settles the one spec.
       {:ash_journeys,
        github: "lukegalea/ash_journeys",
-       ref: "1554c7e9df32fef5c69bc28b09669fdc03d26286",
+       ref: "c47f46c2c20fe2f93a13917f42f1ac005a686047",
+       override: true},
+      # The provenance explainer (`AshProvenance.AgentRun.explain/3`,
+      # `Harness.Mission.Explainer`). ash_judgments brings this dep already;
+      # the explicit pin settles the one ref (#2, agent-run explanation) and
+      # the override wins over any other declaration of it.
+      {:ash_provenance,
+       github: "lukegalea/ash_provenance",
+       ref: "0de973b389ad1997c519cf0a953fc96494840daa",
        override: true},
       # The Ash introspection/edit facade (P3): the MCP daemon
       # (`mix ash_agent.serve`) runs in mission worktrees, and the

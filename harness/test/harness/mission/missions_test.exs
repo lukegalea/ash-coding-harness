@@ -38,6 +38,18 @@ defmodule Harness.Mission.MissionsTest.ScriptedModel do
   end
 end
 
+defmodule Harness.Mission.MissionsTest.Producer do
+  @moduledoc "A mission evidence producer over the harness's decided runs (synthetic control id)."
+  use AshAcceptance.MissionEvidence,
+    mission: "m1-ash-bench/f1-note-priority",
+    controls: ["SYNTHETIC-CONTROL"],
+    ci_jobs: %{"compile" => "SYNTHETIC-CI", "test" => "SYNTHETIC-CI", "probe" => "SYNTHETIC-CI", "locator" => "SYNTHETIC-CI", "footprint" => "SYNTHETIC-CI"},
+    runs: {Harness.Mission.Evidence, :decided_runs, []}
+
+  def results_for(entries),
+    do: AshAcceptance.MissionEvidence.results(__mission_evidence__(), entries)
+end
+
 defmodule Harness.Mission.MissionsTest do
   @moduledoc """
   Runs under a goal-bound mission (`Harness.Execution.Mission`), stepped with a
@@ -77,7 +89,9 @@ defmodule Harness.Mission.MissionsTest do
     Application.put_env(
       :harness,
       Harness.AgentRuntime,
-      runtime |> Keyword.put(:req_llm, ScriptedModel) |> Keyword.put_new(:model, "openai:gpt-4o-mini")
+      runtime
+      |> Keyword.put(:req_llm, ScriptedModel)
+      |> Keyword.put_new(:model, "openai:gpt-4o-mini")
     )
 
     on_exit(fn ->
@@ -159,6 +173,39 @@ defmodule Harness.Mission.MissionsTest do
       assert %{verdict: %{"verdict" => "met"}} = reload(run)
     end
 
+    test "a journey criterion is decided in the journeys stage, never by the judge", ctx do
+      # The harness declares no journeys, so a goal naming one names nothing that
+      # could prove it: not_met, from the journeys stage, and a repair turn.
+      journey = %{
+        "id" => "SYNTHETIC-1/AC-journey",
+        "version" => 1,
+        "wording" => "The SYNTHETIC journey still proves it.",
+        "journey" => "synthetic_journey"
+      }
+
+      ScriptedModel.script!([
+        "SYNTHETIC: Harness.Daemons.Pool, from port 4100.",
+        "SYNTHETIC: Harness.Daemons.Pool, from port 4100.",
+        "SYNTHETIC: Harness.Daemons.Pool, from port 4100."
+      ])
+
+      run = ctx |> mission!([@locator, journey]) |> start!(ctx.key)
+
+      assert {:ok, :queued} = step(run)
+      assert {:ok, :queued} = step(run)
+
+      assert %{repair_count: 1, verdict: %{"verdict" => "not_met", "criteria" => criteria}} =
+               reload(run)
+
+      assert %{"verdict" => "met"} = Enum.find(criteria, &(&1["id"] == "SYNTHETIC-1/AC-answer"))
+
+      assert %{
+               "stage" => "journeys",
+               "verdict" => "not_met",
+               "reasons" => ["no journey synthetic_journey is declared"]
+             } = Enum.find(criteria, &(&1["id"] == "SYNTHETIC-1/AC-journey"))
+    end
+
     test "unknown waits for a person, who decides", ctx do
       # No workspace: the suite check cannot be run, so its criterion is
       # unknown and the verdict insufficient: never a pass.
@@ -179,9 +226,9 @@ defmodule Harness.Mission.MissionsTest do
 
       {:ok, decided} =
         waiting
-        |> Ash.Changeset.for_update(:decide, %{decision: :accept, note: "SYNTHETIC: checked by hand"},
-          actor: @owner
-        )
+        |> Ash.Changeset.for_update(
+          :decide,
+          %{decision: :accept, note: "SYNTHETIC: checked by hand"}, actor: @owner)
         |> Ash.update()
 
       assert decided.status == :completed
@@ -245,6 +292,23 @@ defmodule Harness.Mission.MissionsTest do
 
       assert %{"verdict" => "met", "criteria" => criteria} = reload(run).verdict
       assert Enum.all?(criteria, &(&1["verdict"] == "met"))
+
+      # The checks it was decided on are on its trace, stamped with the
+      # environment class; and no tree, since lib/new.ex was uncommitted when
+      # they ran, so no tree SHA names that code.
+      {:ok, decided} = Harness.Mission.Evidence.decided_runs("m1-ash-bench/f1-note-priority", [])
+
+      assert %{verdict: "met", run: agent_run} =
+               entry = Enum.find(decided, &(&1.run.id == run.id))
+
+      assert [%{"id" => "suite", "environment" => "test"} = check] = agent_run.checks
+      refute Map.has_key?(check, "ci")
+      assert agent_run.tree == nil
+
+      # A check the harness ran in the worktree is never attested to a release,
+      # so a mission evidence producer leaves the run out.
+      assert {:unattested, _} = AshAcceptance.AgentRun.Attestation.of(agent_run, check)
+      assert {:ok, []} = Harness.Mission.MissionsTest.Producer.results_for([entry])
     end
   end
 
@@ -258,8 +322,12 @@ defmodule Harness.Mission.MissionsTest do
     assert %{status: :approved, goal_item: "m1-ash-bench/l1-daemon-port-range"} = mission
     assert Approval.current?(mission)
     assert mission.agent_version_id == ctx.version.id
+
     assert Enum.map(mission.criteria, & &1["id"]) ==
-             ["m1-ash-bench/l1-daemon-port-range/AC-answer", "m1-ash-bench/l1-daemon-port-range/AC-read-only"]
+             [
+               "m1-ash-bench/l1-daemon-port-range/AC-answer",
+               "m1-ash-bench/l1-daemon-port-range/AC-read-only"
+             ]
   end
 
   # --- helpers ---------------------------------------------------------------
@@ -287,7 +355,10 @@ defmodule Harness.Mission.MissionsTest do
       )
 
     {:ok, published} =
-      Ash.update(draft, %{authority: %{"type" => "requester"}}, action: :apply_publish, actor: @owner)
+      Ash.update(draft, %{authority: %{"type" => "requester"}},
+        action: :apply_publish,
+        actor: @owner
+      )
 
     published
   end
@@ -321,7 +392,14 @@ defmodule Harness.Mission.MissionsTest do
     {:ok, run} =
       Ash.create(
         Run,
-        Map.merge(%{agent: key, input: "SYNTHETIC: which module allocates ports?", mission_id: mission.id}, attrs),
+        Map.merge(
+          %{
+            agent: key,
+            input: "SYNTHETIC: which module allocates ports?",
+            mission_id: mission.id
+          },
+          attrs
+        ),
         action: :start,
         actor: @owner
       )

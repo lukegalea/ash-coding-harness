@@ -14,6 +14,7 @@ defmodule Harness.Mission.Missions do
   """
 
   require Ash.Query
+  require Logger
 
   alias AshAgent.Mission.Approval
   alias Harness.Execution.{AgentVersion, Identity, Mission, Runner}
@@ -41,9 +42,16 @@ defmodule Harness.Mission.Missions do
   @doc """
   Start a run under `mission`. `attrs` go to the run's `start` (subject, run
   key, ...); the input defaults to the catalogue item's prompt.
+
+  When the subject is a workspace and the application declares journeys, the
+  worktree's semantic manifest is written first (`Harness.Mission.Journeys.record_before/1`),
+  so the done-condition can tell which journeys the change touches. If it cannot be
+  written the run still starts, and its touched journeys are unknown (a person decides).
   """
   @spec start(Ash.Resource.record(), map(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
   def start(mission, attrs \\ %{}, opts \\ []) do
+    record_before(attrs)
+
     input =
       Map.get_lazy(attrs, :input, fn ->
         case Catalogue.item(mission.goal_item) do
@@ -56,6 +64,21 @@ defmodule Harness.Mission.Missions do
     |> Map.merge(%{input: input, agent: mission.agent_key, mission_id: mission.id})
     |> Runner.start(opts)
   end
+
+  defp record_before(%{subject_type: type, subject_id: id})
+       when type in ["Harness.Mission.Workspace", "Elixir.Harness.Mission.Workspace"] and
+              is_binary(id) do
+    with true <- Harness.Mission.Journeys.declared?(),
+         {:ok, %{path: path}} when is_binary(path) <-
+           Ash.get(Harness.Mission.Workspace, id, authorize?: false),
+         {:error, reason} <- Harness.Mission.Journeys.record_before(path) do
+      Logger.warning("journeys: no manifest before the change in #{path}: #{reason}")
+    end
+
+    :ok
+  end
+
+  defp record_before(_attrs), do: :ok
 
   defp define(item, agent, version, opts, actor) do
     attrs =

@@ -22,6 +22,12 @@ defmodule Harness.Mission.Catalogue do
   honest run can meet, and runs that learned how the check reads the worktree hid their change
   from git to satisfy it (`Harness.Mission.Checks.changes/2` now defeats that).
 
+  Every criterion is decided by its facts: each observation is a deterministic
+  code kind over what the run recorded, so the done-condition never asks a judge
+  for one, and the bench and CI need none. This is what ash_acceptance's
+  `deterministic true` promises for a criterion declared in its DSL; an agent-run
+  criterion keeps the promise by construction (the catalogue test holds it).
+
   The checks behind `probe`/`test` are run by `Harness.Mission.Checks` outside
   the agent's tools (`checks/1` says how). The envelope keeps the old contract
   budgets: `tokens` → `max_prompt_tokens`, `steps` → `max_tool_calls`,

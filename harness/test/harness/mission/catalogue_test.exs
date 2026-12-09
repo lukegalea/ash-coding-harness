@@ -73,6 +73,23 @@ defmodule Harness.Mission.CatalogueTest do
     end
   end
 
+  test "every criterion is decided by its facts: none needs a judge or a journey" do
+    # The bench and CI run without a judge: every catalogue criterion is an
+    # agent-run criterion whose observations are deterministic code kinds (what
+    # ash_acceptance's `deterministic true` promises for a DSL criterion). No text
+    # observation combines `includes_all` with `excludes` (ash_acceptance#17).
+    for key <- Catalogue.keys(), {:ok, item} = Catalogue.item(key), c <- item.criteria do
+      observe = Criterion.normalize(c)["observe"]
+      assert is_list(observe) and observe != [], "#{key}: #{c["id"]} has no observation"
+      refute AshJourneys.Criterion.journey?(c), "#{key}: #{c["id"]} names a journey"
+
+      for o <- observe do
+        assert o["type"] in ~w(compile test probe locator footprint), "#{key}: #{inspect(o)}"
+        refute Map.has_key?(o, "includes_all") and Map.has_key?(o, "excludes")
+      end
+    end
+  end
+
   @tag :needs_bench_dir
   test "a code ticket is checked by its script, the suite and its footprint" do
     {:ok, item} = Catalogue.item("m1-ash-bench/f1-note-priority")

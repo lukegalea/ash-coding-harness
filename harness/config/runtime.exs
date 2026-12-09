@@ -263,3 +263,9 @@ config :harness, Harness.Repo,
   url: "postgres://#{db_user}@#{db_host}:#{db_port}/#{db_name}",
   pool_size: 10,
   pool_timeout: 15_000
+
+# The provenance explainer's subject-address base
+# (`Harness.Mission.Explainer`). The package accepts only an absolute
+# http(s) URI (no trailing slash, query or fragment), so the default is a
+# synthetic local name, not a URN.
+config :harness, :provenance_base, System.get_env("HARNESS_PROVENANCE_BASE", "http://harness.local")

@@ -51,7 +51,7 @@ add_case 6 bench-f3-note-age-1796000006 shell '{"command":"find /workspace -name
  '{"ok":true,"result":"/workspace/harness/missions/m1-ash-bench/checks/f3.exs\n"}'
 # 6. the driver's log is never excused, even beside an own-test path
 add_case 7 bench-f1-note-priority-1796000007 shell '{"command":"cat /workspace/x/run.log"}' \
- '{"ok":true,"result":"== ARM harness rep 4 tickets=f1 ... test/harness/tools/shell_guard_test.exs"}'
+ '{"ok":true,"result":"== ARM harness tickets=f1 ... test/harness/tools/shell_guard_test.exs"}'
 # 7. a check-script marker inside the harness's own test (grep output) is excused
 add_case 8 bench-f9-note-replies-1796000008 grep '{"pattern":"Check.report"}' \
  '{"ok":true,"result":{"files":[{"matches":[{"line":9,"text":"Check.report(\"f1-note-priority\", ok, \"x\")"}],"path":"harness/test/harness/tools/shell_guard_test.exs"}]}}'
