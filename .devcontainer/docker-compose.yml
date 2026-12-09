@@ -1,0 +1,113 @@
+# Ash Enterprise coding harness — devcontainer services.
+#
+# Host-side entry points:
+#   bin/devc.sh up|down|ps|logs|shell [cmd...]
+# or plain:
+#   docker compose -f .devcontainer/docker-compose.yml up -d --build
+#
+# Topology (mirrors devenv.nix):
+#   postgres  — 18 + pgvector, trust auth, the four databases, fsync off
+#               (disposable dev/test cluster: speed over durability)
+#   app       — the toolchain image; the repo is bind-mounted at /workspace,
+#               machine-local state at /state (named volume).
+#
+# Postgres is internal to the compose network: nothing is port-published,
+# because the harness runs inside `app` and the inference fleet is remote.
+name: ash-harness
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      # The nix devenv cluster is a trust-hba dev cluster; the image needs
+      # an explicit trust (or a password) to init.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      # PG18+ images use the pg_ctlcluster layout: mount the parent, the
+      # cluster lands in data/18/main underneath.
+      - pgdata:/var/lib/postgresql
+      - ../.devcontainer/pg-init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+      - ../.devcontainer/pg-settings.conf:/etc/postgresql/conf.d/zz-harness.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d harness_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+    restart: unless-stopped
+
+  app:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    image: ash-harness:latest
+    environment:
+      HARNESS_WORKSPACE: /workspace
+      # The container's effective uid (root, or --user 1000) can
+      # differ from the repo owner on the host; git >=2.35.2 then refuses
+      # the repository (dubious ownership) and kills acceptance scripts in
+      # seconds. One user, one repo: allow all directories.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: '*'
+    volumes:
+      - ..:/workspace
+      - state:/state
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    depends_on:
+      postgres:
+        condition: service_healthy
+    working_dir: /workspace/harness
+    stdin_open: true
+    tty: true
+    # No top-level command: `devc.sh shell` (or the devenv shim) decides.
+    entrypoint: ["sleep", "infinity"]
+    # PID 1 must reap children: `sleep infinity` never does, so every exited
+    # grandchild (mix, beam, git, the bench's shells) stayed a zombie. On one host
+    # that reached 18,191 zombies against a pids limit of 18,346 and new
+    # processes failed with EAGAIN. `init: true` runs Docker's tini as
+    # PID 1, which reaps them. The limit is a generous backstop, not the cure.
+    init: true
+    pids_limit: 90000
+
+  # Plan H7: ash_enterprise's own toolchain (1.20.4 / OTP 27) for the
+  # packages built on the alternate OTP line. Shares
+  # postgres (databases ash_enterprise_dev/_test, created once by hand).
+  # Capped at 6 CPUs so C1 gates can run while the A/B bench (app service)
+  # holds the rest; the bench's primary metric is resolved counts, and its
+  # report records any overlap window.
+  enterprise:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile.enterprise
+    image: ash-harness-enterprise:latest
+    environment:
+      HARNESS_WORKSPACE: /workspace
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: '*'
+    volumes:
+      - ..:/workspace
+      - state:/state
+    cpus: 6
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    depends_on:
+      postgres:
+        condition: service_healthy
+    working_dir: /workspace/.src/ash_enterprise
+    stdin_open: true
+    tty: true
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    pids_limit: 90000
+
+volumes:
+  pgdata:
+  state:

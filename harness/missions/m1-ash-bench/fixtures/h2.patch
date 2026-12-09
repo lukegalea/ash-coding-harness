@@ -1,0 +1,33 @@
+diff --git i/harness/lib/harness/memory/extractor.ex w/harness/lib/harness/memory/extractor.ex
+index 9734d1b..3fc6847 100644
+--- i/harness/lib/harness/memory/extractor.ex
++++ w/harness/lib/harness/memory/extractor.ex
+@@ -306,9 +306,8 @@ defmodule Harness.Memory.Extractor do
+   # (failures in %{"ok" => false, "error" => _}); the exit fields live in
+   # the payload, one level down.
+   defp json_exit(content) do
+-    # The journal wraps a payload as {"value": "<json string>"}: read the envelope inside.
+-    case Harness.Loop.ResultShape.body(content) do
+-      map when is_map(map) ->
++    case Jason.decode(content) do
++      {:ok, map} when is_map(map) ->
+         Enum.find_value([map, map["result"]], fn
+           inner when is_map(inner) ->
+             Enum.find_value(inner, fn
+diff --git i/harness/test/harness/memory/extractor_test.exs w/harness/test/harness/memory/extractor_test.exs
+index 79850f8..232d311 100644
+--- i/harness/test/harness/memory/extractor_test.exs
++++ w/harness/test/harness/memory/extractor_test.exs
+@@ -393,12 +393,6 @@ defmodule Harness.Memory.ExtractorTest do
+     assert Extractor.exit_code_of("All 42 tests, 0 failures.\n\nexit code: 0") == 0
+     assert Extractor.exit_code_of("mix deps.get\n** (Mix) no lockfile\nexit code: 3") == 3
+ 
+-    # The journal wraps the payload as {"value": "<json string>"}: the exit field is still read.
+-    wrapped = fn payload -> Jason.encode!(%{"value" => Jason.encode!(payload)}) end
+-    assert Extractor.exit_code_of(wrapped.(%{"ok" => true, "result" => %{"exit_status" => 0}})) == 0
+-    assert Extractor.exit_code_of(wrapped.(%{"ok" => true, "result" => %{"exit_status" => 2}})) == 2
+-    assert Extractor.exit_code_of(wrapped.(%{"ok" => false, "error" => "daemon down"})) == nil
+-
+     # No exit recorded is not a zero.
+     assert Extractor.exit_code_of(~s({"ok":true,"result":{"count":3}})) == nil
+     assert Extractor.exit_code_of("no exit recorded here") == nil

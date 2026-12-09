@@ -1,0 +1,146 @@
+defmodule Harness.Mission.CatalogueTest do
+  @moduledoc """
+  The coding mission catalogue: every bench ticket is an item whose criteria
+  are valid agent-run criteria, and the checks recorder reads a worktree's
+  changes the way `AshAcceptance.AgentRun` expects them. No database.
+  """
+  use ExUnit.Case, async: true
+
+  alias AshAcceptance.AgentRun
+  alias AshAcceptance.AgentRun.Criterion
+  alias Harness.Mission.{Catalogue, Checks}
+
+  describe "the check of a ticket (one rule for the mission and the evaluator)" do
+    setup do
+      %{tmp_dir: Harness.TestTmp.setup_dir("harness-catalogue")}
+    end
+
+    test "a check: line wins, the checks/<prefix>.exs file is the fallback, check: suite means none",
+         %{tmp_dir: dir} do
+      File.mkdir_p!(Path.join(dir, "checks"))
+      File.write!(Path.join(dir, "checks/f1.exs"), "")
+      File.write!(Path.join(dir, "checks/other.exs"), "")
+
+      assert Catalogue.check_path(dir, "f1-x", %{check: nil}) == Path.join(dir, "checks/f1.exs")
+      assert Catalogue.check_path(dir, "f1-x", %{check: "checks/other.exs"}) == Path.join(dir, "checks/other.exs")
+      assert Catalogue.check_path(dir, "f1-x", %{check: "suite"}) == nil
+      assert Catalogue.check_path(dir, "r2-y", %{check: nil}) == nil
+    end
+
+    test "a code ticket with no script and no check: suite is undeclared; nothing else is", %{tmp_dir: dir} do
+      File.mkdir_p!(Path.join(dir, "checks"))
+      File.write!(Path.join(dir, "checks/f1.exs"), "")
+
+      refute Catalogue.undeclared_check?(dir, "f1-x", %{check: nil})
+      assert Catalogue.undeclared_check?(dir, "f9-x", %{check: nil})
+      assert Catalogue.undeclared_check?(dir, "r2-y", %{check: nil})
+      refute Catalogue.undeclared_check?(dir, "r2-y", %{check: "suite"})
+      # a locator ticket has no suite to rely on and is not a code ticket
+      refute Catalogue.undeclared_check?(dir, "l1-z", %{check: nil})
+    end
+
+    @tag :needs_bench_dir
+    test "every bench ticket has a script or says check: suite, so none is scored by a green suite alone" do
+      dir = Path.join(Catalogue.root(), "m1-ash-bench")
+
+      for file <- Path.wildcard(Path.join(dir, "tickets/*.md")) do
+        id = Path.basename(file, ".md")
+        parsed = file |> File.read!() |> Catalogue.parse_ticket()
+        refute Catalogue.undeclared_check?(dir, id, parsed), "#{id} has no check"
+      end
+
+      for id <- ~w(f1-note-priority f2-note-archive f3-note-age f4-note-by-tag r1-note-policy) do
+        parsed = Path.join(dir, "tickets/#{id}.md") |> File.read!() |> Catalogue.parse_ticket()
+        assert Catalogue.check_path(dir, id, parsed), "#{id} has no check script"
+      end
+    end
+  end
+
+  @tag :needs_bench_dir
+  test "every bench ticket is an item with valid criteria and a stable lock" do
+    keys = Catalogue.keys()
+    assert "m1-ash-bench/f1-note-priority" in keys
+    assert "m0-locator/t1-daemon-port-range" in keys
+
+    for key <- keys do
+      assert {:ok, item} = Catalogue.item(key)
+      assert item.criteria != [], key
+
+      for c <- item.criteria, do: assert(Criterion.problems(c) == [], "#{key}: #{inspect(c)}")
+
+      assert item.criteria_lock == Catalogue.criteria_lock(item.criteria)
+      assert String.length(item.criteria_lock) == 64
+    end
+  end
+
+  @tag :needs_bench_dir
+  test "a code ticket is checked by its script, the suite and its footprint" do
+    {:ok, item} = Catalogue.item("m1-ash-bench/f1-note-priority")
+
+    assert Enum.map(item.criteria, & &1["id"]) == [
+             "m1-ash-bench/f1-note-priority/AC-check",
+             "m1-ash-bench/f1-note-priority/AC-suite",
+             "m1-ash-bench/f1-note-priority/AC-scope"
+           ]
+
+    assert item.prompt =~ "priority"
+    assert [%{"id" => "ticket-check", "script" => script}, %{"id" => "suite"}] = item.checks
+    assert String.ends_with?(script, "m1-ash-bench/checks/f1.exs")
+    assert Catalogue.checks_for(item.checks, item.criteria) == item.checks
+  end
+
+  @tag :needs_bench_dir
+  test "a question ticket is checked by its answer and changes nothing" do
+    {:ok, item} = Catalogue.item("m1-ash-bench/l1-daemon-port-range")
+
+    assert [
+             %{"observe" => [%{"type" => "locator", "expected" => ["Harness.Daemons.Pool", "4100"]}]},
+             %{"observe" => [%{"type" => "footprint", "max_files" => 0}]}
+           ] = item.criteria
+
+    assert item.checks == []
+    assert Catalogue.self_check_prompt(item.criteria) =~ "AC-answer"
+  end
+
+  test "an unknown item is refused" do
+    assert {:error, _} = Catalogue.item("m9-none/x")
+    assert {:error, _} = Catalogue.item("nonsense")
+  end
+
+  test "the changes and the tree of a worktree, as an agent run records them" do
+    dir = Harness.TestTmp.dir("checks")
+    File.mkdir_p!(Path.join(dir, "lib"))
+    File.write!(Path.join(dir, "lib/a.ex"), "a\n")
+    File.write!(Path.join(dir, "lib/b.ex"), "b\n")
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    git = "git -c user.email=t@example.invalid -c user.name=t"
+
+    {_, 0} =
+      System.cmd("/bin/sh", ["-c", "cd '#{dir}' && git init -q && #{git} add -A && #{git} commit -qm init"])
+
+    File.write!(Path.join(dir, "lib/a.ex"), "a2\n")
+    File.rm!(Path.join(dir, "lib/b.ex"))
+    File.write!(Path.join(dir, "lib/c.ex"), "c\n")
+
+    assert Checks.changes(dir) == [
+             %{"path" => "lib/a.ex", "op" => "modify"},
+             %{"path" => "lib/b.ex", "op" => "delete"},
+             %{"path" => "lib/c.ex", "op" => "add"}
+           ]
+
+    assert %{"commit" => commit, "id" => tree} = Checks.tree(dir)
+    assert String.length(commit) == 40 and String.length(tree) == 40
+
+    assert {:ok, _run} =
+             AgentRun.new(%{
+               "id" => "r",
+               "agent" => "a",
+               "status" => "completed",
+               "changes" => Checks.changes(dir),
+               "tree" => Checks.tree(dir)
+             })
+
+    assert Checks.changes(Path.join(dir, "missing")) == nil
+  end
+end

@@ -1,0 +1,17 @@
+# omp profile for agent work on OpenRouter's DeepSeek V4.1 Flash.
+# No credential lives here: the key reaches omp through the OPENROUTER_API_KEY
+# environment variable (docker exec --env-file), never a literal in a file.
+providers:
+  openrouter:
+    baseUrl: https://openrouter.ai/api/v1
+    apiKey: OPENROUTER_API_KEY
+    api: openai-completions
+    models:
+      - id: deepseek/deepseek-v4.1-flash-1017
+        name: DeepSeek V4.1 Flash 1017 (OpenRouter)
+        contextWindow: 1048576
+        maxToken: 32768
+        reasoning: true
+        input: [text]
+        # dollars per million tokens; matches harness/config/models.exs
+        cost: { input: 0.02, output: 0.20, cacheRead: 0.001, cacheWrite: 0 }

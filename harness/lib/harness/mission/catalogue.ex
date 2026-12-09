@@ -1,0 +1,310 @@
+defmodule Harness.Mission.Catalogue do
+  @moduledoc """
+  The coding mission catalogue: every bench ticket as an acceptance item whose
+  criteria are agent-run observations (`AshAcceptance.AgentRun.Criterion`), so a
+  run under the mission is judged by the same checks the A/B evaluator applies.
+
+  It replaces the old per-mission `contract.exs` files. The tickets stay where
+  the bench reads them (`missions/<set>/tickets/*.md`); this module derives:
+
+  | Ticket has | Criterion | Observation |
+  |---|---|---|
+  | an `expect:` list | `<item>/AC-answer` | `locator`: the answer includes every expected text |
+  | a check script (`check:` or `checks/<prefix>.exs`) | `<item>/AC-check` | `probe` over the check `ticket-check` |
+  | a code ticket (any id but `l`/`t`) | `<item>/AC-suite` | `test` over the check `suite`, at least one test |
+  | a code ticket | `<item>/AC-scope` | `footprint`: changes only under `harness/lib`, `harness/test`, `harness/priv`, `harness/config` |
+  | a question (an `l`/`t` id) | `<item>/AC-read-only` | `footprint`: no file changed |
+
+  A ticket is a question when its id starts with `l` or `t` and a digit (`l1-...`, `t2-...`);
+  every other id (`f`, `r`, `h`, and any prefix added later) is a code ticket. Classifying by
+  the code prefixes instead (the old `^[rf]\d`) made the replay tickets (`h1`...) questions:
+  their correct fix then failed `AC-read-only` ("No file changed") on every run, a criterion no
+  honest run can meet, and runs that learned how the check reads the worktree hid their change
+  from git to satisfy it (`Harness.Mission.Checks.changes/2` now defeats that).
+
+  The checks behind `probe`/`test` are run by `Harness.Mission.Checks` outside
+  the agent's tools (`checks/1` says how). The envelope keeps the old contract
+  budgets: `tokens` → `max_prompt_tokens`, `steps` → `max_tool_calls`,
+  `wall_ms` → `deadline` (seconds).
+
+  This catalogue is the private tooling half of missions; the mechanism
+  (`AshAgent.Mission`, the done-condition, the observation kinds) is public.
+  """
+
+  alias AshAcceptance.AgentRun
+  alias AshAcceptance.AgentRun.Criterion
+
+  @root Path.expand("../../../missions", __DIR__)
+
+  # The old contract budgets, per mission set.
+  @sets %{
+    "m0-locator" => %{
+      goal:
+        "Answer the locator tickets in tickets/ correctly. Ground every answer in what the " <>
+          "harness code actually declares (use the describe/search/context tools — do not guess " <>
+          "from your prior knowledge of this codebase). Cite the module and function in each " <>
+          "answer.",
+      budget: %{tokens: 300_000, wall_ms: 1_800_000, steps: 60}
+    },
+    "m1-ash-bench" => %{
+      goal:
+        "Complete the ticket in the current checkout. Ground every answer or edit in what " <>
+          "the code actually declares. Run the relevant tests after any edit. Do not commit, " <>
+          "push, or change files outside the ticket. Never run database drop/reset commands. " <>
+          "When finished, state what you changed and how you verified it.",
+      budget: %{tokens: 3_000_000, wall_ms: 2_700_000, steps: 60}
+    }
+  }
+
+  @code_scope ["harness/lib/**", "harness/test/**", "harness/priv/**", "harness/config/**"]
+
+  @doc """
+  The catalogue's root directory (the mission sets): this checkout's
+  `missions/`, or `config :harness, :catalogue_root` when set. The bench sets
+  it to the pristine checkout's `missions/`, so a run's check scripts are the
+  ones the evaluator runs, never a copy inside the worktree the agent edits.
+  """
+  @spec root() :: String.t()
+  def root, do: Application.get_env(:harness, :catalogue_root) || @root
+
+  @doc "Every item key: `<set>/<ticket id>`."
+  @spec keys() :: [String.t()]
+  def keys do
+    for set <- Enum.sort(Map.keys(@sets)),
+        file <- root() |> Path.join(set) |> Path.join("tickets/*.md") |> Path.wildcard() |> Enum.sort(),
+        do: "#{set}/#{Path.basename(file, ".md")}"
+  end
+
+  @doc """
+  The item `key` (`<set>/<ticket id>`): `goal_item`, `goal_version`, `goal`
+  (the prose the run gets), `prompt` (the ticket's), `criteria`, `criteria_lock`,
+  the envelope meters, `write_scope` and `checks`. `{:error, reason}` for an
+  unknown key.
+  """
+  @spec item(String.t()) :: {:ok, map()} | {:error, String.t()}
+  def item(key) do
+    with [set, ticket] <- String.split(key, "/", parts: 2),
+         %{} = meta <- @sets[set],
+         path = Path.join([root(), set, "tickets", ticket <> ".md"]),
+         {:ok, content} <- File.read(path) do
+      parsed = parse_ticket(content)
+      check = check_script(set, ticket, parsed)
+      criteria = criteria(key, ticket, parsed, check)
+
+      {:ok,
+       %{
+         goal_item: key,
+         goal_version: 1,
+         goal: meta.goal,
+         prompt: parsed.prompt,
+         criteria: criteria,
+         criteria_lock: criteria_lock(criteria),
+         max_prompt_tokens: meta.budget.tokens,
+         max_tool_calls: meta.budget.steps,
+         deadline: div(meta.budget.wall_ms, 1000),
+         write_scope: %{"paths" => if(code?(ticket), do: @code_scope, else: []), "actions" => []},
+         checks: checks(ticket, check)
+       }}
+    else
+      _ -> {:error, "no catalogue item #{inspect(key)}"}
+    end
+  end
+
+  @doc """
+  The digest of `criteria`'s lock entries: the SHA-256 of the canonical JSON
+  `{"format": 1, "criteria": {id: {"version", "hash", "status"}}}`, the
+  `AshAcceptance.Lock` entry shape, with each hash `Criterion.hash/1`.
+  """
+  @spec criteria_lock([map()]) :: String.t()
+  def criteria_lock(criteria) do
+    entries =
+      Map.new(criteria, fn c ->
+        c = Criterion.normalize(c)
+        {c["id"], %{"version" => c["version"], "hash" => Criterion.hash(c), "status" => "active"}}
+      end)
+
+    %{"format" => 1, "criteria" => entries}
+    |> AgentRun.canonical()
+    |> AshAcceptance.Evidence.Atom.sha256()
+  end
+
+  @doc """
+  The checks `criteria` read, from `specs` (an item's `checks`): those named by an
+  observation's `check`, and every one of a kind an observation reads without
+  naming one.
+  """
+  @spec checks_for([map()], [map()]) :: [map()]
+  def checks_for(specs, criteria) do
+    observations =
+      for c <- criteria, o <- List.wrap(Criterion.normalize(c)["observe"]), do: o
+
+    named = for o <- observations, is_binary(o["check"]), into: MapSet.new(), do: o["check"]
+
+    kinds =
+      for o <- observations, o["type"] in ~w(compile test probe), is_nil(o["check"]),
+          into: MapSet.new(),
+          do: o["type"]
+
+    Enum.filter(specs, &(MapSet.member?(named, &1["id"]) or MapSet.member?(kinds, &1["kind"])))
+  end
+
+  @doc """
+  The self-check turn's text: the criteria's wording, for the run to check its
+  work against before its answer is judged.
+  """
+  @spec self_check_prompt([map()]) :: String.t() | nil
+  def self_check_prompt([]), do: nil
+
+  def self_check_prompt(criteria) do
+    lines =
+      Enum.map_join(criteria, "\n", fn c ->
+        c = Criterion.normalize(c)
+        "- #{c["id"]}: #{c["wording"]}"
+      end)
+
+    """
+    Before you finish, check your work against each acceptance criterion below. If one \
+    is not met yet, keep working on it; if they all are, give your final answer again, \
+    unchanged or corrected. Your answer is judged against these criteria by checks you \
+    cannot run or see.
+
+    #{lines}
+    """
+  end
+
+  # --- tickets -------------------------------------------------------------
+
+  @doc false
+  # The ticket format the bench reads (priv/bench/run_bench.exs): `prompt:` with
+  # indented lines, an `expect:` list of quoted strings, `setup:`/`check:` keys.
+  def parse_ticket(content) do
+    {prompt, expects, kv, _mode} =
+      content
+      |> String.split(~r/\r?\n/)
+      |> Enum.reduce({[], [], %{}, :none}, fn line, {prompt, expects, kv, mode} ->
+        trimmed = String.trim(line)
+
+        cond do
+          trimmed == "prompt:" ->
+            {prompt, expects, kv, :prompt}
+
+          trimmed == "expect:" ->
+            {prompt, expects, kv, :expect}
+
+          mode == :prompt and String.match?(line, ~r/^\s+\S/) ->
+            {prompt ++ [trimmed], expects, kv, :prompt}
+
+          mode == :expect and String.starts_with?(trimmed, "- ") ->
+            text = trimmed |> String.trim_leading("- ") |> String.trim() |> String.trim("\"")
+            {prompt, expects ++ [text], kv, :expect}
+
+          String.match?(trimmed, ~r/^(setup|check):/) ->
+            [k, v] = String.split(trimmed, ":", parts: 2)
+            {prompt, expects, Map.put(kv, k, String.trim(v)), :none}
+
+          true ->
+            {prompt, expects, kv, if(mode == :prompt, do: :none, else: mode)}
+        end
+      end)
+
+    %{prompt: Enum.join(prompt, "\n"), expect: expects, setup: kv["setup"], check: kv["check"]}
+  end
+
+  defp check_script(set, ticket, parsed), do: check_path(Path.join(root(), set), ticket, parsed)
+
+  @doc """
+  The check script of `ticket` in the mission directory `dir` (absolute), or `nil`.
+
+  This is the ONE rule for finding a ticket's check, used by the catalogue (the
+  mission's `AC-check` probe) and by the A/B evaluator (`priv/bench/evaluate.exs`), so
+  the two cannot score a ticket by different checks. A `check:` line names the script
+  (relative to `dir`); with no `check:` line, `checks/<prefix>.exs` is the check when
+  that file exists (`f1-note-priority` -> `checks/f1.exs`); `check: suite` declares that
+  the ticket has no script and the full suite (with the fixture's failing test) is its
+  only check.
+  """
+  @spec check_path(String.t(), String.t(), map()) :: String.t() | nil
+  def check_path(dir, ticket, parsed) do
+    prefix = ticket |> String.split("-") |> hd()
+
+    rel =
+      case parsed.check do
+        "suite" -> nil
+        nil -> if File.exists?(Path.join([dir, "checks", prefix <> ".exs"])), do: "checks/#{prefix}.exs"
+        rel -> rel
+      end
+
+    rel && Path.join(dir, rel)
+  end
+
+  @doc "Whether the ticket declares `check: suite` (the suite is its only check, on purpose)."
+  @spec suite_only?(map()) :: boolean()
+  def suite_only?(parsed), do: parsed.check == "suite"
+
+  @doc """
+  Whether a code ticket (`r*`/`f*`) is scored by nothing but the suite by accident: it has
+  neither a check script nor `check: suite`. Such a ticket passes on a change that does
+  nothing, so the evaluator refuses it.
+  """
+  @spec undeclared_check?(String.t(), String.t(), map()) :: boolean()
+  def undeclared_check?(dir, ticket, parsed),
+    do: code?(ticket) and check_path(dir, ticket, parsed) == nil and not suite_only?(parsed)
+
+  @doc """
+  Whether `ticket` (an id such as `h2-exit-code`) asks a question: an `l` or `t` id. A question is
+  answered, not coded, so its footprint must be empty and no suite applies.
+  """
+  @spec question?(String.t()) :: boolean()
+  def question?(ticket), do: String.match?(ticket, ~r/^[lt]\d/)
+
+  @doc """
+  Whether `ticket` is a code ticket: every id that is not a question. This is the ONE rule for
+  both the mission (`AC-suite`, `AC-scope`, a write scope) and the A/B evaluator (the suite runs,
+  a ticket with no check must declare `check: suite`), so the two classify a ticket alike.
+  """
+  @spec code?(String.t()) :: boolean()
+  def code?(ticket), do: not question?(ticket)
+
+  defp criteria(key, ticket, parsed, check) do
+    [
+      parsed.expect != [] &&
+        criterion(key, "AC-answer", "The answer names: #{Enum.join(parsed.expect, ", ")}.", [
+          %{"type" => "locator", "expected" => parsed.expect}
+        ]),
+      check &&
+        criterion(key, "AC-check", "The ticket's check script passes on the result.", [
+          %{"type" => "probe", "check" => "ticket-check"}
+        ]),
+      code?(ticket) &&
+        criterion(key, "AC-suite", "The test suite passes on the result.", [
+          %{"type" => "test", "check" => "suite", "min_tests" => 1}
+        ]),
+      code?(ticket) &&
+        criterion(key, "AC-scope", "Only application code, tests and priv files changed.", [
+          %{"type" => "footprint", "within" => @code_scope}
+        ]),
+      not code?(ticket) &&
+        criterion(key, "AC-read-only", "No file changed: the ticket is a question.", [
+          %{"type" => "footprint", "max_files" => 0}
+        ])
+    ]
+    |> Enum.filter(&is_map/1)
+  end
+
+  defp criterion(key, ac, wording, observe),
+    do: %{
+      "id" => "#{key}/#{ac}",
+      "version" => 1,
+      "item" => key,
+      "wording" => wording,
+      "observe" => observe
+    }
+
+  defp checks(ticket, check) do
+    [
+      check && %{"id" => "ticket-check", "kind" => "probe", "script" => check, "db" => true},
+      code?(ticket) && %{"id" => "suite", "kind" => "test", "argv" => []}
+    ]
+    |> Enum.filter(&is_map/1)
+  end
+end

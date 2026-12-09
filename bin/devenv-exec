@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Run a command from the repo root inside this checkout's devenv environment,
+# keeping stdout clean for stdio protocols. Launcher for the Expert language
+# server and serena (.mcp.json): both speak JSON-RPC on stdout and die on a
+# stray line, so devenv's own output goes to stderr and only the command gets
+# the real stdout.
+#
+# Usage: bin/devenv-exec <command> [args...]
+set -uo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root" || exit 1
+: "${1:?usage: bin/devenv-exec <command> [args...]}"
+
+# The fd cap from devenv.nix enterShell (2026-10-14 OOM), applied here too so
+# the server gets it whichever branch below runs.
+hard="$(ulimit -Hn)"
+if [ "$hard" = unlimited ] || [ "$hard" -gt 65536 ]; then ulimit -n 65536; fi
+
+# Already inside THIS checkout's devenv: run as is. A tool that is merely on
+# PATH is not enough -- a host elixir or expert would use the wrong elixir and
+# ~/.mix.
+#
+# SHELL is dropped for the command: Expert finds the project's elixir by
+# running `$SHELL -i -l -c 'cd <root> && echo $PATH'`, and a login shell
+# rebuilds PATH, so a host elixir would win over devenv's. With no SHELL it
+# uses the PATH it was started with. devenv shell sets SHELL again, so this
+# has to happen inside it.
+if [ "${DEVENV_ROOT:-}" = "$root" ]; then unset SHELL; exec "$@"; fi
+
+# Harnesses started from a GUI, an old tmux pane or an IDE often miss the Nix
+# profile on PATH. Look where the Nix installers put devenv before giving up.
+if ! command -v devenv >/dev/null 2>&1; then
+  for d in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+    if [ -x "$d/devenv" ]; then PATH="$d:$PATH"; export PATH; break; fi
+  done
+fi
+
+if ! command -v devenv >/dev/null 2>&1; then
+  echo "devenv-exec: devenv is not on PATH; install it (README.md) or start your harness from 'devenv shell'" >&2
+  exit 127
+fi
+
+# fd 3 holds the caller's stdout while devenv runs with stdout on stderr; the
+# inner sh hands fd 3 back to the command as its stdout.
+exec 3>&1 1>&2
+exec devenv shell -- sh -c 'exec 1>&3 3>&-; unset SHELL; exec "$@"' devenv-exec "$@"

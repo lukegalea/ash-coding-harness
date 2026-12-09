@@ -1,0 +1,68 @@
+diff --git i/harness/lib/harness/telemetry.ex w/harness/lib/harness/telemetry.ex
+index 64a0779..6e00df0 100644
+--- i/harness/lib/harness/telemetry.ex
++++ w/harness/lib/harness/telemetry.ex
+@@ -446,7 +446,8 @@ defmodule Harness.Telemetry do
+   end
+ 
+   defp token(usage, keys) when is_map(usage) do
+-    Enum.find_value(keys, fn k -> Map.get(usage, k) || Map.get(usage, Atom.to_string(k)) end)
++    # bench fixture (R4): string-keyed usage dropped
++    Enum.find_value(keys, fn k -> Map.get(usage, k) end)
+   end
+ 
+   defp token(_usage, _keys), do: nil
+diff --git i/harness/test/harness/bench/r4_usage_test.exs w/harness/test/harness/bench/r4_usage_test.exs
+new file mode 100644
+index 0000000..f6b9b85
+--- /dev/null
++++ w/harness/test/harness/bench/r4_usage_test.exs
+@@ -0,0 +1,48 @@
++defmodule Harness.Bench.R4UsageTest do
++  use ExUnit.Case, async: false
++
++  # Bench fixture (R4): a provider that reports usage with string keys is counted and
++  # costed exactly like one that uses atom keys.
++  alias Harness.Model.Registry
++  alias Harness.Telemetry
++
++  setup do
++    previous = Application.get_env(:harness, Registry, [])
++    Application.put_env(:harness, Registry, entries: Registry.entries(), active: "sonnet-5-5")
++    on_exit(fn -> Application.put_env(:harness, Registry, previous) end)
++  end
++
++  defp meta(usage) do
++    %{
++      request_id: "req-r4-#{System.unique_integer([:positive])}",
++      provider: :openrouter,
++      model: %{id: "anthropic/claude-sonnet-5.5"},
++      usage: usage
++    }
++  end
++
++  test "atom-keyed usage is counted and costed" do
++    attrs = Telemetry.model_call_attributes(meta(%{input_tokens: 1000, output_tokens: 100, cached_tokens: 800}))
++    assert attrs["gen_ai.usage.input_tokens"] == 1000
++    assert attrs["gen_ai.usage.cache_read.input_tokens"] == 800
++    assert attrs["harness.cost.micro_usd"] == 1480
++  end
++
++  test "string-keyed usage is counted and costed the same" do
++    attrs =
++      Telemetry.model_call_attributes(
++        meta(%{"input_tokens" => 1000, "output_tokens" => 100, "cached_tokens" => 800})
++      )
++
++    assert attrs["gen_ai.usage.input_tokens"] == 1000
++    assert attrs["gen_ai.usage.output_tokens"] == 100
++    assert attrs["gen_ai.usage.cache_read.input_tokens"] == 800
++    assert attrs["harness.cost.micro_usd"] == 1480
++  end
++
++  test "a usage map that mixes atom and string keys is read key by key" do
++    attrs = Telemetry.model_call_attributes(meta(%{:input_tokens => 1000, "output_tokens" => 100, "cached_tokens" => 800}))
++    assert attrs["gen_ai.usage.output_tokens"] == 100
++    assert attrs["harness.cost.micro_usd"] == 1480
++  end
++end

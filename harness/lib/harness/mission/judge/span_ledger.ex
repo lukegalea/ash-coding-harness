@@ -1,0 +1,50 @@
+defmodule Harness.Mission.Judge.SpanLedger do
+  @moduledoc """
+  The acceptance judge's ledger (`AshAcceptance.Ledger`) on the telemetry span
+  store: every stage-3 decision and stage-4 verdict is a span
+  (`acceptance.judge.<stage>`) on the run's trace, written synchronously before
+  the judge uses it, so a run's trace shows what the judge was asked and answered.
+
+  The trace is the run's: the entry names the runs its atoms came from
+  (`run_ids`), and a single run's id is its trace (`Harness.Telemetry.trace_id/1`).
+  The judge calls each stage in a task of its own, so a trace bound in the caller's
+  process does not reach here. An entry over several runs, or none, gets a trace
+  named by its own digest, so nothing is dropped.
+  """
+
+  @behaviour AshAcceptance.Ledger
+
+  @impl AshAcceptance.Ledger
+  def configure(opts), do: {:ok, Map.new(opts)}
+
+  @impl AshAcceptance.Ledger
+  def record(_conf, entry) do
+    now = System.os_time(:microsecond)
+    encoded = :erlang.term_to_binary(entry)
+
+    trace =
+      case entry["run_ids"] do
+        [run_id] -> Harness.Telemetry.trace_id(run_id)
+        _ -> nil
+      end ||
+        :crypto.hash(:sha256, encoded) |> Base.encode16(case: :lower) |> binary_part(0, 32)
+
+    attrs = %{
+      trace_id: trace,
+      span_id: :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower),
+      name: "acceptance.judge.#{entry["answer_kind"] || "entry"}",
+      kind: :internal,
+      start_us: now,
+      end_us: now,
+      status: :ok,
+      attributes: json_safe(entry)
+    }
+
+    case Ash.create(Harness.Telemetry.Span, attrs, action: :record, authorize?: false) do
+      {:ok, _span} -> :ok
+      {:error, error} -> {:error, Exception.message(error)}
+    end
+  end
+
+  defp json_safe(entry), do: entry |> Jason.encode!() |> Jason.decode!()
+end

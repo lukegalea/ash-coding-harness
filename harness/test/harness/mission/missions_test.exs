@@ -1,0 +1,386 @@
+defmodule Harness.Mission.MissionsTest.ScriptedModel do
+  @moduledoc """
+  Stands in for the guarded transport as a step's `req_llm:` module: each
+  `stream_text/3` call answers with the next text of the script. Synthetic text
+  only; nothing reaches a network.
+  """
+  use Agent
+
+  def script!(replies) do
+    case Process.whereis(__MODULE__) do
+      nil -> {:ok, _} = Agent.start(fn -> replies end, name: __MODULE__)
+      _pid -> Agent.update(__MODULE__, fn _ -> replies end)
+    end
+
+    :ok
+  end
+
+  def stream_text(model, messages, _opts) do
+    text =
+      Agent.get_and_update(__MODULE__, fn
+        [reply | rest] -> {reply, rest}
+        [] -> {"SYNTHETIC: the script ran out", []}
+      end)
+
+    {:ok, handle} =
+      ReqLLM.StreamResponse.MetadataHandle.start_link(fn ->
+        %{usage: %{input_tokens: 40, output_tokens: 8}, finish_reason: :stop}
+      end)
+
+    {:ok,
+     %ReqLLM.StreamResponse{
+       stream: [ReqLLM.StreamChunk.text(text)],
+       metadata_handle: handle,
+       cancel: fn -> :ok end,
+       model: model,
+       context: ReqLLM.Context.new(messages)
+     }}
+  end
+end
+
+defmodule Harness.Mission.MissionsTest do
+  @moduledoc """
+  Runs under a goal-bound mission (`Harness.Execution.Mission`), stepped with a
+  scripted model, through each route of the done-condition
+  (`Harness.Mission.DoneCondition`): met → completed; a failed check → a repair
+  turn naming the criterion; unknown → waits for a person; a spent envelope
+  meter → waits on `:limit`. Every run first gets the self-check turn.
+
+  Raises when the test database is not migrated.
+  """
+  use ExUnit.Case, async: false
+
+  require Ash.Query
+
+  alias AshAgent.Mission.Approval
+  alias AshAgent.Run.Stepper
+  alias Harness.Execution.{AgentVersion, Identity, Mission, Run}
+  alias Harness.Mission.MissionsTest.ScriptedModel
+  alias Harness.Repo
+
+  @owner Identity.owner_actor()
+
+  setup_all do
+    {:ok, _} = Application.ensure_all_started(:harness)
+
+    unless table?("agent_missions") do
+      raise "harness test database is not migrated (agent_missions missing): run `mix ecto.migrate`"
+    end
+
+    :ok
+  end
+
+  setup do
+    runtime = Application.get_env(:harness, Harness.AgentRuntime, [])
+    done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+    Application.put_env(
+      :harness,
+      Harness.AgentRuntime,
+      runtime |> Keyword.put(:req_llm, ScriptedModel) |> Keyword.put_new(:model, "openai:gpt-4o-mini")
+    )
+
+    on_exit(fn ->
+      Application.put_env(:harness, Harness.AgentRuntime, runtime)
+
+      if done,
+        do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+        else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+    end)
+
+    key = "mission-test-#{System.unique_integer([:positive])}"
+    version = publish!(key)
+    on_exit(fn -> cleanup(version.id) end)
+    %{key: key, version: version}
+  end
+
+  @locator %{
+    "id" => "SYNTHETIC-1/AC-answer",
+    "version" => 1,
+    "wording" => "The answer names Harness.Daemons.Pool and 4100.",
+    "observe" => [%{"type" => "locator", "expected" => ["Harness.Daemons.Pool", "4100"]}]
+  }
+
+  @suite %{
+    "id" => "SYNTHETIC-1/AC-suite",
+    "version" => 1,
+    "wording" => "The test suite passes on the result.",
+    "observe" => [%{"type" => "test", "check" => "suite", "min_tests" => 1}]
+  }
+
+  @scope %{
+    "id" => "SYNTHETIC-1/AC-scope",
+    "version" => 1,
+    "wording" => "Only application code changed.",
+    "observe" => [%{"type" => "footprint", "within" => ["lib/**"]}]
+  }
+
+  describe "routes" do
+    test "criteria met: the self-check turn, then the run completes with a met verdict", ctx do
+      ScriptedModel.script!([
+        "SYNTHETIC: Harness.Daemons.Pool, range 4100-4199.",
+        "SYNTHETIC: Harness.Daemons.Pool allocates ports from 4100."
+      ])
+
+      run = ctx |> mission!([@locator]) |> start!(ctx.key)
+
+      assert {:ok, :queued} = step(run)
+      assert %{self_checked?: true, verdict: nil} = reload(run)
+      assert last_text(run) =~ "SYNTHETIC-1/AC-answer"
+
+      assert {:ok, :completed} = step(run)
+
+      assert %{
+               status: :completed,
+               verdict: %{
+                 "verdict" => "met",
+                 "criteria" => [%{"id" => "SYNTHETIC-1/AC-answer", "verdict" => "met"}]
+               }
+             } = reload(run)
+    end
+
+    test "a failed check gets a repair turn naming the criterion", ctx do
+      ScriptedModel.script!([
+        "SYNTHETIC: it is Harness.Daemons.Pool.",
+        "SYNTHETIC: it is Harness.Daemons.Pool.",
+        "SYNTHETIC: Harness.Daemons.Pool, from port 4100."
+      ])
+
+      run = ctx |> mission!([@locator]) |> start!(ctx.key)
+
+      assert {:ok, :queued} = step(run)
+      assert {:ok, :queued} = step(run)
+
+      repaired = reload(run)
+      assert %{repair_count: 1, verdict: %{"verdict" => "not_met"}} = repaired
+      assert last_text(run) =~ "SYNTHETIC-1/AC-answer"
+
+      assert {:ok, :completed} = step(run)
+      assert %{verdict: %{"verdict" => "met"}} = reload(run)
+    end
+
+    test "unknown waits for a person, who decides", ctx do
+      # No workspace: the suite check cannot be run, so its criterion is
+      # unknown and the verdict insufficient: never a pass.
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+      mission = mission!(ctx, [@suite])
+      run = start!(mission, ctx.key)
+
+      assert Harness.Mission.DoneCondition.lease_for(run, mission) ==
+               AshAgent.Mission.DoneCondition.default_lease_for()
+
+      assert {:ok, :queued} = step(run)
+      assert {:ok, :waiting} = step(run)
+
+      waiting = reload(run)
+      assert %{status: :waiting, blocked_on: :review} = waiting
+      assert %{"verdict" => "insufficient"} = waiting.verdict
+
+      {:ok, decided} =
+        waiting
+        |> Ash.Changeset.for_update(:decide, %{decision: :accept, note: "SYNTHETIC: checked by hand"},
+          actor: @owner
+        )
+        |> Ash.update()
+
+      assert decided.status == :completed
+    end
+
+    test "a spent envelope meter waits on :limit", ctx do
+      ScriptedModel.script!(["SYNTHETIC: Harness.Daemons.Pool, 4100."])
+
+      run = ctx |> mission!([@locator], %{max_prompt_tokens: 10}) |> start!(ctx.key)
+
+      assert {:ok, :queued} = step(run)
+      step(run)
+
+      assert %{status: :waiting, blocked_on: :limit, prompt_tokens_used: 40} = reload(run)
+    end
+
+    @tag :needs_bench_dir
+    test "the workspace's checks and changes are the evidence", ctx do
+      repo = git_repo!()
+      File.write!(Path.join(repo, "lib/new.ex"), "# SYNTHETIC\n")
+
+      {:ok, workspace} =
+        Ash.create(Harness.Mission.Workspace, %{path: repo}, action: :provision, actor: @owner)
+
+      test_pid = self()
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn path, specs ->
+          send(test_pid, {:checks, path, specs})
+
+          [
+            %{
+              "id" => "suite",
+              "kind" => "test",
+              "exit" => 0,
+              "counts" => %{"tests" => 3, "failures" => 0}
+            }
+          ]
+        end
+      )
+
+      ScriptedModel.script!(["SYNTHETIC: added lib/new.ex.", "SYNTHETIC: added lib/new.ex."])
+
+      mission = mission!(ctx, [@suite, @scope], %{goal_item: "m1-ash-bench/f1-note-priority"})
+
+      run =
+        start!(mission, ctx.key, %{
+          subject_type: "Harness.Mission.Workspace",
+          subject_id: workspace.id
+        })
+
+      # One check (the suite) at its cap, plus the margin.
+      assert Harness.Mission.DoneCondition.lease_for(run, mission) ==
+               Harness.Mission.Checks.cap_ms() + 60_000
+
+      assert {:ok, :queued} = step(run)
+      assert {:ok, :completed} = step(run)
+
+      assert_received {:checks, ^repo, specs}
+      assert Enum.any?(specs, &(&1["id"] == "suite"))
+
+      assert %{"verdict" => "met", "criteria" => criteria} = reload(run).verdict
+      assert Enum.all?(criteria, &(&1["verdict"] == "met"))
+    end
+  end
+
+  @tag :needs_bench_dir
+  test "define_and_approve writes a catalogue item as an approved mission", ctx do
+    {:ok, mission} =
+      Harness.Mission.Missions.define_and_approve("m1-ash-bench/l1-daemon-port-range",
+        agent: ctx.key
+      )
+
+    assert %{status: :approved, goal_item: "m1-ash-bench/l1-daemon-port-range"} = mission
+    assert Approval.current?(mission)
+    assert mission.agent_version_id == ctx.version.id
+    assert Enum.map(mission.criteria, & &1["id"]) ==
+             ["m1-ash-bench/l1-daemon-port-range/AC-answer", "m1-ash-bench/l1-daemon-port-range/AC-read-only"]
+  end
+
+  # --- helpers ---------------------------------------------------------------
+
+  defp publish!(key) do
+    {:ok, draft} =
+      Ash.create(
+        AgentVersion,
+        %{
+          key: key,
+          instructions: "SYNTHETIC: answer the question.",
+          model_profile: "default",
+          toolset: [],
+          limits: %{
+            max_steps: 20,
+            max_tool_calls: 20,
+            deadline: 600,
+            token_budget: 100_000,
+            max_repairs: 2
+          },
+          output_type: "string"
+        },
+        action: :create_draft,
+        actor: @owner
+      )
+
+    {:ok, published} =
+      Ash.update(draft, %{authority: %{"type" => "requester"}}, action: :apply_publish, actor: @owner)
+
+    published
+  end
+
+  defp mission!(ctx, criteria, attrs \\ %{}) do
+    attrs =
+      Map.merge(
+        %{
+          goal_item: "SYNTHETIC-1",
+          goal_version: 1,
+          criteria: criteria,
+          criteria_lock: Harness.Mission.Catalogue.criteria_lock(criteria),
+          agent_key: ctx.key,
+          agent_version_id: ctx.version.id
+        },
+        attrs
+      )
+
+    {:ok, mission} =
+      Mission |> Ash.Changeset.for_create(:define, attrs, actor: @owner) |> Ash.create()
+
+    {:ok, approved} =
+      mission
+      |> Ash.Changeset.for_update(:approve, %{digest: Approval.digest(mission)}, actor: @owner)
+      |> Ash.update()
+
+    approved
+  end
+
+  defp start!(mission, key, attrs \\ %{}) do
+    {:ok, run} =
+      Ash.create(
+        Run,
+        Map.merge(%{agent: key, input: "SYNTHETIC: which module allocates ports?", mission_id: mission.id}, attrs),
+        action: :start,
+        actor: @owner
+      )
+
+    run
+  end
+
+  defp step(run), do: Stepper.step(Run, run.id, actor: @owner)
+
+  defp reload(run), do: Ash.get!(Run, run.id, actor: @owner)
+
+  defp last_text(run) do
+    run_id = run.id
+
+    Harness.Execution.Step
+    |> Ash.Query.filter(run_id == ^run_id)
+    |> Ash.Query.sort(seq: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read_one!(actor: @owner)
+    |> Map.get(:parts)
+    |> Enum.map_join(&(&1["text"] || &1[:text] || ""))
+  end
+
+  defp git_repo! do
+    dir = Harness.TestTmp.dir("mission-ws")
+    File.mkdir_p!(Path.join(dir, "lib"))
+    File.write!(Path.join(dir, "lib/old.ex"), "# SYNTHETIC\n")
+
+    {_, 0} =
+      System.cmd("/bin/sh", [
+        "-c",
+        "cd '#{dir}' && git init -q && git -c user.email=t@example.invalid -c user.name=t add -A && " <>
+          "git -c user.email=t@example.invalid -c user.name=t commit -qm init"
+      ])
+
+    on_exit(fn -> File.rm_rf!(dir) end)
+    dir
+  end
+
+  defp table?(name) do
+    case Ecto.Adapters.SQL.query(Repo, "SELECT to_regclass('#{name}')") do
+      {:ok, %{rows: [[nil]]}} -> false
+      {:ok, _} -> true
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
+  defp cleanup(version_id) do
+    id = Ecto.UUID.dump!(version_id)
+
+    for sql <- [
+          "DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+          "DELETE FROM runs WHERE agent_version_id = $1",
+          "DELETE FROM agent_missions WHERE agent_version_id = $1",
+          "DELETE FROM agent_versions WHERE id = $1"
+        ] do
+      Ecto.Adapters.SQL.query(Repo, sql, [id])
+    end
+  end
+end

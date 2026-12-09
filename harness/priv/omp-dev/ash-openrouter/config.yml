@@ -1,0 +1,21 @@
+# Every role on the one cloud model; no local fallbacks (the local fleet is not
+# reachable from the omp work and falling back to it would hide failures).
+modelRoles:
+  default: openrouter/deepseek/deepseek-v4.1-flash-1017
+  task: openrouter/deepseek/deepseek-v4.1-flash-1017
+  plan: openrouter/deepseek/deepseek-v4.1-flash-1017
+  smol: openrouter/deepseek/deepseek-v4.1-flash-1017
+  tiny: openrouter/deepseek/deepseek-v4.1-flash-1017
+  commit: openrouter/deepseek/deepseek-v4.1-flash-1017
+advisor:
+  enabled: false
+skills:
+  enableSkillCommands: true
+retry:
+  enabled: true
+  modelFallback: false
+update:
+  auto: false
+setupVersion: 3
+compaction:
+  thresholdPercent: 55

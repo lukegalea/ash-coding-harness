@@ -1,0 +1,17 @@
+# No trailing slash: worktrees hold deps/_build as SYMLINKS to the main
+# checkout, and a dir-only pattern leaves a symlink untracked, so the bench
+# reset (git clean -fd) deleted it: the harness arm saw "dependency is
+# not available").
+/_build
+/deps
+/cover/
+/test/reports/
+*.ez
+harness-*.tar
+# Generated per-run mission lock (pins code/policy/eval-suite digests;
+# the p6 driver re-generates it on every invocation).
+missions/*/lock.json
+# ExUnit's `@tag :tmp_dir` makes tmp/<Module>/<test> under the project directory and never removes it.
+# Tests use Harness.TestTmp.setup_dir/1 instead; this stays as a backstop, because an untracked file
+# there trips the mission arm's footprint criterion in an agent's worktree.
+/tmp/

@@ -1,0 +1,7 @@
+.git
+.devenv
+worktrees
+vendor/*
+!vendor/PINS.md
+**/_build
+**/deps

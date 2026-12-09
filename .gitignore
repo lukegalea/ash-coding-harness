@@ -1,0 +1,51 @@
+# devenv state (Postgres cluster, mix/hex caches, shell scripts) — machine-local
+.devenv/
+
+# per-mission git worktrees (eval targets)
+worktrees/
+
+# Elixir build artifacts, at any depth (repo root, vendor/*, harness/, worktrees/*)
+_build/
+deps/
+erl_crash.dump
+
+# Expert (the Elixir language server) builds its engine here, never in _build/
+.expert/
+
+# Python byte-compiled cache (diag tooling)
+__pycache__/
+
+# Vendored extension checkouts are standalone git repos; the pins they are
+# built from are tracked in vendor/PINS.md. Re-clone per PINS.md on a fresh
+# machine.
+vendor/*
+!vendor/PINS.md
+acceptance/
+
+# variant-bench runtime logs: the draw results are recorded in the tickets;
+# the raw per-draw logs are throwaway (11-28/29: 15x relocated to 153)
+.devcontainer/vbench-*.log
+vbench-*-logs/
+
+# 15x variant-bench log dir (0008, uid-1000 runs)
+.vbench-1205/
+# root-level container logs (15x / p6d firings; records live in tickets)
+/.15x.log
+/.p6d.log
+
+# uid-1000 container HOME (0008 p6 on 153)
+.home1000/
+
+# A/B bench (plan H2/H4): bundles shipped to 228, the workbench clone, omp
+# state and the ash_enterprise source tree — all machine-local on 228
+.bundles/
+/omp-elixir-workbench/
+.omp/
+.src/
+
+.jobs/
+.worktrees/
+.devcontainer/docker-compose.local.yml
+
+# omp agent workspaces (on the dev host)
+/.omp-work/

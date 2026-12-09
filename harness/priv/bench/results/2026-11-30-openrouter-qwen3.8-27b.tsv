@@ -1,0 +1,11 @@
+date	model	mission	ticket	status	resolved	step_count	tokens	wall_ms
+2026-11-30T16:35:11.557302Z	openrouter-qwen3.8-27b	m0-locator-1796055919	bench-t1-daemon-port-range-1796056177	failed	false	6	131222	333286
+2026-11-30T17:02:06.605339Z	openrouter-qwen3.8-27b	m0-locator-1796055919	bench-t2-mcp-base-url-1796056177	completed	true	34	3146018	1615047
+2026-11-30T17:13:03.565315Z	openrouter-qwen3.8-27b	m0-locator-1796055919	bench-t3-daemon-failure-1796056177	completed	true	12	288920	656953
+2026-11-30T20:25:17.910023Z	openrouter-qwen3.8-27b	m0-locator-1796067373	t1-daemon-port-range-crash-1796067622	crashed	false	0	0	2694500
+2026-11-30T20:25:17.914988Z	openrouter-qwen3.8-27b	m0-locator-1796067373	t2-mcp-base-url-crash-1796067622	crashed	false	0	0	2
+2026-11-30T20:25:17.916310Z	openrouter-qwen3.8-27b	m0-locator-1796067373	t3-daemon-failure-crash-1796067622	crashed	false	0	0	1
+2026-11-30T21:43:05.722541Z	openrouter-qwen3.8-27b	m0-locator-1796074041	bench-t1-daemon-port-range-1796074307	completed	true	15	473998	677495
+2026-11-30T21:46:09.991580Z	openrouter-qwen3.8-27b	m0-locator-1796074041	bench-t2-mcp-base-url-1796074307	failed	false	4	76682	184268
+2026-11-30T21:53:06.652597Z	openrouter-qwen3.8-27b	m0-locator-1796074041	bench-t3-daemon-failure-1796074307	completed	false	9	199741	416660
+2026-11-30T23:45:08.765154Z	openrouter-qwen3.8-27b	m0-locator-1796081717	bench-t1-daemon-port-range-1796081977	failed	false	6	176309	330972

@@ -1,0 +1,44 @@
+# Tests run without the app booted; the pure modules that need OTP apps
+# (the mission lock hashes via :crypto) start them explicitly.
+:crypto.start() || :crypto
+
+defmodule Harness.TestTmp do
+  @moduledoc """
+  A scratch directory name no other test, and no other `mix test` VM on the host, can pick.
+
+  `System.unique_integer/1` restarts in every VM, so two suites running at once (an agent's
+  `mix test`, the mission done-check, the evaluator, a gate) chose the same
+  `/tmp/<prefix>_N`: one VM's `git commit` found "nothing to commit", or another VM's cleanup
+  deleted a fixture mid-test (the flaky "write refuses to clobber an unread file"). The name
+  carries the OS pid and random bytes as well.
+  """
+  @spec dir(String.t()) :: String.t()
+  def dir(prefix) do
+    suffix = Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    Path.join(System.tmp_dir!(), "#{prefix}-#{System.pid()}-#{suffix}")
+  end
+
+  @doc """
+  A fresh scratch directory outside the project tree, removed when the test ends. Use it from a
+  `setup` block instead of ExUnit's `@tag :tmp_dir`: that tag makes `harness/tmp/<Module>/<test>`
+  inside the project directory and leaves it there, and in an agent's worktree those untracked
+  files put the mission's footprint criterion out of scope (mission arm: every ticket ran to
+  the cap while the agent chased files it never made).
+  """
+  @spec setup_dir(String.t()) :: String.t()
+  def setup_dir(prefix) do
+    dir = dir(prefix)
+    File.mkdir_p!(dir)
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf(dir) end)
+    dir
+  end
+end
+
+# The A/B bench hides harness/missions/m1-ash-bench from an agent's worktree
+# (scripts/bench-lib.sh). Tests tagged :needs_bench_dir read that directory: they test the
+# bench's own machinery, not the code a ticket is about. Without the directory they are
+# excluded, so the suite an agent runs, the mission done-check runs and the evaluator runs
+# in a hidden worktree is the same suite, and it is green before the agent acts.
+bench_dir? = File.dir?(Path.expand("../missions/m1-ash-bench", __DIR__))
+
+ExUnit.start(exclude: if(bench_dir?, do: [], else: [needs_bench_dir: true]))

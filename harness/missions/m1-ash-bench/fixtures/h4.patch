@@ -1,0 +1,279 @@
+diff --git c/harness/lib/harness/daemons/pool.ex w/harness/lib/harness/daemons/pool.ex
+index 75190b1..f61ca8f 100644
+--- c/harness/lib/harness/daemons/pool.ex
++++ w/harness/lib/harness/daemons/pool.ex
+@@ -356,35 +356,6 @@ defmodule Harness.Daemons.Pool do
+     end
+   end
+ 
+-  # A worktree whose directory has vanished (teardown removed it but left
+-  # the registry row; a wiped disk) can never serve a daemon. The kill path
+-  # is double-gated on an independent second read (the daemon's /proc cwd),
+-  # so a single stat flake cannot kill a healthy daemon.
+-  defp worktree_gone?(path) do
+-    case File.stat(Path.join(path, "harness")) do
+-      {:ok, _} -> false
+-      {:error, _} -> true
+-    end
+-  end
+-
+-  # Kills a leftover daemon serving a vanished worktree, but only when we
+-  # can verify from its /proc cwd that it belongs to that path. The port may
+-  # belong to a healthy daemon of another worktree, which must never be
+-  # killed; a failed verification leaves the listener alone.
+-  defp reap_leftover(path, port, pidfile) do
+-    pid = read_pidfile(pidfile)
+-
+-    if pid && daemon_worktree(pid) == path do
+-      IO.puts("pool: killing leftover daemon #{pid} on #{port} (worktree #{path} gone)")
+-      System.cmd("kill", [Integer.to_string(pid)])
+-    else
+-      IO.puts("pool: unverified listener on #{port} for gone worktree #{path}; leaving it")
+-    end
+-
+-    register(path, port, nil, "failed")
+-    :ok
+-  end
+-
+   defp spawn_new(path, state) do
+     with {:ok, port} <- allocate_port(state),
+          {:ok, port} <- settle_port(port) do
+@@ -401,63 +372,41 @@ defmodule Harness.Daemons.Pool do
+ 
+       case probe(port) do
+         :ready ->
+-          if worktree_gone?(path) do
+-            # A live listener for a vanished worktree is a leftover of an
+-            # earlier run (a killed VM orphans its daemon; the worktree
+-            # tears down behind it). Adopting it serves a deleted tree: file
+-            # ops fail and the port keeps lying "ready" (11-22: an adopted
+-            # leftover died mid-run and connrefused the rest of the P3
+-            # acceptance). Fail fast with a clear reason instead.
+-            reap_leftover(path, port, pidfile)
+-            {:error, {:workspace_missing, path}}
+-          else
+-            # An orphan from a previous run already serves this port: adopt it.
+-            pid = read_pidfile(pidfile)
++          # An orphan from a previous run already serves this port: adopt it.
++          pid = read_pidfile(pidfile)
+ 
+-            entry = %{
+-              path: path,
+-              port: port,
+-              pid: pid,
+-              pidfile: pidfile,
+-              ref: live_ref(pid),
+-              started_at: DateTime.utc_now(),
+-              last_seen: DateTime.utc_now()
+-            }
++          entry = %{
++            path: path,
++            port: port,
++            pid: pid,
++            pidfile: pidfile,
++            ref: live_ref(pid),
++            started_at: DateTime.utc_now(),
++            last_seen: DateTime.utc_now()
++          }
+ 
+-            register(path, port, pid, "running")
+-            {:ok, entry.port, put_in(state.entries[path], entry)}
+-          end
++          register(path, port, pid, "running")
++          {:ok, entry.port, put_in(state.entries[path], entry)}
+ 
+         _other ->
+-          if worktree_gone?(path) do
+-            # A vanished worktree can never boot a daemon: the spawn's `cd`
+-            # dies in seconds and wait_ready would otherwise burn the full
+-            # boot timeout (900s for acceptance) probing a port nothing will
+-            # ever bind, then record a failed registry row the next run
+-            # reuses (11-22: 15 min of connrefused per tool call parked the
+-            # P3 acceptance run on a ghost workspace).
+-            register(path, port, nil, "failed")
+-            {:error, {:workspace_missing, path}}
+-          else
+-            task = Task.async(fn -> System.cmd("/bin/sh", ["-c", cmd]) end)
++          task = Task.async(fn -> System.cmd("/bin/sh", ["-c", cmd]) end)
+ 
+-            entry = %{
+-              path: path,
+-              port: port,
+-              pid: task.pid,
+-              pidfile: pidfile,
+-              ref: Process.monitor(task.pid),
+-              started_at: DateTime.utc_now(),
+-              last_seen: nil
+-            }
++          entry = %{
++            path: path,
++            port: port,
++            pid: task.pid,
++            pidfile: pidfile,
++            ref: Process.monitor(task.pid),
++            started_at: DateTime.utc_now(),
++            last_seen: nil
++          }
+ 
+-            register(path, port, task.pid, "starting")
++          register(path, port, task.pid, "starting")
+ 
+-            entry = wait_ready(entry)
+-            register(path, port, entry.pid, if(entry.last_seen, do: "running", else: "failed"))
++          entry = wait_ready(entry)
++          register(path, port, entry.pid, if(entry.last_seen, do: "running", else: "failed"))
+ 
+-            {:ok, entry.port, put_in(state.entries[path], entry)}
+-          end
++          {:ok, entry.port, put_in(state.entries[path], entry)}
+       end
+     end
+   end
+diff --git c/harness/test/harness/daemons/pool_test.exs w/harness/test/harness/daemons/pool_test.exs
+deleted file mode 100644
+index a023b65..0000000
+--- c/harness/test/harness/daemons/pool_test.exs
++++ /dev/null
+@@ -1,142 +0,0 @@
+-defmodule Harness.Daemons.PoolTest do
+-  @moduledoc """
+-  Pool robustness against ghost workspaces (11-22: a ready workspace record
+-  whose worktree directory had since been removed parked the P3 acceptance
+-  run — every tool call burned the full daemon boot timeout, 15 min of
+-  connrefused, on a path that can never serve).
+-
+-  A vanished worktree must fail fast with a clear reason, and a live
+-  listener that merely shares the port (a foreign daemon, or a test stub)
+-  must never be killed: the kill is double-gated on the daemon's /proc cwd
+-  matching the workspace path.
+-  """
+-  use ExUnit.Case, async: false
+-
+-  alias Harness.Daemons.Pool
+-
+-  setup_all do
+-    # Tests run without the app booted (test_helper); the pool is an app
+-    # child and its registry writes go through the repo (unit suite runs
+-    # against the migrated test database, config/test.exs).
+-    {:ok, _} = Application.ensure_all_started(:harness)
+-    :ok
+-  end
+-
+-  test "ensure_running on a vanished worktree fails fast" do
+-    # The default range, explicitly: test order is shuffled and the other
+-    # test reconfigures the range.
+-    Application.put_env(:harness, :daemon_pool, port_range: {4100, 4119})
+-
+-    path = ghost_path()
+-
+-    started = System.monotonic_time(:millisecond)
+-
+-    assert {:error, {:workspace_missing, ^path}} = Pool.ensure_running(path, 5_000)
+-
+-    # The pre-fix behaviour burned the full boot timeout (900s in
+-    # acceptance) in wait_ready probing a port nothing would ever bind.
+-    assert System.monotonic_time(:millisecond) - started < 5_000
+-  end
+-
+-  test "a live foreign listener on the port is left alone" do
+-    Application.put_env(:harness, :daemon_pool, port_range: {4321, 4329})
+-
+-    {pid, port} = spawn_ready_stub(4321)
+-    on_exit(fn -> Process.exit(pid, :kill) end)
+-
+-    path = ghost_path()
+-
+-    # The pool settles on the live port, sees :ready, and the worktree is
+-    # gone: it must fail with a clear reason without killing the foreign
+-    # daemon (its /proc cwd does not match the ghost path).
+-    assert {:error, {:workspace_missing, ^path}} = Pool.ensure_running(path, 5_000)
+-
+-    assert Process.alive?(pid), "a foreign listener must not be killed"
+-    assert port == 4321
+-  end
+-
+-  defp ghost_path do
+-    path = Harness.TestTmp.dir("harness-pool-test")
+-
+-    File.mkdir_p!(Path.join(path, "harness"))
+-    File.rm_rf!(path)
+-    path
+-  end
+-
+-  # A minimal HTTP stub answering the pool's probe (POST / with a
+-  # JSON-RPC ash_daemon_status call): a 200 whose body contains "ready" is
+-  # the pool's :ready condition. Loops on re-accept so it survives the
+-  # Process.alive? assertion.
+-  defp spawn_ready_stub(port) do
+-    {:ok, socket} =
+-      :gen_tcp.listen(port, [
+-        :binary,
+-        active: false,
+-        reuseaddr: true,
+-        ip: {127, 0, 0, 1}
+-      ])
+-
+-    pid = spawn(fn -> loop_accept(socket) end)
+-    {pid, port}
+-  end
+-
+-  defp loop_accept(socket) do
+-    case :gen_tcp.accept(socket, 10_000) do
+-      {:ok, client} ->
+-        # Serve each client in its own process so a silent connection (a
+-        # bare connect) cannot hold up the next probe.
+-        handler = spawn(fn -> receive(do: (:go -> serve(client))) end)
+-        :ok = :gen_tcp.controlling_process(client, handler)
+-        send(handler, :go)
+-        loop_accept(socket)
+-
+-      _ ->
+-        :ok
+-    end
+-  end
+-
+-  defp serve(client) do
+-    case drain_request(client) do
+-      "" ->
+-        :gen_tcp.close(client)
+-
+-      _request ->
+-        body = ~s({"jsonrpc":"2.0","id":1,"result":{"status":"ready"}})
+-
+-        :gen_tcp.send(
+-          client,
+-          "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n" <>
+-            "content-length: #{byte_size(body)}\r\nconnection: close\r\n\r\n" <> body
+-        )
+-
+-        :gen_tcp.close(client)
+-    end
+-  end
+-
+-  defp drain_request(client, acc \\ "") do
+-    case :gen_tcp.recv(client, 0, 5_000) do
+-      {:ok, data} ->
+-        acc = acc <> data
+-
+-        # Read the whole request, headers and content-length body: closing
+-        # with unread bytes makes the kernel send RST and the client loses
+-        # the response.
+-        case String.split(acc, "\r\n\r\n", parts: 2) do
+-          [head, rest] ->
+-            want =
+-              case Regex.run(~r/content-length:\s*(\d+)/i, head) do
+-                [_, n] -> String.to_integer(n)
+-                _ -> 0
+-              end
+-
+-            if byte_size(rest) >= want, do: acc, else: drain_request(client, acc)
+-
+-          _ ->
+-            drain_request(client, acc)
+-        end
+-
+-      _ ->
+-        acc
+-    end
+-  end
+-end

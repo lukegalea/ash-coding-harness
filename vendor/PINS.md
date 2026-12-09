@@ -1,0 +1,76 @@
+# Vendor pins
+
+The `vendor/` checkouts are **gitignored standalone clones** (each keeps its own
+`.git`); this file is the tracked pin record. On a fresh machine, re-clone from
+the upstream remotes and check out the pinned SHAs, then `devenv up`.
+
+The pins are GitHub commits, so any machine with HTTPS access to
+github.com can bootstrap them.
+
+| Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
+|---|---|---|---|---|
+| `ash_agent` | `30e9862128a13a4f7828a95c2dc60e98c3c14365` | `main` (head after #47 verify_with merged, 2026-12-08 released main; #54, #55, #49, #50 and #56 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent_tools` | `c9af3474acedf8fcaf2baa7e63cd231362ecbc17` | `master` (head after #46 merged, 2026-12-04) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
+| `ash_judgments` | `f1b724054c0199aa0642934371b190617948545e` | `main` (head after #51 journeys-touched merged, 2026-12-08 released main) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
+| `ash_acceptance` | `ca4196ce6b1b8beafd2c81d5691d72b2bac5b4c4` | `main` (head after #31 evidence atoms, 2026-12-08 released main) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+```sh
+bin/setup-vendors.sh   # clones, or moves clean existing clones, to the SHAs above
+```
+
+
+Rules (programme "Approach"):
+
+- Changes to vendored extensions happen **in the harness repo** as fork edits on
+  the checkout; upstream when a phase explicitly says so.
+- Bumping a pin = checkout a new SHA here + note the reason and date above.
+- The Elixir/OTP floor is the strictest vendored requirement (`~> 1.20` in
+  ash_agent) — `devenv.nix` pins Elixir 1.20.x on OTP 28, which satisfies all
+  four. If a future bump declares something newer, move the pin in `devenv.nix`.
+
+## Toolchain pin
+
+**Toolchain: Elixir 1.20.5 on OTP 28.5.0.9** (the verified pairing) — the current nixpkgs mainline pair. `devenv.nix` pins nixpkgs to
+main rev `3297d2ccc6` (2026-08-28)
+(`https://github.com/NixOS/nixpkgs/archive/3297d2ccc6768c8bc31720b7c7d6bd2194446ae5.tar.gz`,
+narHash `sha256-WJLsqg9FUFF58DaIzeASIXX5oCNILTqVdlVSZ5F2IPg=` — the NAR
+hash of the unpacked tree, as `builtins.fetchTarball` verifies it) and
+builds the toolchain on top of it:
+
+- **Erlang 28.5.0.9** via `overrideAttrs` on `beam.interpreters.erlang_28`
+  (`version`/`hash` are *builder arguments* — the generic-builder fetches
+  the `OTP-${version}` GitHub tag with that hash — so `overrideAttrs`
+  rebuilds it completely; `.override` only replaces drv *inputs* and would
+  be a silent no-op). Hash `sha256-B1WaKO6q…` = the fetchFromGitHub NAR of
+  the `OTP-28.5.0.9` tag, realized through the pinned rev's own fetch
+  machinery on 2026-11-30. That same code path reproduces nixpkgs' 28.5.0.5
+  pin byte-for-byte, which is the verification that makes the new pin
+  trustworthy.
+- **Elixir 1.20.5** via a re-import of the rev's
+  `pkgs/development/interpreters/elixir/generic-builder.nix` at
+  `version = "1.20.5"` (the rev's `1.20.nix` is frozen at 1.20.3 — that
+  freeze is why this rev was chosen). Hash `sha256-MsRNaW…` = the
+  fetchFromGitHub NAR of the `v1.20.5` tag, same provenance. Built against
+  `erlang_28_5_0_9`; OTP compatibility 27–29 as the rev's 1.20.nix.
+
+**Why the rev is this old (unchanged since 2026-11-14, P2):** the P1 pin
+was `nixpkgs-26.11pre` rev `c7def046b9a8` (Nov 13 snapshot), whose
+`elixir_1_20` at this nixpkgs rev is **1.20.4** — 1.20.4's type checker
+crashed the BEAM non-deterministically mid-compile (even a plain
+`mix run -e 'IO.inspect(…)'`). The pinned rev is the last main commit
+*before* that 1.20.3 → 1.20.4 bump (`e5dfc50fe7`, 2026-08-28); an A/B on
+the same rev across two hosts proved the rev is innocent — the crash
+class is the toolchain *version*, so the rev stays and the toolchain
+moves to the current mainline pair on top of it (above).
+
+## The 11-14 `:safe`-decode incident (why `HarnessTerm` exists)
+
+The harness's `:term`-typed storage attributes (`ModelCall.input/output/usage`,
+`Mission.spec`, `RepoFile.content`) use `Harness.Type.HarnessTerm` — the same
+bytea external term, decoded **without** the `:safe` flag. Rationale in the
+module docs: every term stored is produced by the harness itself (closed loop,
+local single-tenant dev store), so an unflagged `binary_to_term/1` is not a
+realistic injection risk, and the safe decode proved non-deterministic on the
+pinned toolchain. The vendored extensions declare no `:term` storage
+attributes (checked 2026-11-14), so the hazard surface is the harness's own
+types. (The 2026-11-14 incident surfaced on the original development host and

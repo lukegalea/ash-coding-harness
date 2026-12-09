@@ -1,0 +1,17 @@
+{
+  "name": "ash-harness",
+  "dockerComposeFile": ["docker-compose.yml"],
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "${localWorkspaceFolder}:/workspace",
+  "shutdownAction": "none",
+  "overrideCommand": false,
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "elixir-lsp.path": "/usr/local/bin/expert"
+      },
+      "extensions": ["elixir-lsp.elixir-lsp"]
+    }
+  }
+}

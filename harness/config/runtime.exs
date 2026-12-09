@@ -1,0 +1,265 @@
+import Config
+
+# The model registry: HARNESS_MODEL_KEY=<key> names an entry in
+# config/models.exs, and its settings replace the variables below. A cloud
+# entry (or HARNESS_LLM_PROVIDER=openrouter) is refused unless the run's
+# environment sets HARNESS_CLOUD_APPROVED=<provider>. With no key, the older
+# variables apply unchanged. `from_env!` is pure (lib/harness/model/select.ex).
+{registry_entries, _} = Code.eval_file(Path.join(__DIR__, "models.exs"))
+
+# The test suite is hermetic with respect to the registry: `mix test` ignores these variables,
+# so the same suite is green whichever model an arm runs on. Before this, a cloud arm
+# (HARNESS_MODEL_KEY set) ran a suite that failed `telemetry_test.exs`, and the bench's
+# evaluator and the mission done-check both ran that suite.
+selection_env =
+  if config_env() == :test do
+    Map.drop(System.get_env(), ~w(HARNESS_MODEL_KEY HARNESS_CLOUD_APPROVED HARNESS_PROVIDER_ORDER HARNESS_LLM_PROVIDER))
+  else
+    System.get_env()
+  end
+
+model_selection =
+  cond do
+    Code.ensure_loaded?(Harness.Model.Select) ->
+      Harness.Model.Select.from_env!(selection_env, registry_entries)
+
+    selection_env["HARNESS_MODEL_KEY"] not in [nil, ""] or
+        selection_env["HARNESS_LLM_PROVIDER"] == "openrouter" ->
+      raise "HARNESS_MODEL_KEY or a cloud provider is set, but Harness.Model.Select is not loaded " <>
+              "(compile first); refusing to fall back to the local model"
+
+    true ->
+      nil
+  end
+
+# Local inference: an OpenAI-compatible serve, auth-none (a dummy key
+# satisfies req_llm). All of it is environment-overridable; the defaults
+# are local endpoints.
+local_url =
+  (model_selection && model_selection.base_url) ||
+    System.get_env("HARNESS_LOCAL_URL", "http://localhost:8000/v1")
+# The agent's req_llm model id — deliberately NOT HARNESS_MODEL: that
+# variable is the bench's record label, not a model id. Reading it here
+# sent the label to the serve as the model id, and every model call
+# 404'd model_not_found.
+local_model =
+  (model_selection && model_selection.model_id) ||
+    System.get_env("HARNESS_AGENT_MODEL", "local-coder/qwen3.8-27b")
+
+local_api_key =
+  (model_selection && not model_selection.cloud? && model_selection.api_key) ||
+    System.get_env("HARNESS_API_KEY", "local")
+
+# The agent's backend. The default is the local serve;
+# `HARNESS_LLM_PROVIDER=openrouter` switches to the req_llm `:openrouter`
+# provider (default base https://openrouter.ai/api/v1; the key comes from
+# HARNESS_API_KEY, then OPENROUTER_API_KEY — the real key arrives via the
+# fire's environment, never in a commit or a pasted log line). When the model
+# id is routed through OpenRouter, HARNESS_PROVIDER_ORDER pins the serving
+# provider: a comma list becomes the `provider.order` body field with
+# allow_fallbacks false, so OpenRouter tries exactly those, in order, and
+# never rolls the rest of the pool.
+llm_provider =
+  (model_selection && model_selection.llm_provider) || Map.get(selection_env, "HARNESS_LLM_PROVIDER", "openai")
+
+stream_opts = [
+  # Bounded output (the plan's cap) and an idle timeout that survives a
+  # cold model load (some serves unload after idle;
+  # the first call of an hour can take minutes before the first token).
+  # 900s (2026-11-16): 300s aborted a live P3 run mid-reasoning — the
+  # a 27B thinks for minutes at a time under load, and a 5-minute
+  # token gap is normal there. The run's own deadline is the outer bound;
+  # this only kills streams that truly stop making semantic progress.
+  max_tokens: 32_768,
+  stream_idle_timeout: 900_000,
+  connect_timeout: 30_000
+]
+
+# An inline model spec (a map bypasses the LLMDB catalog, which does not
+# know the local serve; the OpenRouter model id needs no catalog entry
+# either — the provider is named in the spec). Gotcha found while making
+# P2.2 pass: LLMDB.Model normalizes the spec's base_url and strips the `/v1`
+# segment, and req_llm only reads base_url from the spec when it is absent
+# from the request opts — so base_url must be set in req_llm_opts (where it
+# is taken verbatim) or requests 404 on `…/chat/completions`. api_key
+# likewise must come from the opts, not the spec; the auth-none serve
+# accepts any dummy key, and OpenRouter takes the real one.
+{agent_model, agent_req_llm_opts} =
+  if llm_provider == "openrouter" do
+    api_key =
+      (model_selection && model_selection.api_key) || System.get_env("HARNESS_API_KEY") ||
+        System.get_env("OPENROUTER_API_KEY") || "local"
+
+    # The provider pin: the req_llm openrouter provider passes the
+    # openrouter_provider map through verbatim into the `provider` body
+    # field (deps/req_llm/.../providers/openrouter.ex: no key filtering),
+    # so OpenRouter's own fields apply (guide: guides/openrouter.md).
+    provider_order =
+      cond do
+        model_selection -> model_selection.provider_order
+        names = selection_env["HARNESS_PROVIDER_ORDER"] -> String.split(names, ",", trim: true)
+        true -> nil
+      end
+
+    pin =
+      case provider_order do
+        order when order in [nil, []] ->
+          []
+
+        order ->
+          [provider_options: [openrouter_provider: %{order: order, allow_fallbacks: false}]]
+      end
+
+    {%{id: local_model, provider: :openrouter}, [api_key: api_key] ++ stream_opts ++ pin}
+  else
+    {%{id: local_model, provider: :openai},
+     [base_url: local_url, api_key: local_api_key] ++ stream_opts}
+  end
+
+# The local model's identity. `revision` is the weights'
+# source and revision as declared by whoever deployed the model (a claim);
+# the fingerprint (canary prompts at temperature 0) is the behavioural check.
+# Only the OpenAI-compatible local endpoint is fingerprinted, and only when
+# it is the agent's provider.
+config :harness, :local_model,
+  models: %{
+    local_model => %{
+      base_url: local_url,
+      revision: System.get_env("HARNESS_SPLASH_REVISION", "undeclared")
+    }
+  }
+
+if config_env() != :test do
+  config :harness, Harness.Model.Fingerprint,
+    enabled: llm_provider != "openrouter" and System.get_env("HARNESS_FINGERPRINT", "1") != "0",
+    models: [%{id: local_model, base_url: local_url, api_key: local_api_key}]
+end
+
+config :harness, Harness.AgentRuntime,
+  model: agent_model,
+  req_llm_opts: agent_req_llm_opts
+
+# The registry key this run was started under (nil without HARNESS_MODEL_KEY):
+# telemetry adds cost and, for a cloud model, who served each call.
+config :harness, Harness.Model.Registry,
+  entries: registry_entries,
+  active: model_selection && model_selection.key
+
+# The HMAC key invocation argument digests are taken under. Derive one for
+# any real deployment; a fixed dev key keeps local runs reproducible.
+digest_key =
+  System.get_env("HARNESS_DIGEST_KEY", "harness-dev-digest-key")
+
+config :harness, Harness.Execution.DigestKey,
+  key: digest_key
+
+# The daemon pool (P3): registry port range, idle TTL (the acceptance
+# scripts shorten it via HARNESS_DAEMON_IDLE_TTL_SECONDS at run time — the
+# pool re-reads the env at each sweep, so the config value is the default),
+# and the heartbeat interval.
+daemon_ttl =
+  case Integer.parse(System.get_env("HARNESS_DAEMON_IDLE_TTL_SECONDS") || "1800") do
+    {n, _} when n > 0 ->
+      n
+
+    _ ->
+      1800
+  end
+
+daemon_boot =
+  case Integer.parse(System.get_env("HARNESS_DAEMON_BOOT_TIMEOUT_MS") || "300000") do
+    {n, _} when n > 0 ->
+      n
+
+    _ ->
+      300_000
+  end
+
+config :harness, :daemon_pool,
+  port_range: {4100, 4119},
+  idle_ttl_seconds: daemon_ttl,
+  heartbeat_seconds: 30,
+  boot_timeout_ms: daemon_boot
+
+# Memory v1: the extractor's small chat model (OpenAI-compatible,
+# auth-none) and the pluggable rerank stage, which
+# ships DISABLED (no reranker is deployed anywhere yet; the OpenAI-compatible doc plans it
+# as a later addition on the same host/port pattern).
+chat_url = System.get_env("HARNESS_CHAT_URL", "http://localhost:8080/v1")
+chat_model = System.get_env("HARNESS_CHAT_MODEL", "local_chat-9b")
+rerank_url = System.get_env("HARNESS_RERANK_URL", "http://127.0.0.1:8082/v1")
+rerank_model = System.get_env("HARNESS_RERANK_MODEL", "Qwen/Qwen3-Reranker-0.6B")
+
+config :harness, :memory,
+  local_chat_url: chat_url,
+  local_chat_model: chat_model,
+  rerank: [
+    enabled: System.get_env("HARNESS_RERANK_ENABLED", "false") == "true",
+    url: rerank_url,
+    model: rerank_model
+  ]
+
+# The done-condition's judge (Harness.Mission.Judge): off unless
+# HARNESS_MISSION_JUDGE=1, so a judged criterion waits on a person. On, it is
+# the local serves only: local embeddings for recall, a deterministic
+# lexical rerank (no reranker is deployed), and the local coder model through an
+# ash_judgments profile for the decide and verdict stages. Never a cloud model.
+if System.get_env("HARNESS_MISSION_JUDGE") == "1" do
+  config :ash_judgments,
+    region: :ca,
+    profiles: [
+      [
+        name: :harness_judge,
+        model: System.get_env("HARNESS_JUDGE_MODEL", local_model),
+        # References, resolved at call time (the package refuses literals).
+        base_url: {:system, "HARNESS_JUDGE_URL", local_url},
+        api_key: {:system, "HARNESS_API_KEY", "local"},
+        residency: :in_cluster,
+        region: :ca
+      ]
+    ]
+
+  config :harness, Harness.Mission.Judge,
+    judge: [
+      embedder:
+        {Harness.Mission.Judge.Embeddings,
+         base_url: System.get_env("HARNESS_EMBED_URL", "http://localhost:8081/v1"),
+         model: System.get_env("HARNESS_EMBED_MODEL", "Qwen3-Embedding-0.6B")},
+      reranker: {Harness.Mission.Judge.LexicalReranker, []},
+      decider: {AshJudgments.Acceptance, profile: :harness_judge},
+      verdicter: {AshJudgments.Acceptance, profile: :harness_judge},
+      ledger: {Harness.Mission.Judge.SpanLedger, []}
+    ]
+end
+
+# The repository datasource. The devenv postgres is trust-auth on the
+# local socket pair; the role is the conventional `postgres` (devenv.nix
+# initialScript), the port comes from the devenv environment.
+# PGHOST is deliberately NOT read: the devenv postgres module may export the
+# unix-socket *directory*, which is not a valid TCP host in a url:// URL. The
+# cluster listens on 127.0.0.1 (devenv.nix listen_addresses); the port IS read
+# back from the environment (devenv.nix enterShell) because devenv may shift
+# it to dodge collisions.
+db_user = System.get_env("DB_USER", "postgres")
+db_host = System.get_env("HARNESS_DB_HOST", "127.0.0.1")
+db_port = System.get_env("PGPORT", "5432")
+# The database name must track the MIX_ENV: the devenv shell exports
+# PGDATABASE=<its dev database> for *every* env, so reading it unconditionally
+# redirects MIX_ENV=test (and `mix ecto.migrate` under it) at the dev DB —
+# the 2026-11-17 P4 gate failure: memory tests queried the dev DB and got
+# `no_run` for their fixtures while the test DB sat unmigrated. Test uses the
+# PGDATABASE_TEST override (matching config/test.exs); the dev/prod shells use
+# the devenv-exported PGDATABASE.
+db_name =
+  if config_env() == :test do
+    System.get_env("PGDATABASE_TEST", "harness_test")
+  else
+    System.get_env("PGDATABASE", "harness_#{config_env()}")
+  end
+
+# AshPostgres.Repo is a thin wrapper over Ecto.Repo: the datasource is the
+# normal Ecto.Repo config (url, pool).
+config :harness, Harness.Repo,
+  url: "postgres://#{db_user}@#{db_host}:#{db_port}/#{db_name}",
+  pool_size: 10,
+  pool_timeout: 15_000

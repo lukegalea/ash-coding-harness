@@ -1,0 +1,76 @@
+# harness
+
+The Ash-native coding harness: one process running the data, job and model
+planes for governed agent work.
+
+One process, three planes:
+
+- **Data plane** — `Harness.Repo` (an `AshPostgres.Repo`): agent versions,
+  runs, steps, invocations (the `AshAgent` fragments), the project catalog,
+  missions, workspaces, the model-call journal and notes.
+- **Job plane** — Oban via `AshOban`: `:step`/`:recover` (run lifecycles) and
+  `:execute`/`:reconcile` (governed effects) queues; queues are sized in
+  `config/config.exs` so a slow model cannot hold up a slow effect.
+- **Model plane** — `ReqLLM` (its own Finch pool) against the local fleet;
+  the endpoint is environment-driven, not code-driven.
+
+## Running it
+
+The environment comes from the parent repo's `devenv` (never bare `mix`
+outside `devenv shell`):
+
+```sh
+devenv up            # Postgres 18 (port read back from postgresql.conf -> PGPORT)
+cd harness
+mix ecto.create      # first time only (harness_dev / harness_test)
+mix ecto.migrate
+mix run priv/repo/seeds.exs   # repo files + project + published coder agent
+mix run priv/repo/smoke.exs   # P1 smoke: seeds, endpoints (embed + model)
+mix run priv/first_run.exs    # the first governed Local loop
+```
+
+## Environment (all optional, defaults = the local fleet)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HARNESS_LOCAL_URL` | `http://localhost:8080/v1` | Local OpenAI-compatible serve, auth-none |
+| `HARNESS_MODEL` | `local-coder/qwen3.8-27b` | the model id served there |
+| `HARNESS_API_KEY` | `local` | dummy key; the serve is auth-none |
+| `HARNESS_DIGEST_KEY` | `harness-dev-digest-key` | HMAC key for invocation argument digests; derive a real one for any deployment |
+| `PGPORT` / `PGDATABASE` / `DB_USER` | `5432` / `harness_dev` / `postgres` | devenv Postgres (trust auth) |
+
+The inline model spec in `config/runtime.exs` (id + provider + base_url +
+api_key) bypasses the LLMDB catalog, which does not know the local serve.
+`Harness.AgentRuntime` refuses versions whose `model_profile` is not
+`"default"`, so a run can never silently call a different endpoint.
+
+## Acceptance
+
+- `priv/repo/smoke.exs` — seeds + endpoints must answer (the P1/P2 gate).
+- `priv/first_run.exs` — idempotent by `run_key`: kills mid-run are safe; a
+  second invocation resumes (lease-expired runs are recovered), the journal
+  completes, and exactly one governed effect (`Harness.Note.record`) appears.
+  The P2 acceptance is: run it, kill it, rerun it, and inspect the run row,
+  its steps and its invocations.
+
+## Layout
+
+```
+config/            runtime.exs = fleet + digest + datasource; test.exs = test db
+lib/harness/
+  repo.ex          AshPostgres.Repo (Ecto.Repo wrapper)
+  agent/runtime.ex AshAgent.Runtime: model + GuardedReqLLM per loop
+  ai/              guarded req_llm (budget + journaling wrapper)
+  execution/       the run plane: Identity, ApprovalAuthority, DigestKey
+  execution.ex     AgentVersion/Run/Step/Invocation (nested; AshAgent fragments)
+  catalog.ex       Project
+  mission.ex       Mission, Workspace
+  repo_file.ex     repository files as app data (list/read tools)
+  model_call.ex    journal of every model call
+  note.ex          the governed write effect the agent can perform
+  dev/seeds.ex     idempotent seeds
+priv/
+  repo/seeds.exs   mix run entrypoint for the seeds
+  repo/smoke.exs   endpoint + seed smoke
+  first_run.exs    the first governed loop acceptance
+```

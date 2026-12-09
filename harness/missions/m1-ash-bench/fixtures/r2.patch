@@ -1,0 +1,59 @@
+diff --git a/harness/lib/harness/loop/objections.ex b/harness/lib/harness/loop/objections.ex
+--- a/harness/lib/harness/loop/objections.ex
++++ b/harness/lib/harness/loop/objections.ex
+@@ -164,9 +164,7 @@
+   def classify_file(path, source) do
+     if elixir_path?(path) and is_binary(source) do
+-      case dsl_markers(source) do
+-        [] -> {:non_dsl, []}
+-        markers -> {:dsl, markers}
+-      end
++      # bench fixture (R2): DSL classification dropped
++      {:non_dsl, []}
+     else
+       {:non_dsl, []}
+     end
+diff --git a/harness/test/harness/bench/r2_objections_test.exs b/harness/test/harness/bench/r2_objections_test.exs
+new file mode 100644
+--- /dev/null
++++ b/harness/test/harness/bench/r2_objections_test.exs
+@@ -0,0 +1,39 @@
++defmodule Harness.Bench.R2ObjectionsTest do
++  use ExUnit.Case, async: true
++
++  # Bench fixture (R2): the routing gate must classify Ash-declaring files
++  # as DSL files. Assertion shapes mirror test/harness/loop/objections_test.exs.
++  alias Harness.Loop.Objections
++
++  @resource_source """
++  defmodule Harness.Note do
++    use Ash.Resource, data_layer: :postgres
++
++    def attributes do
++      [
++        id: {:uuid, [primary?: true, readonly: true]},
++        title: :string
++      ]
++    end
++  end
++  """
++
++  @plain_source """
++  defmodule Harness.Note do
++    def hello, do: "world"
++  end
++  """
++
++  test "an Ash resource file classifies as a DSL file" do
++    assert {:dsl, markers} = Objections.classify_file("lib/harness/note.ex", @resource_source)
++    assert "use Ash.Resource" in markers
++  end
++
++  test "a plain Elixir module classifies as non-DSL" do
++    assert {:non_dsl, []} = Objections.classify_file("lib/harness/note.ex", @plain_source)
++  end
++
++  test "a non-Elixir path never classifies" do
++    assert {:non_dsl, []} = Objections.classify_file("README.md", "use Ash.Resource actions do")
++  end
++end

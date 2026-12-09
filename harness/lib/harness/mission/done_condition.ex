@@ -1,0 +1,100 @@
+defmodule Harness.Mission.DoneCondition do
+  @moduledoc """
+  The harness's done-condition (`AshAgent.Mission.DoneCondition`): the package's
+  staged check (observed criteria, then journeys, then judged), with the coding
+  evidence the run's rows do not hold.
+
+  `evidence_opts/3` finds the run's workspace (its subject, a
+  `Harness.Mission.Workspace`) and adds, for `AshAcceptance.AgentRun`:
+
+    * `checks`: the catalogue checks the mission's criteria read
+      (`Harness.Mission.Catalogue.checks_for/2`), run by `Harness.Mission.Checks`
+      in the worktree, outside the agent's tools;
+    * `changes`: the files the run changed, since the workspace's base;
+    * `tree`: the worktree's HEAD.
+
+  A run with no workspace adds nothing, so a criterion that reads checks or
+  changes is `unknown` and the run waits on a person: unknown never passes.
+
+  The self-check turn lists the criteria's wording
+  (`Harness.Mission.Catalogue.self_check_prompt/1`). No journeys yet.
+
+  A judged criterion (one with no deterministic observation) goes to
+  `Harness.Mission.Judge`, over the evidence the observed stage already gathered
+  (the package passes it in `opts`, so the checks are not re-run). With no judge
+  configured it waits on a person, as it always did.
+  """
+
+  use AshAgent.Mission.DoneCondition
+
+  alias Harness.Mission.{Catalogue, Checks}
+
+  @impl true
+  def self_check_prompt(_run, mission), do: Catalogue.self_check_prompt(mission.criteria || [])
+
+  @impl true
+  def judge(criterion, run, _mission, opts), do: Harness.Mission.Judge.verdict(criterion, run, opts)
+
+  # Slack for the git reads and the verdict around the checks.
+  @lease_margin_ms 60_000
+
+  @doc """
+  A lease covering every check the run's criteria read, each at its cap
+  (`Harness.Mission.Checks.cap_ms/0`), plus a margin; the package default when
+  there are none.
+  """
+  @impl true
+  def lease_for(run, mission) do
+    case workspace(run) && specs(mission) do
+      specs when is_list(specs) and specs != [] ->
+        length(specs) * Checks.cap_ms() + @lease_margin_ms
+
+      _none ->
+        AshAgent.Mission.DoneCondition.default_lease_for()
+    end
+  end
+
+  @impl true
+  def evidence_opts(run, mission, _opts) do
+    case workspace(run) do
+      nil ->
+        []
+
+      workspace ->
+        specs = specs(mission)
+
+        [
+          checks: runner().(workspace.path, specs),
+          changes: Checks.changes(workspace.path, workspace.base),
+          tree: Checks.tree(workspace.path)
+        ]
+        |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    end
+  end
+
+  defp specs(mission) do
+    case Catalogue.item(mission.goal_item) do
+      {:ok, item} -> Catalogue.checks_for(item.checks, mission.criteria || [])
+      {:error, _} -> []
+    end
+  end
+
+  # Swappable in tests; the checks run real commands otherwise.
+  defp runner do
+    Application.get_env(:harness, __MODULE__, [])
+    |> Keyword.get(:checks, &Checks.run/2)
+  end
+
+  defp workspace(%{subject_type: type, subject_id: id})
+       when type in ["Harness.Mission.Workspace", "Elixir.Harness.Mission.Workspace"] and
+              is_binary(id) do
+    case Ash.get(Harness.Mission.Workspace, id, authorize?: false, not_found_error?: false) do
+      {:ok, %{path: path} = workspace} when is_binary(path) -> workspace
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp workspace(_run), do: nil
+end

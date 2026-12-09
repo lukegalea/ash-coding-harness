@@ -1,0 +1,76 @@
+diff --git i/harness/lib/harness/bench/suite.ex w/harness/lib/harness/bench/suite.ex
+index 480fdb8..c2faa91 100644
+--- i/harness/lib/harness/bench/suite.ex
++++ w/harness/lib/harness/bench/suite.ex
+@@ -1,18 +1,11 @@
+ defmodule Harness.Bench.Suite do
+   @moduledoc """
+   Reads an ExUnit run's output for the A/B evaluator's suite check.
+-
+-  Only ExUnit's *failure headers* count: a line `  N) test ... (Module)`
+-  followed by its location line `     test/....exs:LINE`. A bare scan for test
+-  file paths also matched compiler-warning locations
+-  (`└─ test/harness/memory/search_test.exs:38`), so the known pool-4321
+-  flake was misread as a real failure and every r*/f* ticket would have
+-  scored `suite=fail` in every arm (12-02 A0b).
+   """
+ 
+   @flake "test/harness/daemons/pool_test.exs"
+ 
+-  @header ~r/^\s+\d+\) test .*\n\s+(test\/[A-Za-z0-9_\/]+_test\.exs):\d+/m
++  @header ~r/(test\/[A-Za-z0-9_\/]+_test\.exs):\d+/
+ 
+   @doc "Unique failing test files, in order of first failure."
+   @spec failing_files(String.t()) :: [String.t()]
+diff --git i/harness/test/harness/bench_suite_test.exs w/harness/test/harness/bench_suite_test.exs
+index 9356374..dd53165 100644
+--- i/harness/test/harness/bench_suite_test.exs
++++ w/harness/test/harness/bench_suite_test.exs
+@@ -1,47 +1,6 @@
+ defmodule Harness.Bench.SuiteTest do
+   use ExUnit.Case, async: true
+ 
+-  alias Harness.Bench.Suite
+-
+-  @pool_flake_run """
+-       warning: unused variable "x"
+-       │
+-    38 │     x = 1
+-       │
+-       └─ test/harness/memory/search_test.exs:38
+-
+-    1) test a live foreign listener on the port is left alone (Harness.Daemons.PoolTest)
+-       test/harness/daemons/pool_test.exs:41
+-       ** (exit) :badarg
+-
+-       └─ test/harness/memory/extractor_test.exs:25:3
+-  Finished in 1.8 seconds (0.7s async, 1.0s sync)
+-  Result: 102/103 passed
+-  Failed: 1 test
+-  """
+-
+-  test "warning locations are not failures; the pool flake alone is a flake" do
+-    assert Suite.failing_files(@pool_flake_run) == ["test/harness/daemons/pool_test.exs"]
+-    assert {:flake, ["test/harness/daemons/pool_test.exs"]} = Suite.classify(@pool_flake_run)
+-  end
+-
+-  test "a real failure next to the flake is a fail" do
+-    out =
+-      @pool_flake_run <>
+-        """
+-          2) test archive keeps recorded_at (Harness.NoteTest)
+-             test/harness/note_test.exs:12
+-             Assertion with == failed
+-        """
+-
+-    assert {:fail, files} = Suite.classify(out)
+-    assert files == ["test/harness/daemons/pool_test.exs", "test/harness/note_test.exs"]
+-  end
+-
+-  test "no failure header in the tail is a fail with no files" do
+-    assert {:fail, []} = Suite.classify("** (Mix) compilation failed")
+-  end
+-
+   describe "WorkspaceOps.derive_exit/1 summary formats" do
+     alias Harness.Mission.WorkspaceOps
+ 

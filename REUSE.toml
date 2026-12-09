@@ -1,0 +1,10 @@
+version = 1
+
+# The whole repository is MIT-licensed (see LICENSE).
+# Files listed here carry exceptions or additional copyright notes.
+
+[[annotations]]
+path = "**"
+precedence = "override"
+SPDX-License-Identifier = "MIT"
+SPDX-FileCopyrightText = "2026 Luke Galea"

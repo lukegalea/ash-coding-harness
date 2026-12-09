@@ -1,0 +1,1 @@
+Complete the ticket in the current checkout. Ground every answer or edit in what the code actually declares. Run the relevant tests after any edit. Do not commit, push, or change files outside the ticket. Never run database drop/reset commands. When finished, state what you changed and how you verified it.

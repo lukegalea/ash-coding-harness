@@ -1,0 +1,32 @@
+diff --git a/harness/lib/harness/mission/envelope.ex b/harness/lib/harness/mission/envelope.ex
+--- a/harness/lib/harness/mission/envelope.ex
++++ b/harness/lib/harness/mission/envelope.ex
+@@ -59,6 +59,6 @@
+     wall = env.wall_ms - usage[:wall_ms]
+     tokens = env.tokens - usage[:tokens]
+-    steps = env.steps - 1
++    steps = env.steps # bench fixture (R3): step budget not consumed
+     repairs = if usage[:repair], do: env.repairs - 1, else: env.repairs
+
+     reasons =
+diff --git a/harness/test/harness/bench/r3_envelope_test.exs b/harness/test/harness/bench/r3_envelope_test.exs
+new file mode 100644
+--- /dev/null
++++ b/harness/test/harness/bench/r3_envelope_test.exs
+@@ -0,0 +1,16 @@
++defmodule Harness.Bench.R3EnvelopeTest do
++  use ExUnit.Case, async: true
++
++  # Bench fixture (R3): the envelope must stop a mission at its `steps`
++  # budget. Arity/returns per Harness.Mission.Envelope.consume/2.
++  alias Harness.Mission.Envelope
++
++  test "the envelope exhausts on :steps once the step budget is spent" do
++    env = Envelope.init(%{budget: %{tokens: 100, wall_ms: 100, steps: 2}})
++
++    assert {:ok, _} = Envelope.consume(env, %{tokens: 0, wall_ms: 0})
++    assert {:exhausted, _, [:steps]} = Envelope.consume(env, %{tokens: 0, wall_ms: 0})
++    # already exhausted: still reports the reason
++    assert {:exhausted, _, [:steps]} = Envelope.consume(env, %{tokens: 0, wall_ms: 0})
++  end
++end

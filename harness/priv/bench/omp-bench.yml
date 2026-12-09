@@ -1,0 +1,16 @@
+# A/B bench overlay for the ash-local profile (scripts/bench-ab.sh passes it
+# with --config). Purpose: pin ONE model for the whole run. The profile
+# otherwise falls back to local-chat/chat-27b (a different model on a different
+# endpoint), which would poison a same-model comparison. The smol/tiny/commit/
+# judge roles are pinned to the same local coder model so any role use stays on it.
+modelRoles:
+  default: local-coder/qwen3.8-27b
+  task: local-coder/qwen3.8-27b
+  plan: local-coder/qwen3.8-27b
+  smol: local-coder/qwen3.8-27b
+  tiny: local-coder/qwen3.8-27b
+  commit: local-coder/qwen3.8-27b
+  judge: local-coder/qwen3.8-27b
+retry:
+  enabled: false
+  modelFallback: false

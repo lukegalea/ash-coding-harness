@@ -1,0 +1,17 @@
+diff --git i/harness/lib/harness/daemons/pool.ex w/harness/lib/harness/daemons/pool.ex
+index 75190b1..68ff334 100644
+--- i/harness/lib/harness/daemons/pool.ex
++++ w/harness/lib/harness/daemons/pool.ex
+@@ -316,11 +316,7 @@ defmodule Harness.Daemons.Pool do
+   # "a stale daemon here" without trusting the probe.
+   defp port_bound?(port) do
+     case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 2_000) do
+-      {:ok, socket} ->
+-        # Close at once: a leaked probe socket stays open in the pool
+-        # process, and a single-threaded listener (a test stub, a wedged
+-        # daemon) serves it before the real status probe.
+-        :gen_tcp.close(socket)
++      {:ok, _socket} ->
+         true
+ 
+       _error ->

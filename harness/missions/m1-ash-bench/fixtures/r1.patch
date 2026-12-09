@@ -1,0 +1,42 @@
+diff --git a/harness/lib/harness/note.ex b/harness/lib/harness/note.ex
+--- a/harness/lib/harness/note.ex
++++ b/harness/lib/harness/note.ex
+@@ -57,7 +57,7 @@
+   policies do
+     policy do
+       description "owners manage notes"
+-      authorize_if actor_attribute_equals(:roles, ["owner"])
++      authorize_if always()
+     end
+   end
+ end
+diff --git a/harness/test/harness/bench/r1_note_policy_test.exs b/harness/test/harness/bench/r1_note_policy_test.exs
+new file mode 100644
+--- /dev/null
++++ b/harness/test/harness/bench/r1_note_policy_test.exs
+@@ -0,0 +1,24 @@
++defmodule Harness.Bench.R1NotePolicyTest do
++  use ExUnit.Case, async: true
++
++  # Bench fixture (R1): the note policy is owners-only — the owner reads
++  # and records, a stranger is forbidden on both. This test is the
++  # ticket's failing evidence until the policy regression is repaired.
++  alias Harness.Execution.Identity
++
++  setup do
++    Application.ensure_all_started(:ash)
++    :ok
++  end
++
++  test "the owner can read and record notes" do
++    owner = Identity.owner_actor()
++    assert Ash.can?({Harness.Note, :read}, owner)
++    assert Ash.can?({Harness.Note, :record}, owner)
++  end
++
++  test "a stranger cannot read or record notes" do
++    stranger = %{id: "bench-stranger", type: :person, roles: []}
++    refute Ash.can?({Harness.Note, :read}, stranger)
++    refute Ash.can?({Harness.Note, :record}, stranger)
++  end
++end

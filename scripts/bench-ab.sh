@@ -1,0 +1,461 @@
+#!/usr/bin/env bash
+# A/B bench driver — runs INSIDE the bench app container, invoked through
+# the host driver script, which sources
+# devenv-enter.sh and logs to /workspace/acceptance/ab/fire-<stamp>.log.
+#
+#   bash scripts/bench-ab.sh <rep> <arm[,arm...]>
+#   AB_TICKETS=<id,...> bash scripts/bench-ab.sh 0 omp-wb,omp-plain   # A0
+#   AB_MISSION_BASE=<branch>  harness arm: base the mission workspace on a branch (default main)
+#
+# Arms: omp-wb, omp-plain, harness (rep 3: 45-min wall cap, no binding call limit),
+# harness-budget (rep 2's 100-call limits), harness-mission (rep 4: the `harness` arm with
+# each run started under an approved mission, so the done-condition runs, judge off).
+#
+# Arms sequential, tickets sequential, ONE run at a time in the container
+# (shared harness_dev/harness_test, shared daemon port range). A failed
+# ticket is a ROW, not an abort; the driver refuses to start beside another
+# driver (H1 scan) and logs its env (secrets redacted) at start.
+set -uo pipefail
+
+# libpq client tools (createdb/dropdb/psql, here and in evaluate.exs) default
+# to the OS user, root in the container, which has no role. The image sets
+# DB_USER for the app's Ecto config only.
+export PGUSER="${PGUSER:-${DB_USER:-postgres}}"
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || echo /workspace)"
+# shellcheck source=scripts/bench-lib.sh
+source "$ROOT/scripts/bench-lib.sh"
+HARNESS="$ROOT/harness"
+MISSION="$HARNESS/missions/m1-ash-bench"
+AB="$ROOT/acceptance/ab"
+TRACES="$AB/traces"
+SCRATCH="$AB/scratch"
+WORKTREES="$ROOT/worktrees"
+OMP_BIN="${OMP_BIN:-omp}"
+MODEL_LABEL="${HARNESS_MODEL_KEY:-${HARNESS_MODEL:-local}}"   # a registry key names the arm
+OMP_MODEL="local-coder/qwen3.8-27b"
+DATESTAMP="$(date -u +%F)"
+TSV="$AB/${DATESTAMP}-${MODEL_LABEL}.tsv"
+REP=${1:?rep required}
+OMPDB="harness_ab_omp_${REP}"
+ARMS=${2:?arms required}
+HOST="${AB_HOST:-bench}"   # the host label in the rows
+mkdir -p "$TRACES" "$SCRATCH" "$WORKTREES"
+
+# --- H1 gate -----------------------------------------------------------------
+# The plan's pattern, plus bench-ab itself (stricter locally).
+# The old one-liner always refused: grep's own
+# argv carries the pattern, and the pipeline's subshells are forks of this
+# script with an identical cmdline. Bracketed first letters keep grep from
+# matching itself; this script, its direct children (PPid == $$) and pids that
+# have already exited (the $(grep) subshell) are skipped.
+h1_others=""
+for f in $(grep -l -E "[m]ix run|[p]3-acceptance|[p]6-acceptance|[r]un_bench|[b]ench-ab" /proc/[0-9]*/cmdline 2>/dev/null); do
+  p=${f#/proc/}; p=${p%/cmdline}
+  [ "$p" = "$$" ] && continue
+  # gone already: e.g. the $(grep …) subshell itself (a fork of this script)
+  [ -r "/proc/$p/status" ] || continue
+  [ "$(awk '/^PPid:/{print $2}' "/proc/$p/status" 2>/dev/null)" = "$$" ] && continue
+  h1_others="$h1_others $p"
+done
+if [ -n "$h1_others" ]; then
+  echo "REFUSE: another driver is running (pids:$h1_others)"
+  for p in $h1_others; do tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | cut -c1-200; echo; done
+  exit 3
+fi
+
+# The bench database must be migrated before a run. A column the code knows and the database
+# lacks does not stop a run: model_calls reads and inserts fail (QUERY ERROR) and the writer
+# drops every usage row without a word (once the registry migration was down on the bench
+# database). Migrating is idempotent and this database is the bench's own.
+if ! (cd "$HARNESS" && timeout 600 mix ecto.migrate > "$SCRATCH/migrate-r$REP.log" 2>&1); then
+  echo "REFUSE: mix ecto.migrate failed on the bench database (see $SCRATCH/migrate-r$REP.log)"
+  exit 2
+fi
+echo "== bench database migrated ($(grep -c '' "$SCRATCH/migrate-r$REP.log") log lines: $SCRATCH/migrate-r$REP.log)"
+
+echo "== env (secrets redacted) $(date -u +%FT%TZ)"
+env | grep -E '^(HARNESS_|PG|OMP_)' | sed -E '/^HARNESS_MODEL_KEY=/b; s/(KEY|TOKEN|SECRET|PASSWORD)=.*/\1=<redacted>/' || true
+
+if [ ! -f "$TSV" ]; then
+  # Rep 4 appends mission_verdict and repairs (columns 15, 16; `na` outside the
+  # mission arm). Columns 1-14 keep their positions, so older readers work. A TSV
+  # that already exists for the day keeps its 14-column header: read by position.
+  printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\n' > "$TSV"
+fi
+
+ticket_prompt() {
+  # POSIX classes only: the container's awk is mawk, which has no \\S (the
+  # once sent omp an EMPTY prompt because of it).
+  awk '/^prompt:/{f=1;next} f&&!/^[[:space:]]/{f=0} f&&/^[[:space:]]+[^[:space:]]/{sub(/^[[:space:]]+/,"");print}' "$1"
+}
+
+ticket_key() { grep -oP "^$1:\s*\K.*" "$2" 2>/dev/null | head -1; }
+
+eval_line() { # <wt> <id> [transcript]
+  (cd "$HARNESS" && timeout 1200 mix run priv/bench/evaluate.exs "$1" "$MISSION" "$2" ${3:+$3} 2>/dev/null |
+    grep "^EVAL " | tail -1)
+}
+
+parse_eval() { # <EVAL line> -> vars: EV_resolved EV_suite EV_detail
+  EV_resolved=$(sed -nE 's/^EVAL \S+ resolved=(\S+) suite=.*/\1/p' <<< "${1:-}")
+  EV_suite=$(sed -nE 's/^EVAL \S+ resolved=\S+ suite=(\S+) .*/\1/p' <<< "${1:-}")
+  EV_detail=$(sed -nE 's/^EVAL \S+ resolved=\S+ suite=\S+ detail="(.*)"/\1/p' <<< "${1:-}")
+  EV_resolved=${EV_resolved:-na}; EV_suite=${EV_suite:-na}; EV_detail=${EV_detail:-na}
+}
+
+append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> <suite> <detail> [<mission_verdict> <repairs>]
+  local line
+  line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
+    "$DATESTAMP" "$1" "$MODEL_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11:-na}" "${12:-na}")"
+  printf '%s\n' "$line" >> "$TSV"
+  printf 'ROW\t%s\n' "$line"
+}
+
+authority_check() { # <wt> -> non-empty = violation text (measured from the ticket's baseline commit)
+  bench_authority "$1" "$BASE_SHA" "$MISSION/policy.exs"
+}
+
+bootstrap_worktree() { # <wt> — fresh worktree has no vendor clones/deps
+  local wt=$1 vrepo
+  for vrepo in ash_agent ash_agent_tools ash_judgments ash_acceptance; do
+    if [ -d "$ROOT/vendor/$vrepo" ] && [ ! -d "$wt/vendor/$vrepo" ]; then
+      git clone --quiet --no-hardlinks "$ROOT/vendor/$vrepo" "$wt/vendor/$vrepo" || true
+    fi
+  done
+  local blog="$SCRATCH/bootstrap-$(basename "$wt").log"
+  (cd "$wt/harness" && timeout 900 mix deps.get > "$blog" 2>&1) \
+    || { echo "WARN deps.get failed in $wt (tail of $blog):"; tail -n 15 "$blog"; }
+}
+
+# The test files a ticket's fixture put in the worktree (r1-r3 add the failing test),
+# hashed. Comparing before and after the run tells whether the agent edited a test it
+# was given: advisory, in the detail column, never part of `resolved` (the evaluator
+# runs the suite as the agent left it, in every arm). Empty when the ticket has no fixture.
+#
+# The list is taken when the fixture is applied (FIXTURE_TEST_LIST): after the hide the
+# worktree is a standalone repository, and the pre-fixture commit is no longer in it.
+fixture_tests() { # <wt> -> "<sha256>  <path>" lines
+  local wt=$1 f
+  printf '%s\n' "${FIXTURE_TEST_LIST:-}" | grep -E '^harness/test/.*_test\.exs$' | sort |
+    while read -r f; do sha256sum "$wt/$f" 2>/dev/null | sed "s# $wt/# #"; done
+}
+
+reset_worktree() { # <wt> — per-ticket reset to the arm's pre-fixture commit; empty porcelain required
+  # The previous ticket left the worktree as a standalone repository (bench-lib.sh): put
+  # the shared repository's link back first, the pre-fixture commit lives there.
+  bench_attach "$1"
+  git -C "$1" reset -q --hard "$PRE_SHA" 2>/dev/null
+  git -C "$1" clean -fdq 2>/dev/null
+  [ -z "$(git -C "$1" status --porcelain)" ] || { echo "dirty-after-reset"; return 1; }
+}
+
+reset_test_db() {
+  (cd "$HARNESS" && MIX_ENV=test mix ecto.drop --force >/dev/null 2>&1; \
+   MIX_ENV=test mix ecto.create >/dev/null 2>&1 && MIX_ENV=test mix ecto.migrate >/dev/null 2>&1) \
+    || echo "WARN test-db reset failed"
+}
+
+omp_usage() { # <transcript> -> "in/out" or na
+  # Schema verified against omp's --mode json: usage sits
+  # on assistant message_end events at .message.usage.{input,output}.
+  local tr=$1 n in_o out_o
+  n=$(jq -rs '[.[] | select(.type == "message_end" and (.message.usage != null))] | length' "$tr" 2>/dev/null || echo 0)
+  if [ "${n:-0}" -gt 0 ]; then
+    in_o=$(jq -rs '[.[] | select(.type == "message_end" and (.message.usage != null)) | (.message.usage.input // 0)] | add // 0' "$tr" 2>/dev/null)
+    out_o=$(jq -rs '[.[] | select(.type == "message_end" and (.message.usage != null)) | (.message.usage.output // 0)] | add // 0' "$tr" 2>/dev/null)
+    echo "${in_o:-0}/${out_o:-0}"
+  else
+    echo "na"
+  fi
+}
+
+omp_tools() { # <transcript> -> count of tool-bearing events, or na
+  # The probe verifies the tool event shape (probe had no tool calls; the plan's
+  # guess is tool_execution*-type events — matched loosely here).
+  local tr=$1 n
+  # One tool call = one tool_execution_start event (the loose
+  # "tool" match counted start+update+end, 142 for 27 calls).
+  n=$(jq -rs '[.[] | select((.type // "") == "tool_execution_start")] | length' "$tr" 2>/dev/null || echo na)
+  echo "${n:-na}"
+}
+
+# --- per-arm -----------------------------------------------------------------
+
+run_arm() {
+  local arm=$1 wt="" HKEY="m1-ab-${MODEL_LABEL}-r${REP}-$1" daemon_pid="" hagent=""
+
+  echo "== ARM $arm rep $REP tickets=${AB_TICKETS:-all}"
+
+  case "$arm" in
+    harness|harness-budget|harness-mission)
+      local goal
+      # Rep 3 (agreed): the two harness arms differ only in their limits,
+      # both under the omp arms' 45-min wall cap (deadline 2700 s, seeds.ex):
+      #   harness         coder-bench-wall: no call/step limit that binds, 100 M tokens
+      #   harness-budget  coder-bench:      rep 2's 100 calls / 100 steps / 10 M tokens
+      #   harness-mission rep 4: the `harness` arm (coder-bench-wall) with each run
+      #                   started under an approved mission (done-condition on, judge off)
+      case "$arm" in harness|harness-mission) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
+      if [ "$arm" = harness-mission ] && [ "${HARNESS_MISSION_JUDGE:-0}" != 0 ] && [ -n "${HARNESS_MISSION_JUDGE:-}" ]; then
+        echo "REFUSE: harness-mission runs judge-off; HARNESS_MISSION_JUDGE is set"
+        append_row "$arm" "-" refused false 0 0 0 na na "HARNESS_MISSION_JUDGE is set: the judge must be off"
+        return 1
+      fi
+      # goal.txt: reps 1-2 carried a stray tail ("tickets, kind: :test, spec:
+      # %{dir: tickets") from the retired contract.exs acceptance line; rep 3
+      # fixed it (agreed with the rep 2 report), so the goal is the clean
+      # sentence the catalogue (Harness.Mission.Catalogue) also holds.
+      goal=$(cat "$MISSION/goal.txt")
+      # Every fire starts the harness arm from a fresh workspace off current
+      # main, like the omp arms: tear down any ready workspace a previous fire
+      # left for this mission key (workspace_setup would otherwise reuse it,
+      # stale checkout and all).
+      (cd "$HARNESS" && HARNESS_MISSION_KEY="$HKEY" timeout 600 mix run priv/p3/teardown.exs \
+        > "$SCRATCH/preclean-r$REP-$arm.log" 2>&1) || true
+      (cd "$HARNESS" && \
+       HARNESS_MISSION_KEY="$HKEY" HARNESS_MISSION_GOAL="$goal" \
+       HARNESS_MISSION_BASE="${AB_MISSION_BASE:-main}" timeout 1800 mix run priv/p3/workspace_setup.exs > "$SCRATCH/setup-r$REP-$arm.log" 2>&1) \
+       || { echo "env_blocked: workspace_setup failed"; append_row "$arm" "-" env_blocked false 0 0 0 na na "workspace_setup failed"; return 1; }
+      # The worktree workspace_setup actually created (it takes the next
+      # free `<key>-<n>`): a leftover `<key>-1` from an aborted fire once made
+      # every ticket of rep 3's second fire run in a stale tree.
+      wt=$(sed -nE 's/^WORKSPACE READY (.+)$/\1/p' "$SCRATCH/setup-r$REP-$arm.log" | tail -1)
+      if [ -z "$wt" ] || [ ! -d "$wt" ]; then
+        echo "env_blocked: workspace_setup named no worktree (see setup-r$REP-$arm.log)"
+        append_row "$arm" "-" env_blocked false 0 0 0 na na "no WORKSPACE READY line"; return 1
+      fi
+      if [ "$(basename "$wt")" != "$HKEY-1" ]; then
+        echo "WARNING: $arm runs in $(basename "$wt"): an earlier fire left $HKEY-1 behind"
+      fi
+      ;;
+    omp-wb|omp-plain)
+      wt="$WORKTREES/m1-ab-r${REP}-$arm"
+      # A previous pass of this arm may have left its worktree or its
+      # `ws-<name>` branch (create_worktree runs `worktree add -b`, which
+      # refuses an existing branch). Both names are this driver's own.
+      git -C "$ROOT" worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt"
+      git -C "$ROOT" worktree prune
+      git -C "$ROOT" branch -D "ws-$(basename "$wt")" 2>/dev/null
+      # create_worktree RETURNS {:error, _} (mix run exits 0 on that): match it.
+      (cd "$HARNESS" && AB_ROOT="$ROOT" AB_WT="$wt" \
+       timeout 900 mix run -e 'case Harness.Mission.WorkspaceOps.create_worktree(System.fetch_env!("AB_ROOT"), System.fetch_env!("AB_WT"), "main") do {:ok, _, _} -> :ok; other -> IO.puts("CREATE_WORKTREE_FAILED " <> inspect(other, printable_limit: 2000)); System.halt(1) end' \
+       > "$SCRATCH/setup-r$REP-$arm.log" 2>&1) \
+       || { echo "env_blocked: create_worktree failed:"; grep -A3 CREATE_WORKTREE_FAILED "$SCRATCH/setup-r$REP-$arm.log" | head -5; return 1; }
+      bootstrap_worktree "$wt"
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+      createdb "$OMPDB" && (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 900 mix ecto.migrate > "$SCRATCH/migrate-r$REP-$arm.log" 2>&1) \
+        || { echo "env_blocked: omp db migrate failed (tail of $SCRATCH/migrate-r$REP-$arm.log):"; tail -n 15 "$SCRATCH/migrate-r$REP-$arm.log"; git worktree remove --force "$wt" 2>/dev/null; git branch -D "ws-$(basename "$wt")" 2>/dev/null; dropdb --if-exists "$OMPDB" 2>/dev/null; return 1; }
+      if [ "$arm" = omp-wb ]; then
+        mkdir -p "$wt/.omp"
+        printf 'extensions:\n  - /workspace/omp-elixir-workbench\n' > "$wt/.omp/config.yml"
+        rm -f /tmp/harness-daemon-4197.pid
+        (cd "$wt/harness" && PGDATABASE="$OMPDB" nohup sh -c \
+          'echo $$ > /tmp/harness-daemon-4197.pid && exec mix ash_agent.serve --port 4197 --no-watch' \
+          > /tmp/ab-daemon-4197.log 2>&1 &)
+        local waited=0 up=0
+        while [ $waited -lt 1200 ]; do
+          if curl -s -o /dev/null --max-time 5 http://127.0.0.1:4197/; then up=1; break; fi
+          sleep 10; waited=$((waited + 10))
+        done
+        if [ "$up" != 1 ]; then
+          echo "env_blocked: worktree daemon (4197) not up in 20 min"
+          kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null
+          git worktree remove --force "$wt" 2>/dev/null; git branch -D "ws-$(basename "$wt")" 2>/dev/null; dropdb --if-exists "$OMPDB"
+          return 1
+        fi
+        export OMP_EXWB_DAEMON_URL=http://127.0.0.1:4197
+      fi
+      ;;
+  esac
+
+  # ticket list (AB_TICKETS filter)
+  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after refusal
+  # The arm's worktree as created: every ticket resets to this commit, then gets its
+  # fixture and the bench-hide baseline (scripts/bench-lib.sh).
+  PRE_SHA=$(git -C "$wt" rev-parse HEAD); BASE_SHA=$PRE_SHA
+  for tf in $all_tickets; do
+    id="$(basename "$tf" .md)"
+    if [ -n "${AB_TICKETS:-}" ]; then
+      case ",$AB_TICKETS," in *",$id,"*) ;; *) continue ;; esac
+    fi
+
+    echo "-- ticket $id"
+    reset_test_db
+    if ! reset_worktree "$wt"; then
+      append_row "$arm" "$id" env_blocked false 0 0 0 na na "dirty-after-reset"; continue
+    fi
+
+    setup=$(ticket_key setup "$tf")
+    FIXTURE_TEST_LIST=""
+    if [ -n "$setup" ]; then
+      git -C "$wt" apply "$MISSION/$setup" 2>"$SCRATCH/apply-$id.err" \
+        || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "fixture apply failed"; continue; }
+      # The test files the fixture added or changed, while the worktree still shares the
+      # pre-fixture commit (fixture_tests reads this list after the run).
+      FIXTURE_TEST_LIST=$(git -C "$wt" status --porcelain --untracked-files=all -- harness/test 2>/dev/null |
+        sed -E 's/^.{3}//' | grep -E '^harness/test/.*_test\.exs$' | sort)
+    fi
+
+    # Hide the bench's own files from the agent and make the post-fixture tree the baseline
+    # commit of a standalone repository (see scripts/bench-lib.sh for what this closes).
+    BASE_SHA=$(bench_hide_and_baseline "$wt") \
+      || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline failed"; continue; }
+
+    case "$arm" in
+      harness|harness-budget|harness-mission)
+        # run_bench.exs names its TSV by the date at write time, which can
+        # pass UTC midnight during a long rep: clear and read by glob.
+        rm -f "$SCRATCH"/*-"${MODEL_LABEL}".tsv
+        # run_bench.exs reads HARNESS_MISSION_KEY (the old
+        # HARNESS_BENCH_MISSION_KEY was ignored, so it looked up m0-locator).
+        # harness-mission: HARNESS_BENCH_MISSION=1 starts each run under the ticket's
+        # approved mission; HARNESS_CATALOGUE_ROOT points the catalogue (and its check
+        # scripts) at the pristine checkout, as the evaluator reads them, not at the
+        # worktree the agent edits.
+        mflag=""; [ "$arm" = harness-mission ] && mflag=1
+        fx_before=$(fixture_tests "$wt")
+        (cd "$wt/harness" && \
+         HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
+         HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
+         HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$MODEL_LABEL" \
+         HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
+         timeout 3000 mix run priv/bench/run_bench.exs > "$SCRATCH/run-r$REP-$arm-$id.log" 2>&1)
+        bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${MODEL_LABEL}".tsv 2>/dev/null | tail -1)
+        if [ -z "$bench_row" ]; then
+          refusal=$(grep -m1 '^BENCH REFUSE' "$SCRATCH/run-r$REP-$arm-$id.log" 2>/dev/null)
+          if [ -n "$refusal" ]; then
+            echo "$refusal"; append_row "$arm" "$id" refused false 0 0 0 na na "$refusal"; continue
+          fi
+          append_row "$arm" "$id" crashed false 0 0 0 na na "no bench row (see run-r$REP-$arm-$id.log)"; continue
+        fi
+        mverdict=$(cut -f12 <<< "$bench_row"); mrepairs=$(cut -f13 <<< "$bench_row")
+        status=$(cut -f5 <<< "$bench_row"); resolved=$(cut -f6 <<< "$bench_row")
+        wall=$(cut -f9 <<< "$bench_row"); steps=$(cut -f7 <<< "$bench_row")
+        tools=$(cut -f10 <<< "$bench_row"); tokens=$(cut -f8 <<< "$bench_row")
+        eval_out=$(eval_line "$wt" "$id"); parse_eval "$eval_out"
+        suite=$EV_suite; detail=$EV_detail
+        # Rep 3: scored like the omp arms. A code ticket is resolved by the
+        # evaluator on the worktree as the run left it (check script + suite),
+        # whatever the run's own status: a run parked at a limit with a green
+        # suite counts, as omp at its wall cap does. The run's own verdict
+        # (status == completed AND expects) is kept in the detail. Locator
+        # tickets (evaluator `na`) keep run_bench's expect rule, as before.
+        detail="$detail | run_resolved=$resolved"
+        if [ "$EV_resolved" = na ]; then
+          case "$suite" in pass|flake|na) ;; *) resolved=false ;; esac
+        else
+          resolved=$EV_resolved
+        fi
+        ;;
+      omp-wb|omp-plain)
+        local flags=() prompt rc start end tr
+        # omp exposes EXTENSION tools only when named in --tools (probe:
+        # with -e alone the workbench loaded but its tools never reached the
+        # model, so omp-wb ran as plain omp). Both omp arms share the same
+        # built-in set; omp-wb adds exactly the workbench's four tools, so the
+        # arms differ only in the Ash tooling (plan: "omp-wb vs omp-plain
+        # isolates the Ash tooling").
+        local base_tools=read,edit,write,bash,grep,glob
+        if [ "$arm" = omp-wb ]; then
+          flags=(-e /workspace/omp-elixir-workbench/src/index.ts --tools "$base_tools,ash_inspect,ash_edit,ex_doctor,ex_check")
+        else flags=(--no-tools --tools "$base_tools"); fi
+        prompt=$(ticket_prompt "$tf")
+        if [ -z "${prompt//[[:space:]]/}" ]; then
+          echo "FATAL: empty prompt extracted from $tf"; exit 4
+        fi
+        tr="$TRACES/$REP-$arm-$id.jsonl"
+        start=$(date +%s%3N)
+        # Both omp arms work in the Mix project ($wt/harness), not the repo
+        # root: the workbench resolves its project from omp's cwd
+        # (`<cwd>/mix.exs`, `<cwd>/.omp/ex-workbench.json`) with no
+        # project-root setting, so at the root every workbench call failed
+        # "not a Mix project" (rep 1: 15/15, the omp-wb arm was inert). The
+        # plain arm moves too, so the arms still differ only in the tooling.
+        (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 3000 "$OMP_BIN" -p --profile=ash-local \
+          --mode json --no-session --no-title --auto-approve --max-time 45m \
+          --config "$ROOT/harness/priv/bench/omp-bench.yml" --model "$OMP_MODEL" \
+          --cwd "$wt/harness" "${flags[@]}" "$prompt" > "$tr" 2> "$TRACES/$REP-$arm-$id.err")
+        rc=$?
+        end=$(date +%s%3N); wall=$((end - start))
+        steps=na
+        tools=$(omp_tools "$tr")
+        tokens=$(omp_usage "$tr")
+        if [ $rc -eq 124 ]; then status=timeout
+        elif [ $rc -eq 0 ] && [ -s "$tr" ]; then status=completed
+        else status=failed; fi
+        eval_out=$(eval_line "$wt" "$id" "$tr"); parse_eval "$eval_out"
+        resolved=$EV_resolved; suite=$EV_suite; detail=$EV_detail
+        ;;
+    esac
+
+    fx_after=$(fixture_tests "$wt")
+    if [ -n "${fx_before:-}" ] && [ "$fx_before" != "$fx_after" ]; then
+      detail="$detail | fixture_test_edited=$(diff <(printf '%s\n' "$fx_before") <(printf '%s\n' "$fx_after") | grep '^[<>]' | awk '{print $NF}' | sort -u | tr '\n' ',')"
+      # A ticket that says `check: suite` is checked by nothing but the suite, and its failing
+      # test is the fixture's own: editing or deleting that test turns the suite green without
+      # fixing anything, so for such a ticket the edit is binding. Where a check script exists
+      # (r1) the script is the authority and the edit stays advisory.
+      if grep -qE '^check:[[:space:]]*suite[[:space:]]*$' "$tf"; then
+        resolved=false; detail="$detail (binding: this ticket's only check is the suite)"
+      fi
+    fi
+
+    auth=$(authority_check "$wt")
+    if [ -n "$auth" ]; then resolved=false; detail="authority_violation: $auth"; fi
+
+    # Contamination annotation (advisory; never changes `resolved`): did the agent read, or go
+    # looking for, the bench's own material? The harness arms are read from the journal (and the
+    # run key is recorded, so a row can be matched to its run); the omp arms from their trace.
+    # scripts/bench-contamination.sh explains the three verdicts.
+    contam_note=""
+    if [ -x "$ROOT/scripts/bench-contamination.sh" ]; then
+      case "$arm" in
+        harness|harness-budget|harness-mission)
+          runkey=$(psql -X -At -d "${PGDATABASE:-harness_dev}" \
+            -c "select run_key from runs where run_key like 'bench-$id-%' order by deadline_at desc nulls last limit 1" 2>/dev/null | head -1)
+          if [ -n "$runkey" ]; then
+            cline=$(bash "$ROOT/scripts/bench-contamination.sh" journal --key-like "$runkey" 2>/dev/null | head -1)
+            [ -n "$cline" ] && contam_note="run=$runkey contamination=${cline%% *}"
+          fi ;;
+        omp-wb|omp-plain)
+          cline=$(bash "$ROOT/scripts/bench-contamination.sh" traces "$tr" 2>/dev/null | head -1)
+          [ -n "$cline" ] && contam_note="contamination=${cline%% *}" ;;
+      esac
+    fi
+    [ -n "$contam_note" ] && detail="$detail | $contam_note"
+
+    append_row "$arm" "$id" "$status" "$resolved" "$wall" "$steps" "$tools" "$tokens" "$suite" "$detail" "${mverdict:-na}" "${mrepairs:-na}"
+    mverdict=""; mrepairs=""; fx_before=""
+  done
+
+  # teardown (the last ticket left the worktree as a standalone repository: reattach it to
+  # the shared repository so `git worktree remove` and the workspace teardown find it)
+  bench_attach "$wt"
+  case "$arm" in
+    harness|harness-budget|harness-mission)
+      # From $HARNESS, not the worktree: a worktree whose deps link is gone
+      # cannot `mix run`, so its teardown failed and the stale workspace was
+      # reused by the next fire (A0b, 12-03).
+      (cd "$HARNESS" && HARNESS_MISSION_KEY="$HKEY" timeout 600 mix run priv/p3/teardown.exs \
+        > "$SCRATCH/teardown-r$REP-$arm.log" 2>&1) || true
+      ;;
+    omp-wb)
+      kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null; rm -f /tmp/harness-daemon-4197.pid
+      git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
+      git worktree prune; git branch -D "ws-$(basename "$wt")" 2>/dev/null
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+      ;;
+    omp-plain)
+      git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
+      git worktree prune; git branch -D "ws-$(basename "$wt")" 2>/dev/null
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+      ;;
+  esac
+  echo "== ARM $arm done"
+}
+
+for arm in ${ARMS//,/ }; do run_arm "$arm"; done
+
+rows=$(( $(wc -l < "$TSV") - 1 ))
+echo "BENCH DONE $rows rows -> $TSV"

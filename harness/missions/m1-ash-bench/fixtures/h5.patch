@@ -1,0 +1,45 @@
+diff --git i/harness/config/test.exs w/harness/config/test.exs
+index d39199d..2053c4b 100644
+--- i/harness/config/test.exs
++++ w/harness/config/test.exs
+@@ -4,6 +4,8 @@ import Config
+ # second with debug SQL; keep the suite output readable.
+ config :logger, level: :warning
+ 
++config :harness, Oban, testing: :manual
++
+ # The supervised reaper must not tick during tests: the reaper tests call
+ # `DeadlineReaper.reap/1` directly, so a long interval keeps the two from
+ # racing on the same fixture rows.
+@@ -23,22 +25,17 @@ config :harness, Harness.Repo,
+   pool_size: 2,
+   pool_timeout: 5_000
+ 
+-# The Oban the app boots reads the `:oban` key (application.ex:
+-# `AshOban.config([Harness.Domain], Application.get_env(:harness, :oban))`).
+-# Under test it is in `:manual` mode: no queues, no plugins and no stager run,
+-# so no background worker picks up a run a test is stepping by hand
+-# (`Stepper.step`). With `testing: :disabled` and live queues, the `step`
+-# worker raced those tests and they saw `{:ok, :skipped}` instead of
+-# `{:ok, :queued}` (the MissionsTest flake, about 4 runs in 9 on a slow host).
+-# AshOban's triggers still insert their jobs; a test that wants them run
+-# drains the queue explicitly (`Oban.drain_queue/2`).
+-#
+-# (An earlier line here, `config :harness, Oban, testing: :manual`, set a key
+-# nothing reads, so it never took effect.)
+ config :harness, :oban,
+-  testing: :manual,
++  testing: :disabled,
+   repo: Harness.Repo,
+-  cron: [crontab: []]
++  cron: [crontab: []],
++  queues: [
++    default: 1,
++    step: 1,
++    recover: 1,
++    execute: 1,
++    reconcile: 1
++  ]
+ 
+ # No canary calls to the fleet from the suite.
+ config :harness, Harness.Model.Fingerprint, enabled: false

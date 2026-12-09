@@ -1,0 +1,44 @@
+# The `enterprise` devcontainer service (plan H7): ash_enterprise's OWN
+# toolchain pair (Elixir 1.20.4 / OTP 27.3.4.19, its CI gate and builder
+# pin: ash_enterprise Dockerfile ARG BUILDER_IMAGE), never the harness's
+# 28.5 image. Used for packages that need the alternate OTP line.
+#
+# Base images pinned by digest for reproducibility.
+FROM ${NODE_BASE} AS node
+
+FROM ${ELIXIR_BASE}
+
+# build-essential/git/curl: ash_enterprise's builder stage; libxml2-utils:
+# xmllint (its runtime stage); postgresql-client: psql for the dev DBs;
+# inotify-tools: phoenix live reload; procps/jq: script glue.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential git curl jq ca-certificates locales libxml2-utils \
+        postgresql-client procps inotify-tools \
+    && rm -rf /var/lib/apt/lists/* \
+    && locale-gen C.UTF-8 2>/dev/null || true
+
+# The Node release ash_enterprise's devenv and CI use (npm ci in assets/).
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && node --version && npm --version
+
+# Same `devenv shell -- CMD` shim as the app image (devenv-enter.sh).
+COPY bin/devenv-shim.sh /usr/local/bin/devenv
+RUN chmod +x /usr/local/bin/devenv
+
+# Separate mix/hex state from the app service: a different OTP major must
+# not share compiled archives (rebar/hex) with the 28.5 toolchain.
+ENV LANG=C.UTF-8 \
+    MIX_HOME=/state/enterprise/mix \
+    HEX_HOME=/state/enterprise/hex \
+    HARNESS_STATE=/state/enterprise \
+    PGHOST=postgres \
+    PGPORT=5432 \
+    PGUSER=postgres \
+    PGDATABASE=ash_enterprise_dev
+
+WORKDIR /workspace
+CMD ["bash"]

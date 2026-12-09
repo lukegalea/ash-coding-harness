@@ -1,0 +1,570 @@
+defmodule Harness.ToolCall.Actions do
+  @moduledoc """
+  The tool implementations. Every tool action delegates here: resolve
+  the workspace, execute the call through the run's executor (the
+  `Harness.Execution.Executor` seam — in-VM by default), journal the
+  call, return the result JSON.
+
+  A tool *failure* (stale digest, daemon down, a red test run) is not an
+  action failure: it is returned as `{:ok, %{"ok" => false, ...}}` so the
+  model sees the diagnostic and the run can continue. Only a dispatch
+  that cannot resolve its workspace returns an error, and even that is
+  encoded as a failure payload.
+  """
+
+  require Ash.Query
+
+  alias Harness.Execution.Executor
+
+  @doc false
+  def dispatch(input, _opts, context, tool) do
+    started = System.monotonic_time(:millisecond)
+
+    outcome =
+      # The model's input and the tool bodies are both vendor-shaped or
+      # model-shaped; a raise anywhere in here must become a *structured
+      # error* the model can read, not an `outcome_unknown` invocation —
+      # the vendor parks the run on `waiting:tools` for those. An earlier
+      # `argmap` sat *outside* this try, a nil `arguments`
+      # raised there, and the tour run parked with nothing to fail it.
+      try do
+        args = argmap(input)
+
+        if tool in Harness.Loop.Handles.tools() do
+          Harness.Loop.Handles.run(tool, args, run_id_of(input))
+        else
+          case workspace(input) do
+            {:error, reason} ->
+              {:error, {:workspace_unavailable, reason}}
+
+            {:ok, path} ->
+              resolve_executor().execute(path, tool, args)
+          end
+        end
+      rescue
+        e -> {:error, {:dispatch_raised, Exception.message(e)}}
+      catch
+        kind, reason -> {:error, {:dispatch_raised, "#{kind}: #{inspect(reason)}"}}
+      end
+
+    duration = System.monotonic_time(:millisecond) - started
+
+    {result, exit} =
+      case outcome do
+        {:ok, payload} ->
+          {encode(%{"ok" => true, "result" => payload}), 0}
+
+        {:error, reason} ->
+          {encode(%{"ok" => false, "error" => reason_text(reason)}), 1}
+
+        # Total by construction (the try above), but never trust a new
+        # caller's shape over a parked run.
+        other ->
+          {encode(%{"ok" => false, "error" => "internal: " <> inspect(other)}), 1}
+      end
+
+    # R2 (2026-12-02): the journal keeps the FULL result; only the model's
+    # view (the return value, and the invocation row the vendor may replay)
+    # is capped. Before this, the cap ran first and the dropped tail was
+    # lost for good, so attribution and result handles (orchestration
+    # contract Slice A) had nothing to read. The model-visible bytes are
+    # unchanged: `cap_result/1` is deterministic over the journaled text.
+    # The normalized `args` is a local of the try above — it is unbound
+    # when `argmap` raised (an earlier incident), so the journal takes the
+    # raw vendor arguments (Jason encodes nil, maps and lists all).
+    journal_id = journal(context, input, tool, input.arguments, result, exit, duration)
+
+    # Slice 3.2: a capped result names its journal row as a handle
+    # (`tc:<id>`), which `handle_peek` / `handle_grep` read back in pieces.
+    model_result = cap_result(result, journal_id)
+    complete_invocation(context, input, outcome, model_result)
+    {:ok, model_result}
+  end
+
+  # A late completion, for a race the acceptance tours recorded (
+  # both hosts): the invocation's lease expired while this call was still in
+  # flight (a heavy tool against a cold daemon), so the reconcile sweep marked
+  # it `outcome_unknown` and asked a *person* to settle it — and the unattended
+  # tour has none. The run then parks on `waiting:tools` — and nothing
+  # re-steps it: `needs_step` is derived from "no open invocations", and
+  # `outcome_unknown` is not final. Note the vendor fails a run at its
+  # deadline only *at claim time*, and a parked run is never claimed — the
+  # deadline on a parked run is enforced by
+  # `Harness.Execution.DeadlineReaper`, not by the vendor.
+  #
+  # The result that just arrived *is* the settlement: the effect happened and
+  # it came back with this payload, so close the row through the vendor's
+  # `complete_external` (a callback for a row that is already final only
+  # appends evidence, so a double-arrival — this and the sweep, or a person —
+  # is harmless: one wins the fence, the other records evidence).
+  #
+  # Gated on a clean daemon response: a raised dispatch (the daemon may have
+  # died mid-effect) stays with the vendor's conservative `outcome_unknown` +
+  # resolution path, which exists for exactly that case. Best-effort either
+  # way: a refused close (fence, policy) must never fail the tool — the row
+  # then reconciles as it does today.
+  defp complete_invocation(context, input, {:ok, _payload}, result) do
+    case input.context[:ash_agent] || %{} do
+      %{invocation_id: id} when is_binary(id) ->
+        payload =
+          case Jason.decode(result) do
+            {:ok, map} when is_map(map) ->
+              map
+
+            # A capped result is not valid JSON (the truncation marker);
+            # keep it whole under one key instead of dropping it.
+            _ ->
+              %{"raw" => result}
+          end
+
+        with {:ok, [row]} <- read_one(Harness.Execution.Invocation, id),
+             {:ok, _} <-
+               Ash.update(
+                 row,
+                 %{outcome: :succeeded, via: "daemon_journal", result: payload},
+                 action: :complete_external,
+                 actor: context.actor,
+                 tenant: context.tenant
+               ) do
+          :ok
+        else
+          # Fenced (the epoch moved first), refused by policy, or the row is
+          # gone: the row reconciles as it does today.
+          _ ->
+            :ok
+        end
+
+      _ ->
+        :ok
+    end
+  rescue
+    _ ->
+      :ok
+  end
+
+  defp complete_invocation(_context, _input, _other, _result), do: :ok
+
+  # The run's executor. P8.1: every workspace is served in-VM — the
+  # status quo, behind the behaviour seam. P8.2 resolves it from the
+  # mission registry row (kind: daemon | runner) instead of this default.
+  defp resolve_executor, do: Executor.InVm
+
+  # The model's context is a budget: the vendor replays the whole transcript
+  # on every turn, so a tool result is bounded at the source. An unbounded
+  # result (a whole-tree listing is ~4.3 MB / ~1 M tokens for this repo)
+  # overflows the model window and the run stalls to its deadline. The cap
+  # keeps the head, where the summary fields sit, and the marker tells the
+  # model to re-request with a narrower path or prefix.
+  #
+  # 32 KB, not 100 KB: the cap is per result, but results accumulate across
+  # turns — a 13-call exploration tour carrying 100 KB listings burned the
+  # 250k token budget (an early dogfood run: 255k spent, parked before its
+  # final answer). At 32 KB the same tour lands at roughly half the spend
+  # and the whole-tree listing still shows ~500 paths.
+  @result_chars 32_000
+
+  @doc false
+  # Public for the R2 test: the model view of a journaled result.
+  def cap_result(result, journal_id \\ nil)
+
+  def cap_result(result, journal_id) when is_binary(result) do
+    if byte_size(result) <= @result_chars do
+      result
+    else
+      where =
+        if is_binary(journal_id),
+          do:
+            "the full result (#{String.length(result)} chars) is handle tc:#{journal_id}: read more with " <>
+              "handle_peek(handle, offset, limit) or search it with handle_grep(handle, pattern)",
+          else: "re-request with a narrower path or prefix"
+
+      "#{String.slice(result, 0, @result_chars)}... [result truncated at #{@result_chars} chars; #{where}]"
+    end
+  end
+
+  # --- resolution ---------------------------------------------------------
+
+  # The workspace worktree path: run -> subject (Harness.Mission.Workspace)
+  # -> path. The governed context carries the invocation's id (the
+  # in-loop context would carry run_id directly); the invocation row
+  # bridges to the run.
+  #
+  # Must never raise: a raised dispatch is recorded as invocation
+  # `outcome_unknown` (the vendor: the effect may have happened), and an
+  # outcome_unknown invocation is not a final status — the run would park
+  # on `waiting:tools` until its deadline. Every lookup failure degrades
+  # to the workspace-unavailable error the dispatch encodes as a tool
+  # failure instead.
+  defp workspace(input) do
+    ash = input.context[:ash_agent] || %{}
+
+    # The vendor's governed context (`Executor.context/1`) is an atom-keyed
+    # map: invocation_id, invocation_key, lease_epoch[, lease_token] — no
+    # run_id. The in-loop context carries run_id directly. Accept both
+    # key spellings, atoms first.
+    run_id =
+      ash[:run_id] ||
+        ash[:run_id] ||
+        invocation_run_id(ash[:invocation_id] || ash[:invocation_id])
+
+    case run_id do
+      nil ->
+        {:error, :no_run}
+
+      run_id ->
+        with {:ok, [run]} <- read_one(Harness.Execution.Run, run_id),
+             {:ok, subject} <- subject_module(run.subject_type),
+             {:ok, [ws]} <- read_one(subject, run.subject_id) do
+          {:ok, ws.path}
+        else
+          _ ->
+            {:error, :no_workspace}
+        end
+    end
+  rescue
+    _ ->
+      {:error, :no_workspace}
+  end
+
+  # The vendor's governed context (`context.ash_agent`) carries the
+  # invocation id, not the run id; bridge through the invocation row.
+  defp invocation_run_id(nil), do: nil
+
+  defp invocation_run_id(id) do
+    case read_one(Harness.Execution.Invocation, id) do
+      {:ok, [inv]} -> inv.run_id
+      _ -> nil
+    end
+  end
+
+  # All callers look up a record by its primary key. Ash 3's filter macro
+  # expands at compile time, so the condition is an interpolated expression
+  # (the vendor's own idiom); a keyword list passed as a variable is not a
+  # valid condition ("Invalid reference conditions").
+  defp read_one(resource, id) do
+    resource
+    |> Ash.Query.new()
+    |> Ash.Query.filter(id == ^id)
+    |> Ash.read(authorize?: false)
+  end
+
+  # Strict allowlist: the subject type comes from a DB column, so we must
+  # never turn arbitrary strings into atoms (atom-table growth). Referencing
+  # the modules here also guarantees they are loaded — `to_existing_atom`
+  # would crash on a module the BEAM has not yet referenced.
+  @subject_modules %{
+    "Harness.Mission.Workspace" => Harness.Mission.Workspace
+  }
+
+  defp subject_module(name) do
+    case Map.get(@subject_modules, name) do
+      nil -> {:error, :no_subject}
+      mod -> {:ok, mod}
+    end
+  end
+
+  defp argmap(input) do
+    input.arguments
+    |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Map.new()
+  end
+
+  # --- the journal --------------------------------------------------------
+
+  # Best-effort: a journal failure must never fail the tool.
+  defp journal(context, input, tool, args, result, exit, duration) do
+    run_id =
+      case input.context[:ash_agent] || %{} do
+        %{run_id: run_id} when is_binary(run_id) ->
+          run_id
+
+        %{invocation_id: invocation_id} when is_binary(invocation_id) ->
+          invocation_run_id(invocation_id)
+
+        _ ->
+          nil
+      end
+
+    attributes = %{
+      run_id: run_id,
+      seq: nil,
+      tool: tool,
+      args: encode(args),
+      result: result,
+      exit_code: exit,
+      duration_ms: duration
+    }
+
+    case Ash.create(Harness.ToolCall, attributes,
+           action: :journalize,
+           actor: context.actor,
+           tenant: context.tenant
+         ) do
+      {:ok, row} ->
+        row.id
+
+      {:error, _} ->
+        nil
+    end
+  rescue
+    _ ->
+      nil
+  end
+
+  # The run a tool call belongs to (in-loop context, or via its invocation).
+  defp run_id_of(input) do
+    case input.context[:ash_agent] || %{} do
+      %{run_id: run_id} when is_binary(run_id) -> run_id
+      %{invocation_id: id} when is_binary(id) -> invocation_run_id(id)
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp encode(payload) do
+    {:ok, text} = Jason.encode(payload)
+    text
+  end
+
+  # A structured edit error reaches the model as the task's own JSON report
+  # (what was wrong, the diagnostics, whether the file was reverted), not as
+  # an inspected Elixir term.
+  defp reason_text({:edit_rejected, %{} = report}), do: Map.put(report, "kind", "edit_rejected")
+
+  defp reason_text({:nonzero_exit, code, %{} = report}),
+    do: Map.merge(report, %{"kind" => "edit_failed", "exit_status" => code})
+
+  # `{kind, message}` errors (the kit's, unknown_tool, dispatch_raised)
+  # read as "kind: message", not as an inspected tuple.
+  defp reason_text({kind, detail}) when is_atom(kind) and is_binary(detail),
+    do: "#{kind}: #{detail}"
+
+  defp reason_text(reason) when is_atom(reason), do: to_string(reason)
+  defp reason_text(reason), do: inspect(reason)
+end
+
+defmodule Harness.ToolCall.Actions.AshDescribe do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_describe")
+end
+
+defmodule Harness.ToolCall.Actions.AshSearch do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_search")
+end
+
+defmodule Harness.ToolCall.Actions.AshContext do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_context")
+end
+
+defmodule Harness.ToolCall.Actions.AshValidate do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_validate")
+end
+
+defmodule Harness.ToolCall.Actions.AshCan do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_can")
+end
+
+defmodule Harness.ToolCall.Actions.AshForbidden do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_forbidden")
+end
+
+defmodule Harness.ToolCall.Actions.AshRules do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_rules")
+end
+
+defmodule Harness.ToolCall.Actions.AshTransitions do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_transitions")
+end
+
+defmodule Harness.ToolCall.Actions.AshProcesses do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_processes")
+end
+
+defmodule Harness.ToolCall.Actions.AshProcessInstance do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_process_instance")
+end
+
+defmodule Harness.ToolCall.Actions.AshDecisions do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_decisions")
+end
+
+defmodule Harness.ToolCall.Actions.AshReload do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_reload")
+end
+
+defmodule Harness.ToolCall.Actions.AshDaemonStatus do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_daemon_status")
+end
+
+defmodule Harness.ToolCall.Actions.ReadFile do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "read_file")
+end
+
+defmodule Harness.ToolCall.Actions.ListFiles do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "list_files")
+end
+
+defmodule Harness.ToolCall.Actions.RunTests do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "run_tests")
+end
+
+defmodule Harness.ToolCall.Actions.AshEdit do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_edit")
+end
+
+defmodule Harness.ToolCall.Actions.MemorySearch do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "memory_search")
+end
+
+defmodule Harness.ToolCall.Actions.HandlePeek do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "handle_peek")
+end
+
+defmodule Harness.ToolCall.Actions.HandleGrep do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "handle_grep")
+end
+
+defmodule Harness.ToolCall.Actions.KitRead do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "read")
+end
+
+defmodule Harness.ToolCall.Actions.KitGrep do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "grep")
+end
+
+defmodule Harness.ToolCall.Actions.KitGlob do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "glob")
+end
+
+defmodule Harness.ToolCall.Actions.KitEdit do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit")
+end
+
+defmodule Harness.ToolCall.Actions.KitWrite do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "write")
+end
+
+defmodule Harness.ToolCall.Actions.KitShell do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "shell")
+end
+
+defmodule Harness.ToolCall.Actions.KitTest do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "test")
+end
+
+defmodule Harness.ToolCall.Actions.KitDiagnostics do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "diagnostics")
+end
+
+defmodule Harness.ToolCall.Actions.KitEditSymbol do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_symbol")
+end
+
+defmodule Harness.ToolCall.Actions.KitEditSection do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_section")
+end
+
+defmodule Harness.ToolCall.Actions.KitEditJson do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_json")
+end
+
+defmodule Harness.ToolCall.Actions.KitRewrite do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "rewrite")
+end

@@ -1,0 +1,5 @@
+date	model	mission	ticket	status	resolved	step_count	tokens	wall_ms
+2026-12-01T03:23:08.530557Z	ternary-chat-27b	m0-locator-1796094546	bench-t1-daemon-port-range-1796094784	completed	false	13	377400	603259
+2026-12-01T03:57:59.274112Z	ternary-chat-27b	m0-locator-1796094546	t2-mcp-base-url-crash-1796094784	crashed	false	0	0	2090743
+2026-12-01T03:57:59.275755Z	ternary-chat-27b	m0-locator-1796094546	t3-daemon-failure-crash-1796094784	crashed	false	0	0	1
+2026-12-01T06:23:08Z	ternary-chat-27b	m0-locator-1796094546	bench-t2-mcp-base-url-1796094784	failed	false	14	422137	10800000

@@ -1,0 +1,1 @@
+Answer the locator tickets in tickets/ correctly. Ground every answer in what the harness code actually declares (use the describe/search/context tools — do not guess from your prior knowledge of this codebase). Cite the module and function in each answer.

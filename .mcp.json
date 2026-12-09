@@ -1,0 +1,40 @@
+{
+  "_comment": [
+    "Project-scoped MCP servers (omp loads this via mcp.enableProjectConfig).",
+    "",
+    "ash-agent: the ash_agent_tools daemon -- Ash RESOURCE SEMANTICS over MCP",
+    "  (describe/validate/search/context/forbidden/status/reload). Boot it",
+    "  with `cd harness && mix ash_agent.serve --port 4197` (devenv env).",
+    "  Loopback, no auth, POST-only. Shows as disconnected until a daemon",
+    "  is listening. The daemon serves THIS app (the harness): it introspects",
+    "  the harness's own resources -- that is the point while building it.",
+    "",
+    "serena: oraios/serena over uvx, stdio. SYNTAX-level semantics via Expert",
+    "  (symbols/refs/rename/diagnostics). MUST be used together with",
+    "  ash-agent for Ash DSL files: serena sees syntax, ash-agent sees",
+    "  resources. Launched through bin/devenv-exec, which enters this",
+    "  checkout's devenv (uvx, elixir, expert) and cds to the repo root;",
+    "  --project-from-cwd then finds this checkout, so no machine path",
+        ""
+  ],
+  "mcpServers": {
+    "ash-agent": {
+      "type": "http",
+      "url": "http://127.0.0.1:4197"
+    },
+    "serena": {
+      "type": "stdio",
+      "command": "${CLAUDE_PROJECT_DIR:-.}/bin/devenv-exec",
+      "args": [
+        "uvx",
+        "--from",
+        "git+https://github.com/oraios/serena",
+        "serena",
+        "start-mcp-server",
+        "--mode",
+        "editing",
+        "--project-from-cwd"
+      ]
+    }
+  }
+}

@@ -1,0 +1,82 @@
+providers:
+  local:
+    baseUrl: http://localhost:8080/v1
+    auth: none
+    api: openai-completions
+    models:
+      - id: local-coder/qwen3.8-27b
+        name: Local Qwen3.8-27B (local main)
+        contextWindow: 262144
+        maxTokens: 16384
+        reasoning: true
+        input: [text, image]
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  local-chat:
+    baseUrl: http://localhost:8080/v1
+    auth: none
+    api: openai-completions
+    models:
+      - id: chat-27b
+        name: Ternary LocalChat-2-27B (cheap local chat)
+        contextWindow: 64000
+        maxTokens: 8192
+        reasoning: false
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  local-judge:
+    baseUrl: http://localhost:8080
+    auth: none
+    api: typesafe
+    models:
+      - id: judge-model:e4b
+        kind: judge
+        name: Judge E4B (recommended judge)
+        contextWindow: 8192
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      - id: judge-model:12b
+        kind: judge
+        name: Judge 12B (higher JevBench accuracy)
+        contextWindow: 8192
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      - id: decider:4b
+        kind: judge
+        name: Decider 4B (32K context decisions)
+        contextWindow: 32768
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  local-judge:
+    baseUrl: http://127.0.0.1:11435
+    auth: none
+    api: typesafe
+    models:
+      - id: judge-model:e4b
+        kind: judge
+        name: Judge E4B (local local-judge)
+        contextWindow: 8192
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      - id: jevk5:latest
+        kind: judge
+        name: JevK5 v0.3 (local)
+        contextWindow: 8192
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      - id: kev:0.8b
+        kind: judge
+        name: Kev 0.8B pointer-head (local)
+        contextWindow: 8192
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      - id: nli:latest
+        kind: judge
+        name: NLI zero-shot classifier (local)
+        contextWindow: 8192
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      - id: decider:2b-vision
+        kind: judge
+        name: Decider 2B vision (local)
+        contextWindow: 8192
+        maxTokens: 4096
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }

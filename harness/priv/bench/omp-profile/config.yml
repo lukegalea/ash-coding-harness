@@ -1,0 +1,34 @@
+modelRoles:
+  default: local-coder/qwen3.8-27b
+  task: local-coder/qwen3.8-27b
+  plan: local-coder/qwen3.8-27b
+  smol: local-chat/chat-27b
+  tiny: local-chat/chat-27b
+  commit: local-chat/chat-27b
+  judge: local-judge/judge-model:e4b
+advisor:
+  enabled: false
+skills:
+  enableSkillCommands: true
+retry:
+  enabled: true
+  modelFallback: true
+  fallbackChains:
+    default:
+      - local-chat/chat-27b
+    smol:
+      - local-coder/qwen3.8-27b
+    judge:
+      - local-judge/judge-model:e4b
+      - local-judge/judge-model:12b
+symbolPreset: nerd
+composer:
+  shape: band
+theme:
+  dark: titanium
+  light: light
+update:
+  auto: false
+setupVersion: 3
+compaction:
+  thresholdPercent: 55
