@@ -6,8 +6,6 @@ defmodule Harness.Induction.JudgePrompts.Proposers.EnumerateVariants do
 
   @behaviour AshInduction.Proposer
 
-  alias Harness.Induction.JudgePrompts
-
   @impl true
   def name, do: :enumerate_variants
 
