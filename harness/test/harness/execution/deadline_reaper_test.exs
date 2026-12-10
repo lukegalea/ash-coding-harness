@@ -50,7 +50,16 @@ defmodule Harness.Execution.DeadlineReaperTest do
     Ecto.Adapters.SQL.query!(
       Repo,
       "INSERT INTO agent_versions (id, key, version, instructions, model_profile, limits, content_hash, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [u(version_id), "reaper-#{version_id}", 1, "you are a coding agent", "local", %{}, "test-hash", "published"]
+      [
+        u(version_id),
+        "reaper-#{version_id}",
+        1,
+        "you are a coding agent",
+        "local",
+        %{},
+        "test-hash",
+        "published"
+      ]
     )
   end
 

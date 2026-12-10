@@ -53,7 +53,10 @@ defmodule Harness.Execution.DeadlineReaper do
         runs
         |> Enum.map(fn run ->
           try do
-            case Ash.update(run, %{}, action: :reap_deadline, actor: Execution.Identity.owner_actor()) do
+            case Ash.update(run, %{},
+                   action: :reap_deadline,
+                   actor: Execution.Identity.owner_actor()
+                 ) do
               {:ok, reaped} ->
                 reaped.id
 
@@ -63,7 +66,6 @@ defmodule Harness.Execution.DeadlineReaper do
           rescue
             _ ->
               nil
-
           catch
             _kind, _reason ->
               nil
@@ -74,7 +76,10 @@ defmodule Harness.Execution.DeadlineReaper do
       {:error, error} ->
         # A failed tick must not kill the reaper, but it must be visible:
         # a silently-skipped reaper leaves a parked run unwatched.
-        Logger.error("deadline reaper: run read failed, tick skipped: #{Exception.message(error)}")
+        Logger.error(
+          "deadline reaper: run read failed, tick skipped: #{Exception.message(error)}"
+        )
+
         IO.puts("REAPER-DEBUG error=#{Exception.message(error)}")
 
         []

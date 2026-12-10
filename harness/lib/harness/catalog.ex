@@ -13,53 +13,53 @@ defmodule Harness.Catalog do
       authorizers: [Ash.Policy.Authorizer]
 
     postgres do
-      table "projects"
-      repo Harness.Repo
+      table("projects")
+      repo(Harness.Repo)
     end
 
     attributes do
-      uuid_primary_key :id
+      uuid_primary_key(:id)
 
       attribute :path, :string do
-        public? true
-        writable? true
-        allow_nil? false
-        constraints [max_length: 1024]
+        public?(true)
+        writable?(true)
+        allow_nil?(false)
+        constraints(max_length: 1024)
       end
 
       attribute :vcs, :string do
-        public? true
-        writable? true
-        allow_nil? false
-        default "git"
-        constraints [max_length: 64]
+        public?(true)
+        writable?(true)
+        allow_nil?(false)
+        default("git")
+        constraints(max_length: 64)
       end
 
       attribute :registered_at, :utc_datetime do
-        public? true
-        writable? false
-        default &DateTime.utc_now/0
+        public?(true)
+        writable?(false)
+        default(&DateTime.utc_now/0)
       end
     end
 
     identities do
-      identity :unique_path, [:path]
+      identity(:unique_path, [:path])
     end
 
     actions do
-      defaults [:read]
+      defaults([:read])
 
       create :register do
-        description "Register a repository."
+        description("Register a repository.")
         # Explicit accept: Ash >= 3.0 accepts no attributes by default.
-        accept [:path, :vcs]
+        accept([:path, :vcs])
       end
     end
 
     policies do
       policy do
-        description "owners manage the catalog"
-        authorize_if actor_attribute_equals(:roles, ["owner"])
+        description("owners manage the catalog")
+        authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
   end

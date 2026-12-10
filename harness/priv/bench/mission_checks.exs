@@ -50,7 +50,10 @@ run =
 for c <- item.criteria do
   v = AshAcceptance.AgentRun.Criterion.verdict(c, [run])
   reason = v["reasons"] |> List.wrap() |> List.first() |> to_string() |> String.slice(0, 120)
-  IO.puts("MISSION #{id} criterion #{String.replace(c["id"], ~r{^.*/}, "")} verdict=#{v["verdict"]} #{reason}")
+
+  IO.puts(
+    "MISSION #{id} criterion #{String.replace(c["id"], ~r{^.*/}, "")} verdict=#{v["verdict"]} #{reason}"
+  )
 end
 
 paths = for %{"path" => p} <- changes || [], do: p

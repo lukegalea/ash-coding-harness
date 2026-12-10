@@ -24,9 +24,11 @@ runs =
 
 run = List.first(runs) || raise "no run with run_key #{run_key}"
 
-IO.puts("RUN #{run.run_key} status=#{run.status} model_calls=#{run.model_calls} " <>
-         "steps=#{run.step_count} tool_calls=#{run.tool_call_count} " <>
-         "tokens=#{run.budget_spent} repairs=#{Map.get(run, :repair_count)}")
+IO.puts(
+  "RUN #{run.run_key} status=#{run.status} model_calls=#{run.model_calls} " <>
+    "steps=#{run.step_count} tool_calls=#{run.tool_call_count} " <>
+    "tokens=#{run.budget_spent} repairs=#{Map.get(run, :repair_count)}"
+)
 
 steps =
   Execution.Step
@@ -62,8 +64,10 @@ invocations =
 IO.puts("")
 
 for inv <- invocations do
-  IO.puts("INVOC #{inv.target} status=#{inv.status} class=#{inspect(Map.get(inv, :failure_class))} " <>
-            "err=#{inspect(Map.get(inv, :error_code))}")
+  IO.puts(
+    "INVOC #{inv.target} status=#{inv.status} class=#{inspect(Map.get(inv, :failure_class))} " <>
+      "err=#{inspect(Map.get(inv, :error_code))}"
+  )
 end
 
 IO.puts("")

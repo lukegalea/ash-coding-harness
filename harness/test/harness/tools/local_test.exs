@@ -10,12 +10,19 @@ defmodule Harness.Tools.LocalTest do
 
     test "paths are made relative to harness/ and a tag becomes --only" do
       assert {:ok, ["test/a_test.exs:12", "test/b_test.exs", "--only", "slow"]} =
-               Local.test_argv(%{"target" => "harness/test/a_test.exs:12 test/b_test.exs", "tag" => "slow"})
+               Local.test_argv(%{
+                 "target" => "harness/test/a_test.exs:12 test/b_test.exs",
+                 "tag" => "slow"
+               })
     end
 
     test "shell metacharacters and parent paths are refused" do
-      assert {:error, {:run_tests, {:invalid_target, _}}} = Local.test_argv(%{"target" => "test/a.exs; rm -rf /"})
-      assert {:error, {:run_tests, {:invalid_target, _}}} = Local.test_argv(%{"target" => "../x_test.exs"})
+      assert {:error, {:run_tests, {:invalid_target, _}}} =
+               Local.test_argv(%{"target" => "test/a.exs; rm -rf /"})
+
+      assert {:error, {:run_tests, {:invalid_target, _}}} =
+               Local.test_argv(%{"target" => "../x_test.exs"})
+
       assert {:error, {:run_tests, {:invalid_target, _}}} = Local.test_argv(%{"tag" => "$(id)"})
     end
   end
@@ -31,13 +38,17 @@ defmodule Harness.Tools.LocalTest do
     end
 
     test "caps the listing and says how many matched", %{root: root} do
-      assert {:ok, %{count: 511, truncated: true, hint: hint, files: files}} = Local.list_files(root, %{})
+      assert {:ok, %{count: 511, truncated: true, hint: hint, files: files}} =
+               Local.list_files(root, %{})
+
       assert length(files) == 500
       assert hint =~ "511 files match"
     end
 
     test "an uncapped listing has no hint", %{root: root} do
-      assert {:ok, %{count: 1, files: ["one.txt"]} = res} = Local.list_files(root, %{"prefix" => "one"})
+      assert {:ok, %{count: 1, files: ["one.txt"]} = res} =
+               Local.list_files(root, %{"prefix" => "one"})
+
       refute Map.has_key?(res, :truncated)
     end
   end

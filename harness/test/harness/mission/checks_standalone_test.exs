@@ -11,7 +11,12 @@ defmodule Harness.Mission.ChecksStandaloneTest do
 
   alias Harness.Mission.Checks
 
-  @env [{"GIT_AUTHOR_NAME", "t"}, {"GIT_AUTHOR_EMAIL", "t@t"}, {"GIT_COMMITTER_NAME", "t"}, {"GIT_COMMITTER_EMAIL", "t@t"}]
+  @env [
+    {"GIT_AUTHOR_NAME", "t"},
+    {"GIT_AUTHOR_EMAIL", "t@t"},
+    {"GIT_COMMITTER_NAME", "t"},
+    {"GIT_COMMITTER_EMAIL", "t@t"}
+  ]
 
   defp git!(dir, args) do
     {out, 0} = System.cmd("git", ["-C", dir | args], env: @env, stderr_to_stdout: true)
@@ -48,7 +53,10 @@ defmodule Harness.Mission.ChecksStandaloneTest do
     assert paths == ["lib/a.ex", "lib/new.ex"]
   end
 
-  test "an agent's own commit since the baseline shows (and a commit after it too)", %{dir: dir, base: base} do
+  test "an agent's own commit since the baseline shows (and a commit after it too)", %{
+    dir: dir,
+    base: base
+  } do
     File.write!(Path.join(dir, "lib/a.ex"), "defmodule A do\n  def x, do: 1\nend\n")
     git!(dir, ["commit", "-q", "-am", "agent"])
     File.write!(Path.join(dir, "lib/new.ex"), "defmodule New do\nend\n")

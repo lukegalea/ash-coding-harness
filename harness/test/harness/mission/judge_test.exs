@@ -102,11 +102,15 @@ defmodule Harness.Mission.JudgeTest do
          "data" =>
            texts
            |> Enum.with_index()
-           |> Enum.map(fn {t, i} -> %{"index" => i, "embedding" => [String.length(t) * 1.0, 1.0]} end)
+           |> Enum.map(fn {t, i} ->
+             %{"index" => i, "embedding" => [String.length(t) * 1.0, 1.0]}
+           end)
        }}
     end
 
-    instrument = {AshJudgments.Acceptance, profile: :harness_judge_test, req_llm: Harness.Mission.JudgeTest.Wire}
+    instrument =
+      {AshJudgments.Acceptance,
+       profile: :harness_judge_test, req_llm: Harness.Mission.JudgeTest.Wire}
 
     Application.put_env(:harness, Judge,
       judge:
@@ -135,7 +139,10 @@ defmodule Harness.Mission.JudgeTest do
   test "off: a judged criterion waits on a person, and nothing is called" do
     Application.delete_env(:harness, Judge)
 
-    assert %{"verdict" => "insufficient", "reasons" => ["no judge is configured: a person decides"]} =
+    assert %{
+             "verdict" => "insufficient",
+             "reasons" => ["no judge is configured: a person decides"]
+           } =
              Judge.verdict(@criterion, nil, evidence: {:ok, record(Ecto.UUID.generate())})
   end
 
@@ -143,7 +150,11 @@ defmodule Harness.Mission.JudgeTest do
     configure()
     run_id = Ecto.UUID.generate()
 
-    assert %{"verdict" => "review", "cited" => [_cited], "judged" => [%{"model_verdict" => "supports"}]} =
+    assert %{
+             "verdict" => "review",
+             "cited" => [_cited],
+             "judged" => [%{"model_verdict" => "supports"}]
+           } =
              Judge.verdict(@criterion, nil, evidence: {:ok, record(run_id)})
 
     trace = Harness.Telemetry.trace_id(run_id)
@@ -159,7 +170,9 @@ defmodule Harness.Mission.JudgeTest do
   end
 
   test "the done-condition's judged stage is this judge, over the evidence the package passes" do
-    configure(band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"})
+    configure(
+      band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+    )
 
     assert %{"verdict" => "met", "kind" => "judged"} =
              Harness.Mission.DoneCondition.judge(@criterion, %{}, %{},
@@ -169,7 +182,9 @@ defmodule Harness.Mission.JudgeTest do
   end
 
   test "a certified band admits the instrument's answer: met, or not_met for contradicts" do
-    configure(band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"})
+    configure(
+      band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+    )
 
     assert %{"verdict" => "met"} =
              Judge.verdict(@criterion, nil, evidence: {:ok, record(Ecto.UUID.generate())})
@@ -183,7 +198,10 @@ defmodule Harness.Mission.JudgeTest do
   end
 
   test "not_applicable never passes" do
-    configure(band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"})
+    configure(
+      band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+    )
+
     Application.put_env(:harness, :judge_test_verdict, "not_applicable")
 
     assert %{"verdict" => "insufficient"} =

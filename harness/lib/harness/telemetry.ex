@@ -32,7 +32,16 @@ defmodule Harness.Telemetry do
   @trace_key :harness_telemetry_trace
   @stack_key :harness_telemetry_stack
 
-  @ash_kinds [:create, :read, :update, :destroy, :action, :bulk_create, :bulk_update, :bulk_destroy]
+  @ash_kinds [
+    :create,
+    :read,
+    :update,
+    :destroy,
+    :action,
+    :bulk_create,
+    :bulk_update,
+    :bulk_destroy
+  ]
 
   @reactor_events [
     [:reactor, :run, :start],
@@ -69,7 +78,9 @@ defmodule Harness.Telemetry do
           do: prefix ++ [suffix]
 
     ash =
-      for short <- ash_short_names(), kind <- @ash_kinds, suffix <- [:start, :stop],
+      for short <- ash_short_names(),
+          kind <- @ash_kinds,
+          suffix <- [:start, :stop],
           do: [:ash, short, kind, suffix]
 
     req_llm ++ agent ++ ash ++ @reactor_events ++ @loop_events
@@ -234,7 +245,7 @@ defmodule Harness.Telemetry do
 
   defp do_handle([:ash_agent, :loop, :guard], m, meta) do
     if (m[:notes] || 0) > 0 or meta[:fail] do
-      point_span("harness.loop.guard", meta[:fail] && :error || :ok, %{
+      point_span("harness.loop.guard", (meta[:fail] && :error) || :ok, %{
         "harness.loop.notes" => m[:notes],
         "harness.loop.context_used" => m[:context_used],
         "harness.loop.fail" => fail_text(meta[:fail]),
@@ -392,7 +403,8 @@ defmodule Harness.Telemetry do
       "gen_ai.operation.name" => "chat",
       "gen_ai.provider.name" => meta[:provider] && to_string(meta[:provider]),
       "gen_ai.request.model" => model_id,
-      "gen_ai.response.finish_reasons" => meta[:finish_reason] && [to_string(meta[:finish_reason])],
+      "gen_ai.response.finish_reasons" =>
+        meta[:finish_reason] && [to_string(meta[:finish_reason])],
       "gen_ai.usage.input_tokens" => token(usage, [:input_tokens, :input]),
       "gen_ai.usage.output_tokens" => token(usage, [:output_tokens, :output]),
       "gen_ai.usage.cache_read.input_tokens" =>

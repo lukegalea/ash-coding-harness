@@ -91,8 +91,9 @@ defmodule Harness.AI.GuardedReqLLM do
 
   defp step(state, {:suspended, chunk, cont}) do
     content =
-      if chunk.type == :content, do: state.content <> (chunk.text || ""),
-      else: state.content
+      if chunk.type == :content,
+        do: state.content <> (chunk.text || ""),
+        else: state.content
 
     {[chunk], %{state | cont: cont, content: content}}
   end

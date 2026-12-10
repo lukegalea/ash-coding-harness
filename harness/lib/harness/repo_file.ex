@@ -14,84 +14,83 @@ defmodule Harness.RepoFile do
     extensions: [AshAgent.Effects]
 
   postgres do
-    table "repo_files"
-    repo Harness.Repo
+    table("repo_files")
+    repo(Harness.Repo)
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_primary_key(:id)
 
     attribute :name, :string do
-      public? true
-      writable? true
-      allow_nil? false
-      constraints [max_length: 512]
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      constraints(max_length: 512)
     end
 
     attribute :path, :string do
-      public? true
-      writable? true
-      allow_nil? false
-      constraints [max_length: 1024]
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      constraints(max_length: 1024)
     end
 
     attribute :content, Harness.Type.HarnessTerm do
-      public? true
-      writable? true
-      allow_nil? false
-      sensitive? true
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      sensitive?(true)
     end
   end
 
   identities do
-    identity :unique_path, [:path]
+    identity(:unique_path, [:path])
   end
 
   actions do
-    defaults [:read]
+    defaults([:read])
 
     create :seed do
-      description "Insert or replace a seeded file by path."
+      description("Insert or replace a seeded file by path.")
       # Ash >= 3.0 defaults to NO attributes accepted (the `accept` option
       # docs say so explicitly; pre-3 accepted all public writable). Without
       # an explicit accept list every param key is rejected NoSuchInput and
       # the cache_action_inputs transformer persists an empty input set —
       # the 2026-11-14 seeds failure.
-      accept [:name, :path, :content]
+      accept([:name, :path, :content])
     end
 
     read :list_files do
-      description "Files whose path starts with the given prefix (empty for all)."
+      description("Files whose path starts with the given prefix (empty for all).")
 
       argument :prefix, :string do
-        allow_nil? false
-        default ""
+        allow_nil?(false)
+        default("")
       end
 
-      filter expr(like(path, ^arg(:prefix) <> "%"))
+      filter(expr(like(path, ^arg(:prefix) <> "%")))
     end
 
     read :read_file do
-      description "Read one file by path."
+      description("Read one file by path.")
+
       argument :path, :string do
-        allow_nil? false
+        allow_nil?(false)
       end
 
-      filter expr(path == ^arg(:path))
+      filter(expr(path == ^arg(:path)))
     end
   end
 
   effects do
-    action :list_files, kind: :read, read_only?: true, open_world?: false
-    action :read_file, kind: :read, read_only?: true, open_world?: false
+    action(:list_files, kind: :read, read_only?: true, open_world?: false)
+    action(:read_file, kind: :read, read_only?: true, open_world?: false)
   end
 
   policies do
     policy action_type([:create, :read]) do
-      description "owners read the repository"
-      authorize_if actor_attribute_equals(:roles, ["owner"])
+      description("owners read the repository")
+      authorize_if(actor_attribute_equals(:roles, ["owner"]))
     end
   end
-
-
 end

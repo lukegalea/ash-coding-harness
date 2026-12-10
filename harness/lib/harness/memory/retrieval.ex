@@ -85,8 +85,12 @@ defmodule Harness.Memory.Retrieval do
       input
     else
       case safe_search(input, k, scope) do
-        {:ok, hits} when hits != [] -> section(hits) <> input
-        {:ok, _} -> input
+        {:ok, hits} when hits != [] ->
+          section(hits) <> input
+
+        {:ok, _} ->
+          input
+
         {:error, reason} ->
           Logger.warning(
             "memory: run-start retrieval failed (#{inspect(reason)}); the run proceeds without memory"
@@ -169,8 +173,8 @@ defmodule Harness.Memory.Retrieval do
     parts =
       Enum.reject(
         [
-          (if hit.source_run_id, do: "run #{hit.source_run_id}", else: nil),
-          (if hit.source_path, do: hit.source_path, else: nil)
+          if(hit.source_run_id, do: "run #{hit.source_run_id}", else: nil),
+          if(hit.source_path, do: hit.source_path, else: nil)
         ],
         &is_nil/1
       )

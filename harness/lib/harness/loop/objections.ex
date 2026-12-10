@@ -104,11 +104,9 @@ defmodule Harness.Loop.Objections do
 
   @search_tools MapSet.new(["grep", "find", "glob", "read"])
 
-  @search_nudge_context(
-    "This is an Ash DSL question — call `ash_search` (or `ash_describe`) " <>
-      "instead of text search: grep cannot see transformer-injected " <>
-      "declarations or the compiled contract."
-  )
+  @search_nudge_context "This is an Ash DSL question — call `ash_search` (or `ash_describe`) " <>
+                          "instead of text search: grep cannot see transformer-injected " <>
+                          "declarations or the compiled contract."
 
   ## ASH_TOOL_RE
 
@@ -255,7 +253,7 @@ defmodule Harness.Loop.Objections do
       fn key ->
         input
         |> Map.get(String.to_atom(key))
-        |> then(& &1 || Map.get(input, key))
+        |> then(&(&1 || Map.get(input, key)))
         |> candidate_strings()
       end
     )

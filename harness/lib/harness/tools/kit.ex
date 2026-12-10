@@ -33,7 +33,11 @@ defmodule Harness.Tools.Kit do
   @doc "Runs kit tool `tool` with `args` (string keys) on the workspace at `root`."
   @spec execute(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def execute(root, "read", args),
-    do: Kit.Read.read(root, arg(args, "path"), offset: arg(args, "offset"), limit: arg(args, "limit"))
+    do:
+      Kit.Read.read(root, arg(args, "path"),
+        offset: arg(args, "offset"),
+        limit: arg(args, "limit")
+      )
 
   def execute(root, "grep", args) do
     Kit.Grep.grep(root, arg(args, "pattern"),
@@ -46,7 +50,8 @@ defmodule Harness.Tools.Kit do
     )
   end
 
-  def execute(root, "glob", args), do: Kit.Glob.glob(root, arg(args, "pattern"), limit: arg(args, "limit"))
+  def execute(root, "glob", args),
+    do: Kit.Glob.glob(root, arg(args, "pattern"), limit: arg(args, "limit"))
 
   def execute(root, "edit", args) do
     Kit.Edit.edit(root, arg(args, "path"), arg(args, "old_text"), arg(args, "new_text") || "",
@@ -56,7 +61,10 @@ defmodule Harness.Tools.Kit do
   end
 
   def execute(root, "write", args),
-    do: Kit.Edit.write(root, arg(args, "path"), arg(args, "content") || "", expected_digest: arg(args, "digest"))
+    do:
+      Kit.Edit.write(root, arg(args, "path"), arg(args, "content") || "",
+        expected_digest: arg(args, "digest")
+      )
 
   # The kit's shell takes absolute paths and `..` (the file tools do not): confine it first.
   def execute(root, "shell", args) do
@@ -80,7 +88,11 @@ defmodule Harness.Tools.Kit do
   end
 
   def execute(root, "edit_section", args) do
-    Edit.Markdown.edit_section(root, arg(args, "path"), arg(args, "heading"), arg(args, "content"),
+    Edit.Markdown.edit_section(
+      root,
+      arg(args, "path"),
+      arg(args, "heading"),
+      arg(args, "content"),
       mode: arg(args, "mode"),
       expected_digest: arg(args, "digest")
     )

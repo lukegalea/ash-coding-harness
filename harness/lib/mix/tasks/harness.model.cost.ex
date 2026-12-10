@@ -29,8 +29,13 @@ defmodule Mix.Tasks.Harness.Model.Cost do
 
     key =
       case rest do
-        [key | _] -> key
-        [] -> Mix.raise("usage: mix harness.model.cost KEY [--input N] [--cached-ratio R] [--output N] [--guard USD]")
+        [key | _] ->
+          key
+
+        [] ->
+          Mix.raise(
+            "usage: mix harness.model.cost KEY [--input N] [--cached-ratio R] [--output N] [--guard USD]"
+          )
       end
 
     Mix.Task.run("app.config")
@@ -72,7 +77,10 @@ defmodule Mix.Tasks.Harness.Model.Cost do
         :ok
 
       guard when worst.usd > guard ->
-        Mix.shell().error("estimate $#{fmt(worst.usd)} is above the guard $#{fmt(guard)}: ask before firing")
+        Mix.shell().error(
+          "estimate $#{fmt(worst.usd)} is above the guard $#{fmt(guard)}: ask before firing"
+        )
+
         exit({:shutdown, 1})
 
       guard ->

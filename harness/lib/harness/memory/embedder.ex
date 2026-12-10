@@ -103,11 +103,11 @@ defmodule Harness.Memory.Embedder do
 
     with :ok <- identity_guard(attrs, identity),
          {:ok, attrs} <- with_embedding(attrs),
+         # The pinned Ash defaults `primary?` to false, so the map-form
+         # create must name the action (the repo convention everywhere
+         # else — ModelCall's :open, ToolCall's :journalize, the registry's
+         # :register). Without it: "Required primary create action".
          {:ok, record} <-
-           # The pinned Ash defaults `primary?` to false, so the map-form
-           # create must name the action (the repo convention everywhere
-           # else — ModelCall's :open, ToolCall's :journalize, the registry's
-           # :register). Without it: "Required primary create action".
            Ash.create(Record, attrs, action: :create, actor: owner(actor)) do
       {:ok, record}
     end
@@ -204,12 +204,13 @@ defmodule Harness.Memory.Embedder do
         method: :post,
         url: url(),
         json: %{"model" => model(), "input" => chunk},
-        receive_timeout: timeout(),
-      ] ++ if adapter() do
-        [adapter: adapter()]
-      else
-        []
-      end
+        receive_timeout: timeout()
+      ] ++
+        if adapter() do
+          [adapter: adapter()]
+        else
+          []
+        end
 
     request = Req.new(opts)
 

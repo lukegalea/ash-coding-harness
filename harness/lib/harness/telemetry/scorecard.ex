@@ -53,7 +53,10 @@ defmodule Harness.Telemetry.Scorecard do
     models = Enum.filter(spans, &String.starts_with?(&1.name, "chat "))
     inputs = Enum.map(models, &(attr(&1, "gen_ai.usage.input_tokens") || 0))
     input = Enum.sum(inputs)
-    cached = models |> Enum.map(&(attr(&1, "gen_ai.usage.cache_read.input_tokens") || 0)) |> Enum.sum()
+
+    cached =
+      models |> Enum.map(&(attr(&1, "gen_ai.usage.cache_read.input_tokens") || 0)) |> Enum.sum()
+
     output = models |> Enum.map(&(attr(&1, "gen_ai.usage.output_tokens") || 0)) |> Enum.sum()
 
     {wall_start, wall_end} =
@@ -114,7 +117,9 @@ defmodule Harness.Telemetry.Scorecard do
 
   defp served(models) do
     models
-    |> Enum.map(&{attr(&1, "harness.model.served_model"), attr(&1, "harness.model.served_provider")})
+    |> Enum.map(
+      &{attr(&1, "harness.model.served_model"), attr(&1, "harness.model.served_provider")}
+    )
     |> Enum.reject(&(&1 == {nil, nil}))
     |> Enum.uniq()
   end

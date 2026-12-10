@@ -64,8 +64,7 @@ defmodule Harness.Daemons.Pool do
 
               if worktree in alive,
                 do: nil,
-                else:
-                  kill_orphan(port, pid, worktree)
+                else: kill_orphan(port, pid, worktree)
 
             # Down, unhealthy, or an HTTP error: nothing to reap on this
             # port (a dead daemon has no pidfile entry to kill).
@@ -105,7 +104,10 @@ defmodule Harness.Daemons.Pool do
   end
 
   defp kill_orphan(port, pid, worktree) do
-    IO.puts("pool: orphan daemon on #{port} (worktree: #{worktree || "unknown"}); killing #{inspect(pid)}")
+    IO.puts(
+      "pool: orphan daemon on #{port} (worktree: #{worktree || "unknown"}); killing #{inspect(pid)}"
+    )
+
     if pid, do: System.cmd("kill", [to_string(pid)])
 
     register(worktree || "(orphan:#{port})", port, nil, "stopped")
@@ -292,9 +294,7 @@ defmodule Harness.Daemons.Pool do
         {:ok, port}
 
       true ->
-        Logger.warning(
-          "daemon pool: port #{port} bound but not ready; trying #{port + 1}"
-        )
+        Logger.warning("daemon pool: port #{port} bound but not ready; trying #{port + 1}")
 
         settle_port_in_range(port + 1, hi)
     end
@@ -560,7 +560,7 @@ defmodule Harness.Daemons.Pool do
       state.entries
       |> Enum.split_with(fn {_path, entry} ->
         stale_dead?(entry, now) or
-            (entry.last_seen != nil &&
+          (entry.last_seen != nil &&
              DateTime.diff(now, entry.last_seen, :second) > ttl)
       end)
 
@@ -579,8 +579,8 @@ defmodule Harness.Daemons.Pool do
   # their boot window are left alone.
   defp stale_dead?(entry, now) do
     entry.last_seen == nil and
-        DateTime.diff(now, entry.started_at, :second) >
-          div(pool_cfg(:boot_timeout_ms, 300_000), 1000)
+      DateTime.diff(now, entry.started_at, :second) >
+        div(pool_cfg(:boot_timeout_ms, 300_000), 1000)
   end
 
   defp close_entry(entry) do

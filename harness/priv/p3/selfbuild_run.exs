@@ -23,7 +23,7 @@ input =
 
 {:ok, runs} =
   Ash.read(
-    Ash.Query.filter(Ash.Query.new(Execution.Run), [run_key: run_key]),
+    Ash.Query.filter(Ash.Query.new(Execution.Run), run_key: run_key),
     actor: owner
   )
 
@@ -40,14 +40,15 @@ mission_key = System.get_env("HARNESS_MISSION_KEY", run_key)
 # Plain top-level matches and call assignments are safe, so the
 # resolution is written as matches.
 {:ok, missions} =
-  Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), [key: mission_key]), actor: owner)
+  Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key), actor: owner)
 
-mission = List.first(missions) ||
-  raise "no mission #{mission_key}; run priv/p3/workspace_setup.exs first"
+mission =
+  List.first(missions) ||
+    raise "no mission #{mission_key}; run priv/p3/workspace_setup.exs first"
 
 {:ok, workspaces} =
   Ash.read(
-    Ash.Query.filter(Ash.Query.new(Mission.Workspace), [mission_id: mission.id, status: "ready"]),
+    Ash.Query.filter(Ash.Query.new(Mission.Workspace), mission_id: mission.id, status: "ready"),
     actor: owner
   )
 
@@ -57,7 +58,10 @@ workspace = List.first(workspaces)
 # expansion (the is/2 macro re-expands the variable and loses the
 # top-level assignment); == nil is the safe form.
 if workspace == nil do
-  IO.puts("No ready workspace under mission #{mission_key}; run priv/p3/workspace_setup.exs first.")
+  IO.puts(
+    "No ready workspace under mission #{mission_key}; run priv/p3/workspace_setup.exs first."
+  )
+
   System.halt(1)
 end
 
@@ -67,7 +71,10 @@ end
 # at most costs a redraw, while a 15-minute park costs the run.
 case File.stat(workspace.path) do
   {:error, _} ->
-    IO.puts("workspace #{workspace.path} is a ghost (directory gone); run priv/p3/workspace_setup.exs or start a fresh mission key")
+    IO.puts(
+      "workspace #{workspace.path} is a ghost (directory gone); run priv/p3/workspace_setup.exs or start a fresh mission key"
+    )
+
     System.halt(1)
 
   {:ok, _} ->
@@ -122,7 +129,7 @@ if final.status == :completed do
 
   {:ok, steps} =
     Ash.read(
-      Ash.Query.filter(Ash.Query.new(Execution.Step), [run_id: final.id]),
+      Ash.Query.filter(Ash.Query.new(Execution.Step), run_id: final.id),
       actor: owner
     )
 
@@ -134,7 +141,7 @@ if final.status == :completed do
 
   {:ok, calls} =
     Ash.read(
-      Ash.Query.filter(Ash.Query.new(ToolCall), [run_id: final.id]),
+      Ash.Query.filter(Ash.Query.new(ToolCall), run_id: final.id),
       actor: owner
     )
 

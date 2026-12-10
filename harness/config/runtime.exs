@@ -13,7 +13,10 @@ import Config
 # evaluator and the mission done-check both ran that suite.
 selection_env =
   if config_env() == :test do
-    Map.drop(System.get_env(), ~w(HARNESS_MODEL_KEY HARNESS_CLOUD_APPROVED HARNESS_PROVIDER_ORDER HARNESS_LLM_PROVIDER))
+    Map.drop(
+      System.get_env(),
+      ~w(HARNESS_MODEL_KEY HARNESS_CLOUD_APPROVED HARNESS_PROVIDER_ORDER HARNESS_LLM_PROVIDER)
+    )
   else
     System.get_env()
   end
@@ -38,6 +41,7 @@ model_selection =
 local_url =
   (model_selection && model_selection.base_url) ||
     System.get_env("HARNESS_LOCAL_URL", "http://localhost:8000/v1")
+
 # The agent's req_llm model id — deliberately NOT HARNESS_MODEL: that
 # variable is the bench's record label, not a model id. Reading it here
 # sent the label to the serve as the model id, and every model call
@@ -60,7 +64,8 @@ local_api_key =
 # allow_fallbacks false, so OpenRouter tries exactly those, in order, and
 # never rolls the rest of the pool.
 llm_provider =
-  (model_selection && model_selection.llm_provider) || Map.get(selection_env, "HARNESS_LLM_PROVIDER", "openai")
+  (model_selection && model_selection.llm_provider) ||
+    Map.get(selection_env, "HARNESS_LLM_PROVIDER", "openai")
 
 stream_opts = [
   # Bounded output (the plan's cap) and an idle timeout that survives a
@@ -150,8 +155,7 @@ config :harness, Harness.Model.Registry,
 digest_key =
   System.get_env("HARNESS_DIGEST_KEY", "harness-dev-digest-key")
 
-config :harness, Harness.Execution.DigestKey,
-  key: digest_key
+config :harness, Harness.Execution.DigestKey, key: digest_key
 
 # The daemon pool (P3): registry port range, idle TTL (the acceptance
 # scripts shorten it via HARNESS_DAEMON_IDLE_TTL_SECONDS at run time — the
@@ -268,4 +272,6 @@ config :harness, Harness.Repo,
 # (`Harness.Mission.Explainer`). The package accepts only an absolute
 # http(s) URI (no trailing slash, query or fragment), so the default is a
 # synthetic local name, not a URN.
-config :harness, :provenance_base, System.get_env("HARNESS_PROVENANCE_BASE", "http://harness.local")
+config :harness,
+       :provenance_base,
+       System.get_env("HARNESS_PROVENANCE_BASE", "http://harness.local")

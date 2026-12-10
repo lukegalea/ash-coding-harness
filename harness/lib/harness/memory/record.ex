@@ -45,114 +45,117 @@ defmodule Harness.Memory.Record do
     extensions: [AshAgent.Effects]
 
   postgres do
-    table "memory_records"
-    repo Harness.Repo
+    table("memory_records")
+    repo(Harness.Repo)
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_primary_key(:id)
 
     attribute :scope, :string do
-      public? true
-      writable? true
-      allow_nil? false
-      default "project"
-      constraints [max_length: 64]
-      description "Whose memory this is: project | person | workspace."
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      default("project")
+      constraints(max_length: 64)
+      description("Whose memory this is: project | person | workspace.")
     end
 
     attribute :record_type, :string do
-      public? true
-      writable? true
-      allow_nil? false
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
       # Open-ended on purpose (the contract's "checkpoint|..."): v1 kinds are
       # command, fact, gotcha, preference, checkpoint; a new kind is a value,
       # not a migration.
-      description "The kind of claim: command | fact | gotcha | preference | checkpoint | ..."
+      description("The kind of claim: command | fact | gotcha | preference | checkpoint | ...")
     end
 
     attribute :claim, :string do
-      public? true
-      writable? true
-      allow_nil? false
-      sensitive? true
-      description "The claim itself."
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      sensitive?(true)
+      description("The claim itself.")
     end
 
     attribute :source_path, :string do
-      public? true
-      writable? true
-      allow_nil? true
-      description "The file the claim cites, if any."
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      description("The file the claim cites, if any.")
     end
 
     attribute :source_run_id, :uuid do
-      public? true
-      writable? true
-      allow_nil? true
-      description "The run the claim came from (plain uuid: the journal is the source of truth)."
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      description("The run the claim came from (plain uuid: the journal is the source of truth).")
     end
 
     attribute :source_step_id, :uuid do
-      public? true
-      writable? true
-      allow_nil? true
-      description "The step the claim came from (plain uuid: the journal is the source of truth)."
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+
+      description(
+        "The step the claim came from (plain uuid: the journal is the source of truth)."
+      )
     end
 
     attribute :verification_status, :atom do
-      public? true
-      writable? true
-      allow_nil? false
-      default :proposed
-      constraints one_of: [:proposed, :verified, :rejected]
-      description "proposed until evidence or the owner says otherwise."
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      default(:proposed)
+      constraints(one_of: [:proposed, :verified, :rejected])
+      description("proposed until evidence or the owner says otherwise.")
     end
 
     attribute :model_identity, :string do
-      public? true
-      writable? true
-      allow_nil? true
-      description "The embedding model that produced `embedding`."
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      description("The embedding model that produced `embedding`.")
     end
 
     attribute :embedding, :vector do
-      public? true
-      writable? true
-      allow_nil? true
-      constraints dimensions: 1024
-      description "The claim's embedding, or nil until embedded."
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      constraints(dimensions: 1024)
+      description("The claim's embedding, or nil until embedded.")
     end
 
     attribute :cited_digest, :string do
-      public? true
-      writable? true
-      allow_nil? true
-      description "The code-subject digest of a cited file, for staleness checks."
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      description("The code-subject digest of a cited file, for staleness checks.")
     end
 
     attribute :superseded_by, :uuid do
-      public? true
-      writable? true
-      allow_nil? true
-      description "The record that replaced this one, if any."
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      description("The record that replaced this one, if any.")
     end
 
     attribute :verified_at, :utc_datetime do
-      public? true
-      writable? false
-      allow_nil? true
-      description "When the record was promoted to verified."
+      public?(true)
+      writable?(false)
+      allow_nil?(true)
+      description("When the record was promoted to verified.")
     end
   end
 
   actions do
-    defaults [:read]
+    defaults([:read])
 
     create :create do
-      description "Create a memory record (governed write effect)."
+      description("Create a memory record (governed write effect).")
 
-      accept [
+      accept([
         :scope,
         :record_type,
         :claim,
@@ -164,25 +167,25 @@ defmodule Harness.Memory.Record do
         :embedding,
         :cited_digest,
         :superseded_by
-      ]
+      ])
     end
 
     update :promote do
-      description """
+      description("""
       Verify a proposed record: the evidence must be the uuid of a journal
       step that records a zero exit code, and of the record's source step.
       An unsatisfiable rule is a no-op — the record stays proposed.
-      """
+      """)
 
       # The gate reads the step journal, which a transaction cannot hold open.
-      require_atomic? false
+      require_atomic?(false)
 
       argument :evidence, :string do
-        description "The verifying step's id (uuid)."
-        allow_nil? false
+        description("The verifying step's id (uuid).")
+        allow_nil?(false)
       end
 
-      change fn changes, _context ->
+      change(fn changes, _context ->
         case promotion_gate(changes) do
           :promote ->
             changes
@@ -194,47 +197,48 @@ defmodule Harness.Memory.Record do
           :keep ->
             changes
         end
-      end
+      end)
     end
 
     update :reject do
-      description "Mark a proposed record rejected."
+      description("Mark a proposed record rejected.")
 
       # Function changes are opaque to Ash's atomicity analysis.
-      require_atomic? false
+      require_atomic?(false)
 
-      change fn changes, _context ->
+      change(fn changes, _context ->
         changes
         |> Ash.Changeset.force_change_attributes(%{verification_status: :rejected})
-      end
+      end)
     end
 
     update :supersede do
-      description "Point at the record that replaces this one."
-      accept [:superseded_by]
+      description("Point at the record that replaces this one.")
+      accept([:superseded_by])
     end
 
     update :re_embed do
-      description """
+      description("""
       Owner-run maintenance: replace the embedding and the model identity
       after the embedder model changes.
-      """
-      accept [:embedding, :model_identity]
+      """)
+
+      accept([:embedding, :model_identity])
     end
   end
 
   effects do
-    action :create, kind: :edit, destructive?: false, open_world?: false
-    action :promote, kind: :edit, destructive?: false, open_world?: false
-    action :reject, kind: :edit, destructive?: false, open_world?: false
-    action :supersede, kind: :edit, destructive?: false, open_world?: false
-    action :re_embed, kind: :edit, destructive?: false, open_world?: false
+    action(:create, kind: :edit, destructive?: false, open_world?: false)
+    action(:promote, kind: :edit, destructive?: false, open_world?: false)
+    action(:reject, kind: :edit, destructive?: false, open_world?: false)
+    action(:supersede, kind: :edit, destructive?: false, open_world?: false)
+    action(:re_embed, kind: :edit, destructive?: false, open_world?: false)
   end
 
   policies do
     policy do
-      description "owners manage memory"
-      authorize_if actor_attribute_equals(:roles, ["owner"])
+      description("owners manage memory")
+      authorize_if(actor_attribute_equals(:roles, ["owner"]))
     end
   end
 

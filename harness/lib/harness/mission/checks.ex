@@ -173,7 +173,9 @@ defmodule Harness.Mission.Checks do
   defp tamper_entry([]), do: []
 
   defp tamper_entry(found),
-    do: [%{"path" => ".git/tampered (#{found |> Enum.take(3) |> Enum.join(", ")})", "op" => "modify"}]
+    do: [
+      %{"path" => ".git/tampered (#{found |> Enum.take(3) |> Enum.join(", ")})", "op" => "modify"}
+    ]
 
   # The git command for `worktree`: the git dir and work tree named explicitly (a
   # `core.worktree` in the repository config cannot point it elsewhere), and the settings that
@@ -211,8 +213,13 @@ defmodule Harness.Mission.Checks do
 
     found =
       case sh(worktree, script) do
-        {:ok, _exit, out} -> out |> String.split("\n", trim: true) |> Enum.filter(&String.match?(&1, ~r/^(flag|config|gitignore):/))
-        :error -> []
+        {:ok, _exit, out} ->
+          out
+          |> String.split("\n", trim: true)
+          |> Enum.filter(&String.match?(&1, ~r/^(flag|config|gitignore):/))
+
+        :error ->
+          []
       end
 
     found ++ exclude_findings(worktree)
@@ -255,7 +262,9 @@ defmodule Harness.Mission.Checks do
         if extra == [] do
           []
         else
-          ["exclude:#{Path.relative_to(file, worktree)} (#{extra |> Enum.take(2) |> Enum.map_join(" ", &"+#{&1}")})"]
+          [
+            "exclude:#{Path.relative_to(file, worktree)} (#{extra |> Enum.take(2) |> Enum.map_join(" ", &"+#{&1}")})"
+          ]
         end
       end
     else
@@ -348,7 +357,9 @@ defmodule Harness.Mission.Checks do
   # Public for tests: the unset entries for `System.cmd/3`'s `:env`.
   @spec child_env(Enumerable.t()) :: [{String.t(), nil}]
   def child_env(env \\ System.get_env()) do
-    for {key, _} <- env, key in @bench_env or String.starts_with?(key, "HARNESS_BENCH_"), do: {key, nil}
+    for {key, _} <- env,
+        key in @bench_env or String.starts_with?(key, "HARNESS_BENCH_"),
+        do: {key, nil}
   end
 
   # `System.cmd` only (AGENTS.md): the cwd rides on `sh -c`, the cap on `timeout`.
@@ -387,7 +398,9 @@ defmodule Harness.Mission.Checks do
       else: out
   end
 
-  defp drop_partial_head(<<first, rest::binary>>) when first in 0x80..0xBF, do: drop_partial_head(rest)
+  defp drop_partial_head(<<first, rest::binary>>) when first in 0x80..0xBF,
+    do: drop_partial_head(rest)
+
   defp drop_partial_head(bin), do: bin
 
   defp quote_shell(word), do: "'" <> String.replace(word, "'", "'\\''") <> "'"

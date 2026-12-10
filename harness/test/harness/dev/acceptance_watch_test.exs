@@ -6,7 +6,14 @@ defmodule Harness.Dev.AcceptanceWatchTest do
   alias Harness.Dev.Acceptance
 
   defp parked(blocked_on) do
-    %{id: "run-1", status: :waiting, blocked_on: blocked_on, error_code: nil, step_count: 7, tool_call_count: 12}
+    %{
+      id: "run-1",
+      status: :waiting,
+      blocked_on: blocked_on,
+      error_code: nil,
+      step_count: 7,
+      tool_call_count: 12
+    }
   end
 
   @past DateTime.add(~U[2026-01-01 00:00:00Z], 0)

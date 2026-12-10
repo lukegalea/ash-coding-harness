@@ -173,7 +173,11 @@ defmodule Harness.Memory.Search do
           scope == ^scope and
             verification_status != :rejected and
             is_nil(superseded_by) and
-            fragment("claim ILIKE ANY(?::text[]) OR source_path ILIKE ANY(?::text[])", ^patterns, ^patterns)
+            fragment(
+              "claim ILIKE ANY(?::text[]) OR source_path ILIKE ANY(?::text[])",
+              ^patterns,
+              ^patterns
+            )
         )
         |> Ash.Query.sort([{:id, :asc}])
         |> Ash.Query.limit(@keyword_candidate_cap)
@@ -207,7 +211,7 @@ defmodule Harness.Memory.Search do
     |> String.downcase()
     |> String.split(~r/[[:space:][:punct:]]+/, trim: true)
     |> Enum.map(&String.replace(&1, ~r/[%_]/, ""))
-    |> Enum.reject(&String.length(&1) < 3)
+    |> Enum.reject(&(String.length(&1) < 3))
     |> Enum.uniq()
     |> Enum.take(20)
   end
@@ -246,7 +250,9 @@ defmodule Harness.Memory.Search do
               is_nil(superseded_by) and
               not is_nil(embedding)
           )
-          |> Ash.Query.sort([{calc(fragment("embedding <=> ?::vector", ^qvec), type: :float), :asc}])
+          |> Ash.Query.sort([
+            {calc(fragment("embedding <=> ?::vector", ^qvec), type: :float), :asc}
+          ])
           |> Ash.Query.limit(@vector_candidate_cap)
           # Internal read path: authorization bypassed as in the keyword leg.
           |> Ash.read(authorize?: false)
@@ -349,12 +355,13 @@ defmodule Harness.Memory.Search do
           # Req validates top-level options; only :receive_timeout is a Req
           # option (:connect_timeout is Finch-adapter-level and would raise
           # "unknown option" here).
-          receive_timeout: @rerank_timeout,
-        ] ++ if adapter = Keyword.get(cfg, :adapter) do
-          [adapter: adapter]
-        else
-          []
-        end
+          receive_timeout: @rerank_timeout
+        ] ++
+          if adapter = Keyword.get(cfg, :adapter) do
+            [adapter: adapter]
+          else
+            []
+          end
 
       request = Req.new(opts)
 

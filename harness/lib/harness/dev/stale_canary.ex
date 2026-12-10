@@ -23,10 +23,10 @@ defmodule Harness.Dev.StaleCanary do
   use Ash.Resource, domain: nil
 
   attributes do
-    uuid_primary_key :id
+    uuid_primary_key(:id)
   end
 
   actions do
-    defaults [:read]
+    defaults([:read])
   end
 end

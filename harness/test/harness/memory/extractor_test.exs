@@ -74,7 +74,9 @@ defmodule Harness.Memory.ExtractorTest do
 
   setup_all do
     unless memory_table?() do
-      raise_or_skip("harness test database is not migrated (memory_records missing): run `mix ash_postgres.migrate` first")
+      raise_or_skip(
+        "harness test database is not migrated (memory_records missing): run `mix ash_postgres.migrate` first"
+      )
     end
 
     {:ok, counter} = Agent.start_link(fn -> 0 end)
@@ -83,12 +85,12 @@ defmodule Harness.Memory.ExtractorTest do
     previous_embed_adapter = Application.get_env(:harness, :embed_adapter)
     previous_embed_model = Application.get_env(:harness, :embed_model)
 
-    Application.put_env(:harness, :memory, [
+    Application.put_env(:harness, :memory,
       local_chat_url: "http://127.0.0.1:1/v1",
       local_chat_model: "chat-27b",
       local_chat_adapter: __MODULE__.FakeLocalChat,
       fake_local_chat: %{counter: counter}
-    ])
+    )
 
     Application.put_env(:harness, :embed_adapter, __MODULE__.FakeEmbed)
     Application.put_env(:harness, :embed_model, "fake-embed-model")
@@ -182,7 +184,16 @@ defmodule Harness.Memory.ExtractorTest do
       """,
       # `limits` is a jsonb column bound as a jsonb parameter: pass the map,
       # not a pre-encoded string (see insert_run/3).
-      [uuid(version_id), "coder-test", 1, "you are a coding agent", "default", %{}, "test-hash", "published"]
+      [
+        uuid(version_id),
+        "coder-test",
+        1,
+        "you are a coding agent",
+        "default",
+        %{},
+        "test-hash",
+        "published"
+      ]
     )
   end
 
@@ -217,8 +228,15 @@ defmodule Harness.Memory.ExtractorTest do
 
     # The four scalar params (id, run_id, seq, role) occupy $1..$4, so the
     # parts start at $5.
-    parts_sql = if parts == [], do: "ARRAY[]::jsonb[]", else: "ARRAY[" <> jsonb_array_sql(5, length(parts)) <> "]"
-    calls_sql = if tool_calls == [], do: "ARRAY[]::jsonb[]", else: "ARRAY[" <> jsonb_array_sql(5 + length(parts), length(tool_calls)) <> "]"
+    parts_sql =
+      if parts == [],
+        do: "ARRAY[]::jsonb[]",
+        else: "ARRAY[" <> jsonb_array_sql(5, length(parts)) <> "]"
+
+    calls_sql =
+      if tool_calls == [],
+        do: "ARRAY[]::jsonb[]",
+        else: "ARRAY[" <> jsonb_array_sql(5 + length(parts), length(tool_calls)) <> "]"
 
     params = [uuid(id), uuid(run_id), seq, role] ++ parts ++ tool_calls
 
@@ -259,7 +277,11 @@ defmodule Harness.Memory.ExtractorTest do
         "assistant",
         [
           part("text", %{"text" => "Let me run the test suite."}),
-          part("tool_call", %{"id" => "call_1", "name" => "bash", "arguments" => Jason.encode!(%{"command" => "mix test"})})
+          part("tool_call", %{
+            "id" => "call_1",
+            "name" => "bash",
+            "arguments" => Jason.encode!(%{"command" => "mix test"})
+          })
         ],
         [part("tool_call", %{"id" => "call_1", "name" => "bash"})]
       )
@@ -292,8 +314,19 @@ defmodule Harness.Memory.ExtractorTest do
       []
     )
 
-    ok_id = uuid_str(hd(insert("SELECT id FROM agent_steps WHERE run_id = $1 AND seq = 2", [uuid(run_id)]).rows))
-    fail_id = uuid_str(hd(insert("SELECT id FROM agent_steps WHERE run_id = $1 AND seq = 3", [uuid(run_id)]).rows))
+    ok_id =
+      uuid_str(
+        hd(
+          insert("SELECT id FROM agent_steps WHERE run_id = $1 AND seq = 2", [uuid(run_id)]).rows
+        )
+      )
+
+    fail_id =
+      uuid_str(
+        hd(
+          insert("SELECT id FROM agent_steps WHERE run_id = $1 AND seq = 3", [uuid(run_id)]).rows
+        )
+      )
 
     %{ok_id: ok_id, fail_id: fail_id}
   end
@@ -313,7 +346,9 @@ defmodule Harness.Memory.ExtractorTest do
 
   # -- tests -------------------------------------------------------------------
 
-  test "extract writes proposed records and promotes the zero-exit step-citing candidate", %{counter: counter} do
+  test "extract writes proposed records and promotes the zero-exit step-citing candidate", %{
+    counter: counter
+  } do
     run_id = Ecto.UUID.generate()
     version_id = Ecto.UUID.generate()
     %{ok_id: ok_id} = fixture(version_id, run_id, [])
@@ -382,9 +417,8 @@ defmodule Harness.Memory.ExtractorTest do
              ~s({"ok":true,"result":{"exit_status":0,"tail":"Finished in 8.2s"}})
            ) == 0
 
-    assert Extractor.exit_code_of(
-             ~s({"ok":true,"result":{"exit_status":1,"tail":"2 failures"}})
-           ) == 1
+    assert Extractor.exit_code_of(~s({"ok":true,"result":{"exit_status":1,"tail":"2 failures"}})) ==
+             1
 
     # A failure envelope has no exit field and no text marker.
     assert Extractor.exit_code_of(~s({"ok":false,"error":"daemon down"})) == nil
@@ -395,8 +429,13 @@ defmodule Harness.Memory.ExtractorTest do
 
     # The journal wraps the payload as {"value": "<json string>"}: the exit field is still read.
     wrapped = fn payload -> Jason.encode!(%{"value" => Jason.encode!(payload)}) end
-    assert Extractor.exit_code_of(wrapped.(%{"ok" => true, "result" => %{"exit_status" => 0}})) == 0
-    assert Extractor.exit_code_of(wrapped.(%{"ok" => true, "result" => %{"exit_status" => 2}})) == 2
+
+    assert Extractor.exit_code_of(wrapped.(%{"ok" => true, "result" => %{"exit_status" => 0}})) ==
+             0
+
+    assert Extractor.exit_code_of(wrapped.(%{"ok" => true, "result" => %{"exit_status" => 2}})) ==
+             2
+
     assert Extractor.exit_code_of(wrapped.(%{"ok" => false, "error" => "daemon down"})) == nil
 
     # No exit recorded is not a zero.
@@ -445,7 +484,9 @@ defmodule Harness.Memory.ExtractorTest do
 
     assert record.verification_status == :proposed
 
-    assert {:ok, promoted} = Ash.update(record, %{evidence: step_id}, action: :promote, actor: owner)
+    assert {:ok, promoted} =
+             Ash.update(record, %{evidence: step_id}, action: :promote, actor: owner)
+
     assert promoted.verification_status == :verified
     assert promoted.verified_at
   end
@@ -520,7 +561,9 @@ defmodule Harness.Memory.ExtractorTest do
     assert is_binary(run_id)
   end
 
-  test "the completion hook runs the step unchanged and extracts on completion", %{counter: counter} do
+  test "the completion hook runs the step unchanged and extracts on completion", %{
+    counter: counter
+  } do
     run_id = Ecto.UUID.generate()
     version_id = Ecto.UUID.generate()
     %{ok_id: ok_id} = fixture(version_id, run_id, [])
@@ -555,7 +598,9 @@ defmodule Harness.Memory.ExtractorTest do
     assert Agent.get(counter, & &1) >= 1
   end
 
-  test "the completion hook leaves memory alone for non-terminal step outcomes", %{counter: counter} do
+  test "the completion hook leaves memory alone for non-terminal step outcomes", %{
+    counter: counter
+  } do
     run_id = Ecto.UUID.generate()
     version_id = Ecto.UUID.generate()
     fixture(version_id, run_id, [])
@@ -568,7 +613,9 @@ defmodule Harness.Memory.ExtractorTest do
         authorize?: false
       )
 
-    out = Harness.Memory.CompletionHook.around_step(run_struct, fn -> {{:ok, :running}, %{seq: 1}} end)
+    out =
+      Harness.Memory.CompletionHook.around_step(run_struct, fn -> {{:ok, :running}, %{seq: 1}} end)
+
     assert out == {{:ok, :running}, %{seq: 1}}
 
     Process.sleep(200)

@@ -20,17 +20,19 @@ defmodule Harness.Repo.Migrations.ToolCalls do
       add(:recorded_at, :utc_datetime, null: false)
     end
 
-    create unique_index(:tool_calls, [:run_id, :seq],
-           name: "tool_calls_run_seq_idx",
-           prefix: "public"
-         )
+    create(
+      unique_index(:tool_calls, [:run_id, :seq],
+        name: "tool_calls_run_seq_idx",
+        prefix: "public"
+      )
+    )
 
-    create index(:tool_calls, [:run_id], name: "tool_calls_run_id_idx", prefix: "public")
+    create(index(:tool_calls, [:run_id], name: "tool_calls_run_id_idx", prefix: "public"))
   end
 
   def down do
-    drop index(:tool_calls, name: "tool_calls_run_id_idx", prefix: "public")
-    drop unique_index(:tool_calls, name: "tool_calls_run_seq_idx", prefix: "public")
-    drop table(:tool_calls, prefix: "public")
+    drop(index(:tool_calls, name: "tool_calls_run_id_idx", prefix: "public"))
+    drop(unique_index(:tool_calls, name: "tool_calls_run_seq_idx", prefix: "public"))
+    drop(table(:tool_calls, prefix: "public"))
   end
 end

@@ -38,7 +38,11 @@ defmodule Harness.Mission.WorkspaceOps do
          :ok <- vendor_symlinks(project_root, worktree_dir),
          :ok <- deps_symlink(project_root, worktree_dir),
          {:ok, out} <-
-           shell(Path.join(worktree_dir, "harness"), "mix deps.get --quiet && mix compile", 15 * 60 * 1000) do
+           shell(
+             Path.join(worktree_dir, "harness"),
+             "mix deps.get --quiet && mix compile",
+             15 * 60 * 1000
+           ) do
       # No `| tail` inside the command: a pipe would make the exit status
       # the pipe's (always 0), masking a failed compile. `shell/3` keeps the
       # real exit code and we trim the log tail here.
@@ -65,8 +69,16 @@ defmodule Harness.Mission.WorkspaceOps do
       # hyphens or quotes, so quote it as an identifier.
       quoted = "\"" <> String.replace(db_name, "\"", "\"\"") <> "\""
 
-      System.cmd("psql", ["-h", db_host(), "-p", db_port(), "-d", "postgres",
-                          "-c", "DROP DATABASE IF EXISTS #{quoted};"])
+      System.cmd("psql", [
+        "-h",
+        db_host(),
+        "-p",
+        db_port(),
+        "-d",
+        "postgres",
+        "-c",
+        "DROP DATABASE IF EXISTS #{quoted};"
+      ])
     end
   end
 
@@ -380,9 +392,7 @@ defmodule Harness.Mission.WorkspaceOps do
 
   defp git(cwd, args) do
     command =
-      "timeout -k 30 300 sh -c #{
-        quote_shell("git " <> Enum.map_join(args, " ", &quote_shell/1))
-      }"
+      "timeout -k 30 300 sh -c #{quote_shell("git " <> Enum.map_join(args, " ", &quote_shell/1))}"
 
     case run(cwd, command, 40) do
       {:ok, _out} -> :ok

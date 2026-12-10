@@ -20,13 +20,13 @@ defmodule Harness.ToolCall.Actions do
   def dispatch(input, _opts, context, tool) do
     started = System.monotonic_time(:millisecond)
 
+    # The model's input and the tool bodies are both vendor-shaped or
+    # model-shaped; a raise anywhere in here must become a *structured
+    # error* the model can read, not an `outcome_unknown` invocation —
+    # the vendor parks the run on `waiting:tools` for those. An earlier
+    # `argmap` sat *outside* this try, a nil `arguments`
+    # raised there, and the tour run parked with nothing to fail it.
     outcome =
-      # The model's input and the tool bodies are both vendor-shaped or
-      # model-shaped; a raise anywhere in here must become a *structured
-      # error* the model can read, not an `outcome_unknown` invocation —
-      # the vendor parks the run on `waiting:tools` for those. An earlier
-      # `argmap` sat *outside* this try, a nil `arguments`
-      # raised there, and the tour run parked with nothing to fail it.
       try do
         args = argmap(input)
 
@@ -349,222 +349,254 @@ defmodule Harness.ToolCall.Actions.AshDescribe do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_describe")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_describe")
 end
 
 defmodule Harness.ToolCall.Actions.AshSearch do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_search")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_search")
 end
 
 defmodule Harness.ToolCall.Actions.AshContext do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_context")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_context")
 end
 
 defmodule Harness.ToolCall.Actions.AshValidate do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_validate")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_validate")
 end
 
 defmodule Harness.ToolCall.Actions.AshCan do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_can")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_can")
 end
 
 defmodule Harness.ToolCall.Actions.AshForbidden do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_forbidden")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_forbidden")
 end
 
 defmodule Harness.ToolCall.Actions.AshRules do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_rules")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_rules")
 end
 
 defmodule Harness.ToolCall.Actions.AshTransitions do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_transitions")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_transitions")
 end
 
 defmodule Harness.ToolCall.Actions.AshProcesses do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_processes")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_processes")
 end
 
 defmodule Harness.ToolCall.Actions.AshProcessInstance do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_process_instance")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_process_instance")
 end
 
 defmodule Harness.ToolCall.Actions.AshDecisions do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_decisions")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_decisions")
 end
 
 defmodule Harness.ToolCall.Actions.AshReload do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_reload")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_reload")
 end
 
 defmodule Harness.ToolCall.Actions.AshDaemonStatus do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_daemon_status")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_daemon_status")
 end
 
 defmodule Harness.ToolCall.Actions.ReadFile do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "read_file")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "read_file")
 end
 
 defmodule Harness.ToolCall.Actions.ListFiles do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "list_files")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "list_files")
 end
 
 defmodule Harness.ToolCall.Actions.RunTests do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "run_tests")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "run_tests")
 end
 
 defmodule Harness.ToolCall.Actions.AshEdit do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_edit")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "ash_edit")
 end
 
 defmodule Harness.ToolCall.Actions.MemorySearch do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "memory_search")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "memory_search")
 end
 
 defmodule Harness.ToolCall.Actions.HandlePeek do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "handle_peek")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "handle_peek")
 end
 
 defmodule Harness.ToolCall.Actions.HandleGrep do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "handle_grep")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "handle_grep")
 end
 
 defmodule Harness.ToolCall.Actions.KitRead do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "read")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "read")
 end
 
 defmodule Harness.ToolCall.Actions.KitGrep do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "grep")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "grep")
 end
 
 defmodule Harness.ToolCall.Actions.KitGlob do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "glob")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "glob")
 end
 
 defmodule Harness.ToolCall.Actions.KitEdit do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit")
 end
 
 defmodule Harness.ToolCall.Actions.KitWrite do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "write")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "write")
 end
 
 defmodule Harness.ToolCall.Actions.KitShell do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "shell")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "shell")
 end
 
 defmodule Harness.ToolCall.Actions.KitTest do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "test")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "test")
 end
 
 defmodule Harness.ToolCall.Actions.KitDiagnostics do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "diagnostics")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "diagnostics")
 end
 
 defmodule Harness.ToolCall.Actions.KitEditSymbol do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_symbol")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_symbol")
 end
 
 defmodule Harness.ToolCall.Actions.KitEditSection do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_section")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_section")
 end
 
 defmodule Harness.ToolCall.Actions.KitEditJson do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_json")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit_json")
 end
 
 defmodule Harness.ToolCall.Actions.KitRewrite do
   use Ash.Resource.Actions.Implementation
 
   @impl true
-  def run(input, opts, context), do: Harness.ToolCall.Actions.dispatch(input, opts, context, "rewrite")
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "rewrite")
 end

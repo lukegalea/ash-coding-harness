@@ -51,7 +51,5 @@ IO.puts("== steps ==")
   )
 
 Enum.each(steps, fn s ->
-  IO.puts(
-    "step run=#{s.run_id} seq=#{s.seq} role=#{s.role} status=#{s.status}"
-  )
+  IO.puts("step run=#{s.run_id} seq=#{s.seq} role=#{s.role} status=#{s.status}")
 end)

@@ -56,10 +56,17 @@ defmodule Harness.Mission.Judge.Embeddings do
 
   defp post(conf, request) do
     case Req.post(request.url, json: request.json, receive_timeout: conf.timeout_ms, retry: false) do
-      {:ok, %{status: 200, body: body}} -> {:ok, body}
-      {:ok, %{status: status}} -> {:error, {:http_error, "embeddings answered HTTP #{status}"}}
-      {:error, %{__exception__: true} = e} -> {:error, {:endpoint_down, e.__struct__ |> inspect()}}
-      {:error, _} -> {:error, {:endpoint_down, "embeddings unreachable"}}
+      {:ok, %{status: 200, body: body}} ->
+        {:ok, body}
+
+      {:ok, %{status: status}} ->
+        {:error, {:http_error, "embeddings answered HTTP #{status}"}}
+
+      {:error, %{__exception__: true} = e} ->
+        {:error, {:endpoint_down, e.__struct__ |> inspect()}}
+
+      {:error, _} ->
+        {:error, {:endpoint_down, "embeddings unreachable"}}
     end
   end
 end

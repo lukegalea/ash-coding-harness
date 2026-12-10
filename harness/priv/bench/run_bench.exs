@@ -31,7 +31,6 @@ owner = Dev.Seeds.owner()
 mission_key = System.get_env("HARNESS_MISSION_KEY", "m0-locator")
 model = System.get_env("HARNESS_MODEL", "local")
 
-
 # A stamp per invocation: bench runs are records — re-running the bench
 # must run FRESH tickets, not replay the previous sealed runs under the
 # same run_key (that would append duplicate, stale rows to the record).
@@ -68,13 +67,14 @@ end
 # --- workspace + daemon ----------------------------------------------------
 
 {:ok, missions} =
-  Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), [key: mission_key]), actor: owner)
+  Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key), actor: owner)
 
 # (List.first, not `[m | _] = missions || raise`: an empty list is
 # truthy, so the || raise would never fire and the pattern would raise a
 # bare MatchError instead of the explanatory message.)
-mission = List.first(missions) ||
-  raise "no mission row for #{mission_key}; run the workspace setup first"
+mission =
+  List.first(missions) ||
+    raise "no mission row for #{mission_key}; run the workspace setup first"
 
 workspaces =
   Mission.Workspace
@@ -82,8 +82,9 @@ workspaces =
   |> Ash.Query.filter(status: "ready")
   |> Ash.read!(actor: owner)
 
-workspace = List.first(workspaces) ||
-  raise "no ready workspace for #{mission_key}; run the workspace setup first"
+workspace =
+  List.first(workspaces) ||
+    raise "no ready workspace for #{mission_key}; run the workspace setup first"
 
 {:ok, port} = Harness.Daemons.Pool.ensure_running(workspace.path)
 IO.puts("BENCH daemon on #{port} (#{workspace.path})")
@@ -147,7 +148,10 @@ defmodule Bench do
         do_parse(rest, prompt, expects, false, kv)
 
       not in_prompt and String.starts_with?(trimmed, "-") ->
-        expect = String.trim(trimmed |> String.replace_leading("-", "") |> String.trim()) |> String.trim("\"")
+        expect =
+          String.trim(trimmed |> String.replace_leading("-", "") |> String.trim())
+          |> String.trim("\"")
+
         do_parse(rest, prompt, [expect | expects], false, kv)
 
       true ->
@@ -168,136 +172,144 @@ defmodule Bench do
   # --- run one ticket -------------------------------------------------------
 
   def run_ticket(run_key, prompt, expects, started_at, owner, mission_key, model, item_key \\ nil) do
-  # The dispatch resolves the worktree through the run's subject
-  # (run -> Harness.Mission.Workspace -> path); without it every tool call
-  # degrades to workspace_unavailable. The bench's acceptance brought the
-  # mission's workspace up first (workspace_setup.exs, same key).
-  workspace =
-    case Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), [key: mission_key]), actor: owner) do
-      {:ok, [m]} ->
-        case Ash.read(
-               Ash.Query.filter(Ash.Query.new(Mission.Workspace), [mission_id: m.id, status: "ready"]),
-               actor: owner
-             ) do
-          {:ok, [ws]} -> ws
-          {:ok, []} -> nil
-          {:error, err} -> raise "workspace read failed: #{inspect(err)}"
-        end
-
-      {:ok, []} ->
-        nil
-
-      {:error, err} ->
-        raise "mission read failed: #{inspect(err)}"
-    end
-
-  # `is nil` does not work here: this Elixir build (1.20.5) parses
-  # `a is b` as a call for variable operands, and the expansion loses
-  # script-form bindings (the same quirk selfbuild_run.exs documents;
-  # `== nil` is the safe form — identity and == agree for nil).
-  if workspace == nil do
-    raise "no ready workspace under mission #{mission_key}; run workspace_setup first"
-  end
-
-  # The bench hides its own files behind a parentless baseline commit
-  # (scripts/bench-lib.sh). The done-condition diffs from the workspace's `base`,
-  # which must therefore be that commit, not the branch the worktree was cut from.
-  baseline = System.get_env("HARNESS_BENCH_BASELINE")
-
-  if baseline != nil do
-    {:ok, workspace_uuid} = Ecto.UUID.dump(workspace.id)
-
-    %{num_rows: 1} =
-      Harness.Repo.query!("UPDATE workspaces SET base = $1 WHERE id = $2", [baseline, workspace_uuid])
-  end
-
-  {:ok, runs} =
-    Ash.read(Ash.Query.filter(Ash.Query.new(Execution.Run), [run_key: run_key]), actor: owner)
-
-  run =
-    case runs do
-      [existing | _] when existing.status in [:completed, :failed, :cancelled] ->
-        existing
-
-      [running | _] ->
-        running
-
-      [] ->
-        agent = System.get_env("HARNESS_BENCH_AGENT", "coder")
-
-        attrs =
-          if item_key do
-            # Rep 4: the run starts under the ticket's approved mission.
-            {:ok, mission} =
-              case Harness.Bench.MissionArm.prepare(item_key, workspace, agent) do
-                {:ok, _} = ok -> ok
-                {:error, reason} -> raise "mission arm: #{inspect(reason)}"
-              end
-
-            Harness.Bench.MissionArm.run_attrs(mission, run_key, prompt, workspace)
-          else
-            %{
-              agent: agent,
-              run_key: run_key,
-              input: prompt,
-              subject_type: "Harness.Mission.Workspace",
-              subject_id: workspace.id
-            }
+    # The dispatch resolves the worktree through the run's subject
+    # (run -> Harness.Mission.Workspace -> path); without it every tool call
+    # degrades to workspace_unavailable. The bench's acceptance brought the
+    # mission's workspace up first (workspace_setup.exs, same key).
+    workspace =
+      case Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key),
+             actor: owner
+           ) do
+        {:ok, [m]} ->
+          case Ash.read(
+                 Ash.Query.filter(Ash.Query.new(Mission.Workspace),
+                   mission_id: m.id,
+                   status: "ready"
+                 ),
+                 actor: owner
+               ) do
+            {:ok, [ws]} -> ws
+            {:ok, []} -> nil
+            {:error, err} -> raise "workspace read failed: #{inspect(err)}"
           end
 
-        {:ok, started} = Ash.create(Execution.Run, attrs, action: :start, actor: owner)
+        {:ok, []} ->
+          nil
 
-        started
+        {:error, err} ->
+          raise "mission read failed: #{inspect(err)}"
+      end
+
+    # `is nil` does not work here: this Elixir build (1.20.5) parses
+    # `a is b` as a call for variable operands, and the expansion loses
+    # script-form bindings (the same quirk selfbuild_run.exs documents;
+    # `== nil` is the safe form — identity and == agree for nil).
+    if workspace == nil do
+      raise "no ready workspace under mission #{mission_key}; run workspace_setup first"
     end
 
-  # The mission arm has no person: a run the done-condition parked for review ends the ticket.
-  final = Dev.Acceptance.watch(run, 10, terminal_blocked: if(item_key, do: [:review], else: []))
+    # The bench hides its own files behind a parentless baseline commit
+    # (scripts/bench-lib.sh). The done-condition diffs from the workspace's `base`,
+    # which must therefore be that commit, not the branch the worktree was cut from.
+    baseline = System.get_env("HARNESS_BENCH_BASELINE")
 
-  wall_ms = System.os_time(:millisecond) - started_at
+    if baseline != nil do
+      {:ok, workspace_uuid} = Ecto.UUID.dump(workspace.id)
 
-  output =
-    case final.output do
-      %{value: v} when is_binary(v) -> v
-      %{"value" => v} when is_binary(v) -> v
-      _ -> ""
+      %{num_rows: 1} =
+        Harness.Repo.query!("UPDATE workspaces SET base = $1 WHERE id = $2", [
+          baseline,
+          workspace_uuid
+        ])
     end
 
-  resolved =
-    final.status == :completed and
-      (expects == [] or Enum.all?(expects, &String.contains?(output, &1)))
+    {:ok, runs} =
+      Ash.read(Ash.Query.filter(Ash.Query.new(Execution.Run), run_key: run_key), actor: owner)
 
-  # A2 (A/B bench): the row carries the run's tool-call count. The vendor
-  # Run.Budget fragment keeps tool_call_count; fall back to counting the
-  # journaled :tool Step rows. Never raises into the bench loop.
-  tool_calls =
-    if is_integer(Map.get(final, :tool_call_count)) do
-      final.tool_call_count
-    else
-      count_tool_steps(final.id, owner)
-    end
+    run =
+      case runs do
+        [existing | _] when existing.status in [:completed, :failed, :cancelled] ->
+          existing
 
-  [
-    DateTime.utc_now() |> DateTime.to_iso8601(),
-    model,
-    mission_key,
-    # The bare ticket id: run_key is "bench-<ticket>-<stamp>" (the A/B driver
-    # matches this column against the ticket id; replace_suffix of "bench-"
-    # left the whole run key, so A0b's real row read as a crash).
-    Regex.replace(~r/\Abench-(.+)-\d+\z/, run_key, "\\1"),
-    to_string(final.status),
-    to_string(resolved),
-    to_string(final.step_count || 0),
-    # The run's token spend: the vendor Run.Budget columns ("tokens its
-    # settled calls used"). There is no :tokens field on the run -
-    # `final.tokens` was a KeyError that killed the whole bench after
-    # one fire recorded zero rows for its first ticket.
-    to_string(final.budget_spent || 0),
-    to_string(wall_ms),
-    to_string(tool_calls),
-    # `check` is the EVALUATOR's verdict (evaluate.exs + the A/B TSV); the
-    # bench row only carries the placeholder.
-    "pending"
-  ] ++ if(item_key, do: Harness.Bench.MissionArm.row_extras(final), else: [])
+        [running | _] ->
+          running
+
+        [] ->
+          agent = System.get_env("HARNESS_BENCH_AGENT", "coder")
+
+          attrs =
+            if item_key do
+              # Rep 4: the run starts under the ticket's approved mission.
+              {:ok, mission} =
+                case Harness.Bench.MissionArm.prepare(item_key, workspace, agent) do
+                  {:ok, _} = ok -> ok
+                  {:error, reason} -> raise "mission arm: #{inspect(reason)}"
+                end
+
+              Harness.Bench.MissionArm.run_attrs(mission, run_key, prompt, workspace)
+            else
+              %{
+                agent: agent,
+                run_key: run_key,
+                input: prompt,
+                subject_type: "Harness.Mission.Workspace",
+                subject_id: workspace.id
+              }
+            end
+
+          {:ok, started} = Ash.create(Execution.Run, attrs, action: :start, actor: owner)
+
+          started
+      end
+
+    # The mission arm has no person: a run the done-condition parked for review ends the ticket.
+    final = Dev.Acceptance.watch(run, 10, terminal_blocked: if(item_key, do: [:review], else: []))
+
+    wall_ms = System.os_time(:millisecond) - started_at
+
+    output =
+      case final.output do
+        %{value: v} when is_binary(v) -> v
+        %{"value" => v} when is_binary(v) -> v
+        _ -> ""
+      end
+
+    resolved =
+      final.status == :completed and
+        (expects == [] or Enum.all?(expects, &String.contains?(output, &1)))
+
+    # A2 (A/B bench): the row carries the run's tool-call count. The vendor
+    # Run.Budget fragment keeps tool_call_count; fall back to counting the
+    # journaled :tool Step rows. Never raises into the bench loop.
+    tool_calls =
+      if is_integer(Map.get(final, :tool_call_count)) do
+        final.tool_call_count
+      else
+        count_tool_steps(final.id, owner)
+      end
+
+    [
+      DateTime.utc_now() |> DateTime.to_iso8601(),
+      model,
+      mission_key,
+      # The bare ticket id: run_key is "bench-<ticket>-<stamp>" (the A/B driver
+      # matches this column against the ticket id; replace_suffix of "bench-"
+      # left the whole run key, so A0b's real row read as a crash).
+      Regex.replace(~r/\Abench-(.+)-\d+\z/, run_key, "\\1"),
+      to_string(final.status),
+      to_string(resolved),
+      to_string(final.step_count || 0),
+      # The run's token spend: the vendor Run.Budget columns ("tokens its
+      # settled calls used"). There is no :tokens field on the run -
+      # `final.tokens` was a KeyError that killed the whole bench after
+      # one fire recorded zero rows for its first ticket.
+      to_string(final.budget_spent || 0),
+      to_string(wall_ms),
+      to_string(tool_calls),
+      # `check` is the EVALUATOR's verdict (evaluate.exs + the A/B TSV); the
+      # bench row only carries the placeholder.
+      "pending"
+    ] ++ if(item_key, do: Harness.Bench.MissionArm.row_extras(final), else: [])
   end
 
   defp count_tool_steps(run_id, owner) do
@@ -341,11 +353,17 @@ IO.puts("BENCH #{length(ticket_files)} tickets, model=#{model}")
 if mission_mode? do
   item_keys =
     for path <- ticket_files,
-        do: Harness.Bench.MissionArm.item_key(tickets_dir, path |> Path.basename() |> String.replace(~r/\.md$/, ""))
+        do:
+          Harness.Bench.MissionArm.item_key(
+            tickets_dir,
+            path |> Path.basename() |> String.replace(~r/\.md$/, "")
+          )
 
   case Harness.Bench.MissionArm.preflight(item_keys) do
     :ok ->
-      IO.puts("BENCH mission mode: #{length(item_keys)} items, judge off, catalogue #{Harness.Mission.Catalogue.root()}")
+      IO.puts(
+        "BENCH mission mode: #{length(item_keys)} items, judge off, catalogue #{Harness.Mission.Catalogue.root()}"
+      )
 
     {:error, reason} ->
       IO.puts("BENCH REFUSE mission arm: #{reason}")
@@ -358,8 +376,12 @@ File.mkdir_p!(results_dir)
 # newer OTP builds (28.5.0.9-class) removed from the distribution — core
 # Date fields are the portable form (identical zero-padded ISO output).
 bench_date = Date.utc_today()
-date_str = "#{bench_date.year}-#{String.pad_leading("#{bench_date.month}", 2, "0")}-#{String.pad_leading("#{bench_date.day}", 2, "0")}"
+
+date_str =
+  "#{bench_date.year}-#{String.pad_leading("#{bench_date.month}", 2, "0")}-#{String.pad_leading("#{bench_date.day}", 2, "0")}"
+
 out_file = Path.join(results_dir, "#{date_str}-#{model}.tsv")
+
 header =
   ~w(date model mission ticket status resolved step_count tokens wall_ms tool_calls check) ++
     if(mission_mode?, do: Harness.Bench.MissionArm.extras_header(), else: [])
@@ -398,6 +420,7 @@ rows =
         rescue
           e ->
             IO.puts("bench: #{ticket_id} CRASHED: #{Exception.message(e)}")
+
             [
               DateTime.utc_now() |> DateTime.to_iso8601(),
               model,

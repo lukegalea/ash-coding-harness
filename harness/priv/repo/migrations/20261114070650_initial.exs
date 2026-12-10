@@ -206,7 +206,9 @@ defmodule Harness.Repo.Migrations.Initial do
           name: "runs_agent_version_id_fkey",
           type: :uuid,
           prefix: "public"
-        ), null: false)
+        ),
+        null: false
+      )
     end
 
     create(unique_index(:runs, [:run_key], name: "runs_unique_key_index"))

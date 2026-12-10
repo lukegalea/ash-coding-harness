@@ -205,8 +205,6 @@ in
     # base must carry the serve's `/v1` prefix (bare host 404s).
     HARNESS_LOCAL_URL = "http://localhost:8080/v1";
     HARNESS_JUDGE_URL = "http://localhost:8080";
-    HARNESS_JUDGE_LOCAL_URL = "http://127.0.0.1:11435";
-    HARNESS_BONSAI_URL = "http://localhost:8080";
     HARNESS_EMBED_URL = "http://127.0.0.1:8081";
 
     LANG = "C.UTF-8";

@@ -68,7 +68,9 @@ defmodule Harness.Edit.Facade do
              :ok <- dry_clean?(dry),
              {:ok, 0, applied} <-
                task(harness_dir, [op, name_path], body,
-                 write: true, expected_digest: dry["current_digest"], anchor: args
+                 write: true,
+                 expected_digest: dry["current_digest"],
+                 anchor: args
                ),
              reload = reload(workspace_path) do
           {:ok, Map.merge(applied, %{reload: reload})}
@@ -163,13 +165,14 @@ defmodule Harness.Edit.Facade do
 
       {code, :not_json} ->
         {:error,
-         {:nonzero_exit, code,
-          with_diagnostics(%{"stdout" => tail(stdout)}, diagnostics)}}
+         {:nonzero_exit, code, with_diagnostics(%{"stdout" => tail(stdout)}, diagnostics)}}
     end
   end
 
   defp with_diagnostics(report, ""), do: report
-  defp with_diagnostics(report, diagnostics), do: Map.put(report, "diagnostics", tail(diagnostics))
+
+  defp with_diagnostics(report, diagnostics),
+    do: Map.put(report, "diagnostics", tail(diagnostics))
 
   defp flags(body, opts) do
     flags =
@@ -281,5 +284,4 @@ defmodule Harness.Edit.Facade do
   end
 
   defp fix_utf8_head(bin), do: bin
-
 end

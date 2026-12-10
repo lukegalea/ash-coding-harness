@@ -63,7 +63,8 @@ defmodule Harness.Mission.CatalogueClassificationTest do
       :ok
     end
 
-    defp ids(item), do: item.criteria |> Enum.map(&String.replace(&1["id"], ~r{^.*/}, "")) |> Enum.sort()
+    defp ids(item),
+      do: item.criteria |> Enum.map(&String.replace(&1["id"], ~r{^.*/}, "")) |> Enum.sort()
 
     test "an h ticket is a code ticket: check, suite and a code footprint, never read-only" do
       {:ok, item} = Catalogue.item("m1-ash-bench/h9-fake-replay")

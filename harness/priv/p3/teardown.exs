@@ -21,7 +21,7 @@ workspaces =
     nil ->
       {:ok, missions} =
         Ash.read(
-          Ash.Query.filter(Ash.Query.new(Mission.Mission), [key: mission_key]),
+          Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key),
           actor: owner
         )
 

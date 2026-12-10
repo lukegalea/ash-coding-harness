@@ -80,6 +80,10 @@ services:
   # Capped at 6 CPUs so C1 gates can run while the A/B bench (app service)
   # holds the rest; the bench's primary metric is resolved counts, and its
   # report records any overlap window.
+  #
+  # working_dir names a sibling checkout (.src/ash_enterprise) that this
+  # repository does not carry: the service is usable only where that
+  # checkout exists next to this one.
   enterprise:
     build:
       context: ..

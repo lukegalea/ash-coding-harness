@@ -148,9 +148,14 @@ defmodule Harness.Telemetry.Writer do
       |> Enum.reverse()
       |> Enum.flat_map(fn {caller, span, attempt} ->
         case apply_usage(caller, span) do
-          :ok -> []
-          :not_found when attempt + 1 < @usage_attempts and not final? -> [{caller, span, attempt + 1}]
-          _ -> []
+          :ok ->
+            []
+
+          :not_found when attempt + 1 < @usage_attempts and not final? ->
+            [{caller, span, attempt + 1}]
+
+          _ ->
+            []
         end
       end)
 

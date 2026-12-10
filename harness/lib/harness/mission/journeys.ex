@@ -74,17 +74,25 @@ defmodule Harness.Mission.Journeys do
         {:ok, []}
 
       not File.exists?(path) ->
-        {:error, "no semantic manifest was recorded before the change, so the journeys it touches are unknown"}
+        {:error,
+         "no semantic manifest was recorded before the change, so the journeys it touches are unknown"}
 
       true ->
         out_path = Path.join(Path.dirname(path), "journeys.touched.json")
         _ = File.rm(out_path)
-        command = "mix ash_agent.journeys --touched #{quote_shell(path)} --out #{quote_shell(out_path)}"
+
+        command =
+          "mix ash_agent.journeys --touched #{quote_shell(path)} --out #{quote_shell(out_path)}"
 
         case runner().(app_dir(worktree), command) do
-          {:ok, 0, _out} -> read_report(out_path)
-          {:ok, code, out} -> {:error, "mix ash_agent.journeys --touched exited #{code}: #{tail(out)}"}
-          :error -> {:error, "mix ash_agent.journeys --touched could not run"}
+          {:ok, 0, _out} ->
+            read_report(out_path)
+
+          {:ok, code, out} ->
+            {:error, "mix ash_agent.journeys --touched exited #{code}: #{tail(out)}"}
+
+          :error ->
+            {:error, "mix ash_agent.journeys --touched could not run"}
         end
     end
   end

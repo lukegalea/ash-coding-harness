@@ -34,11 +34,10 @@ BENCH_HIDE_PATHS=(
 )
 
 # scripts/ is hidden by default, not by a list of names: a deny-list leaked every script
-# added after it was written (bench-checks-proof.sh, ds-fire.sh, ... were readable in the
-# ds12s smoke, and the first names the checks and describes reference solutions). Only
-# the scripts an agent is pointed at stay (AGENTS.md names fleet-check.sh). Anything new
-# under scripts/ is hidden until someone decides an agent needs it.
-BENCH_SCRIPTS_ALLOW=(fleet-check.sh)
+# added after it was written (the first names the checks and describes reference solutions). Only
+# the scripts an agent is pointed at stay. Nothing in this tree names a script yet: add one
+# here when a ticket points an agent at it.
+BENCH_SCRIPTS_ALLOW=()
 
 # Where a worktree's original `.git` link waits while the worktree is a standalone repo.
 # Outside the worktree; the file only says where the shared repository's worktree

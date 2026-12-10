@@ -12,52 +12,52 @@ defmodule Harness.Note do
     extensions: [AshAgent.Effects]
 
   postgres do
-    table "notes"
-    repo Harness.Repo
+    table("notes")
+    repo(Harness.Repo)
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_primary_key(:id)
 
     attribute :text, :string do
-      public? true
-      writable? true
-      allow_nil? false
-      sensitive? true
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      sensitive?(true)
     end
 
     attribute :run_id, :uuid do
-      public? true
-      writable? true
-      allow_nil? true
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
     end
 
     attribute :recorded_at, :utc_datetime do
-      public? true
-      writable? false
-      default &DateTime.utc_now/0
+      public?(true)
+      writable?(false)
+      default(&DateTime.utc_now/0)
     end
   end
 
   actions do
-    defaults [:read]
+    defaults([:read])
 
     create :record do
-      description "Record a note."
+      description("Record a note.")
       # Params, not arguments: Ash 3.37 arguments have no attribute mapping,
       # so the caller's %{text:, run_id:} map must hit accept.
-      accept [:text, :run_id]
+      accept([:text, :run_id])
     end
   end
 
   effects do
-    action :record, kind: :edit, destructive?: false, open_world?: false
+    action(:record, kind: :edit, destructive?: false, open_world?: false)
   end
 
   policies do
     policy do
-      description "owners manage notes"
-      authorize_if actor_attribute_equals(:roles, ["owner"])
+      description("owners manage notes")
+      authorize_if(actor_attribute_equals(:roles, ["owner"]))
     end
   end
 end

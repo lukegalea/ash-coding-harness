@@ -32,8 +32,13 @@ defmodule Harness.Bench.MissionArmTest do
     root = Application.get_env(:harness, :catalogue_root)
 
     on_exit(fn ->
-      if judge, do: System.put_env("HARNESS_MISSION_JUDGE", judge), else: System.delete_env("HARNESS_MISSION_JUDGE")
-      if root, do: Application.put_env(:harness, :catalogue_root, root), else: Application.delete_env(:harness, :catalogue_root)
+      if judge,
+        do: System.put_env("HARNESS_MISSION_JUDGE", judge),
+        else: System.delete_env("HARNESS_MISSION_JUDGE")
+
+      if root,
+        do: Application.put_env(:harness, :catalogue_root, root),
+        else: Application.delete_env(:harness, :catalogue_root)
     end)
 
     :ok
@@ -41,7 +46,11 @@ defmodule Harness.Bench.MissionArmTest do
 
   describe "the arm envelope" do
     test "no meter that binds, and the omp arms' 45-minute wall cap" do
-      assert MissionArm.envelope() == [max_tool_calls: 10_000, max_prompt_tokens: 100_000_000, deadline: 2_700]
+      assert MissionArm.envelope() == [
+               max_tool_calls: 10_000,
+               max_prompt_tokens: 100_000_000,
+               deadline: 2_700
+             ]
     end
 
     @tag :needs_bench_dir
@@ -61,8 +70,11 @@ defmodule Harness.Bench.MissionArmTest do
     @tag :needs_bench_dir
     test "every m1 bench ticket is deterministic, so the arm can run every one judge-off" do
       keys = Enum.filter(Catalogue.keys(), &String.starts_with?(&1, "m1-ash-bench/"))
+
       # one key per ticket file: the set grows (f5-f9, r4), so count the files rather than a number
-      tickets = Path.join(Catalogue.root(), "m1-ash-bench/tickets/*.md") |> Path.wildcard() |> length()
+      tickets =
+        Path.join(Catalogue.root(), "m1-ash-bench/tickets/*.md") |> Path.wildcard() |> length()
+
       assert length(keys) == tickets
       assert length(keys) >= 16
       assert :ok = MissionArm.preflight(keys)
@@ -71,7 +83,12 @@ defmodule Harness.Bench.MissionArmTest do
     test "a ticket with a criterion that has no observation is refused, naming it" do
       item = %{
         criteria: [
-          %{"id" => "X/AC-suite", "version" => 1, "wording" => "w", "observe" => [%{"type" => "test", "check" => "suite"}]},
+          %{
+            "id" => "X/AC-suite",
+            "version" => 1,
+            "wording" => "w",
+            "observe" => [%{"type" => "test", "check" => "suite"}]
+          },
           %{"id" => "X/AC-prose", "version" => 1, "wording" => "The result is good."}
         ]
       }
@@ -106,7 +123,10 @@ defmodule Harness.Bench.MissionArmTest do
     test "prepare defines no mission when the judge is on" do
       System.put_env("HARNESS_MISSION_JUDGE", "1")
       before = mission_count()
-      assert {:error, :judge_enabled} = MissionArm.prepare("m1-ash-bench/r2-objections", %{id: "ws-1"}, "any")
+
+      assert {:error, :judge_enabled} =
+               MissionArm.prepare("m1-ash-bench/r2-objections", %{id: "ws-1"}, "any")
+
       assert mission_count() == before
     end
   end
@@ -121,7 +141,8 @@ defmodule Harness.Bench.MissionArmTest do
 
     @tag :needs_bench_dir
     test "an approved mission with the arm envelope, bound to the workspace", ctx do
-      assert {:ok, mission} = MissionArm.prepare("m1-ash-bench/r2-objections", %{id: "ws-7"}, ctx.key)
+      assert {:ok, mission} =
+               MissionArm.prepare("m1-ash-bench/r2-objections", %{id: "ws-7"}, ctx.key)
 
       assert mission.status == :approved
       assert mission.goal_item == "m1-ash-bench/r2-objections"
@@ -153,8 +174,15 @@ defmodule Harness.Bench.MissionArmTest do
 
   describe "the bench row" do
     test "the mission's last verdict and the repair turns used" do
-      assert MissionArm.row_extras(%{verdict: %{"verdict" => "met"}, repair_count: 2}) == ["met", "2"]
-      assert MissionArm.row_extras(%{verdict: %{"verdict" => "not_met"}, repair_count: 3}) == ["not_met", "3"]
+      assert MissionArm.row_extras(%{verdict: %{"verdict" => "met"}, repair_count: 2}) == [
+               "met",
+               "2"
+             ]
+
+      assert MissionArm.row_extras(%{verdict: %{"verdict" => "not_met"}, repair_count: 3}) == [
+               "not_met",
+               "3"
+             ]
     end
 
     test "a run that never got a verdict reads none, and no repairs reads 0" do
@@ -175,7 +203,12 @@ defmodule Harness.Bench.MissionArmTest do
     test "a configured root is where tickets and check scripts are read from", %{tmp_dir: dir} do
       File.mkdir_p!(Path.join([dir, "m1-ash-bench", "tickets"]))
       File.mkdir_p!(Path.join([dir, "m1-ash-bench", "checks"]))
-      File.write!(Path.join([dir, "m1-ash-bench", "tickets", "f9-synthetic.md"]), "prompt:\n  SYNTHETIC: do the thing.\n")
+
+      File.write!(
+        Path.join([dir, "m1-ash-bench", "tickets", "f9-synthetic.md"]),
+        "prompt:\n  SYNTHETIC: do the thing.\n"
+      )
+
       File.write!(Path.join([dir, "m1-ash-bench", "checks", "f9.exs"]), "# SYNTHETIC check\n")
 
       Application.put_env(:harness, :catalogue_root, dir)
@@ -220,7 +253,10 @@ defmodule Harness.Bench.MissionArmTest do
       )
 
     {:ok, published} =
-      Ash.update(draft, %{authority: %{"type" => "requester"}}, action: :apply_publish, actor: @owner)
+      Ash.update(draft, %{authority: %{"type" => "requester"}},
+        action: :apply_publish,
+        actor: @owner
+      )
 
     published
   end

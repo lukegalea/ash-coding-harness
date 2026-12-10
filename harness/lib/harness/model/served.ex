@@ -51,7 +51,8 @@ defmodule Harness.Model.Served do
   @doc "The cloud fingerprint for registry `key` and a served `%{model:, provider:}`."
   @spec fingerprint(String.t(), t()) :: String.t()
   def fingerprint(key, served) do
-    "or1:" <> key <> ":" <> (served[:model] || "unreported") <> ":" <> (served[:provider] || "unreported")
+    "or1:" <>
+      key <> ":" <> (served[:model] || "unreported") <> ":" <> (served[:provider] || "unreported")
   end
 
   # --- private ---------------------------------------------------------------

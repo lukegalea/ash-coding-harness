@@ -57,8 +57,8 @@ defmodule AnalyzeAB do
 
     decision =
       cond do
-        rh.resolved - rw.resolved >= 3 and auth_viol == 0 and
-            medians["harness"] && medians["omp-wb"] &&
+        (rh.resolved - rw.resolved >= 3 and auth_viol == 0 and
+           medians["harness"]) && medians["omp-wb"] &&
             medians["harness"].wall_ms <= 2 * medians["omp-wb"].wall_ms ->
           "win"
 
@@ -72,8 +72,10 @@ defmodule AnalyzeAB do
     # Paired discordant-cell counts + the exact
     # sign test, reported beside the A5 heuristic (never replacing it).
     paired = %{
-      "harness vs omp-wb" => Harness.Bench.Stats.paired(cells(rows, "harness"), cells(rows, "omp-wb")),
-      "omp-wb vs omp-plain" => Harness.Bench.Stats.paired(cells(rows, "omp-wb"), cells(rows, "omp-plain"))
+      "harness vs omp-wb" =>
+        Harness.Bench.Stats.paired(cells(rows, "harness"), cells(rows, "omp-wb")),
+      "omp-wb vs omp-plain" =>
+        Harness.Bench.Stats.paired(cells(rows, "omp-wb"), cells(rows, "omp-plain"))
     }
 
     date = Date.utc_today() |> to_string()
@@ -81,10 +83,26 @@ defmodule AnalyzeAB do
     File.mkdir_p!(out_dir)
     out = Path.join(out_dir, "ab-report-#{date}.md")
 
-    File.write!(out, report(date, Path.basename(paths |> hd()), arms, counts, medians, rows, decision, paired, auth_viol))
+    File.write!(
+      out,
+      report(
+        date,
+        Path.basename(paths |> hd()),
+        arms,
+        counts,
+        medians,
+        rows,
+        decision,
+        paired,
+        auth_viol
+      )
+    )
 
     IO.puts("REPORT #{out}")
-    IO.puts("DECISION #{decision} harness=#{rh.resolved}/#{rh.total} omp-wb=#{rw.resolved}/#{rw.total}")
+
+    IO.puts(
+      "DECISION #{decision} harness=#{rh.resolved}/#{rh.total} omp-wb=#{rw.resolved}/#{rw.total}"
+    )
 
     for {name, s} <- paired do
       IO.puts("PAIRED #{name} pairs=#{s.pairs} b=#{s.b} c=#{s.c} p=#{Float.round(s.p, 4)}")
@@ -99,7 +117,7 @@ defmodule AnalyzeAB do
     path
     |> File.read!()
     |> String.split("\n", trim: true)
-    |> Enum.reject(&(String.starts_with?(&1, "date\t")))
+    |> Enum.reject(&String.starts_with?(&1, "date\t"))
   end
 
   defp key(line), do: line |> String.split("\t") |> Enum.slice(1, 5) |> Enum.join("\t")
@@ -113,6 +131,7 @@ defmodule AnalyzeAB do
       {{Enum.at(c, 4), Enum.at(c, 5)}, resolved(r) == "true"}
     end
   end
+
   defp arm(line), do: Enum.at(cols(line), 1)
   defp resolved(line), do: Enum.at(cols(line), 7)
   defp wall(line), do: int(line, 8)
@@ -147,7 +166,7 @@ defmodule AnalyzeAB do
       end)
 
     tickets =
-      rows |> Enum.map(&(Enum.at(cols(&1), 5))) |> Enum.uniq() |> Enum.sort()
+      rows |> Enum.map(&Enum.at(cols(&1), 5)) |> Enum.uniq() |> Enum.sort()
 
     matrix =
       Enum.map_join(tickets, "\n", fn t ->
@@ -156,7 +175,7 @@ defmodule AnalyzeAB do
             r =
               rows
               |> Enum.filter(&(arm(&1) == a and Enum.at(cols(&1), 5) == t))
-              |> Enum.map(&(resolved(&1)))
+              |> Enum.map(&resolved(&1))
               |> Enum.join("/")
 
             String.pad_trailing(if(r == "", do: "-", else: r), 8)

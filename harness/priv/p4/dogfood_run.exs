@@ -44,7 +44,7 @@ success_step =
     Step
     |> Ash.Query.new()
     |> Ash.Query.limit(500)
-    |> Ash.Query.sort([seq: :desc]),
+    |> Ash.Query.sort(seq: :desc),
     authorize?: false
   )
   |> case do
@@ -72,7 +72,9 @@ success_step =
 # binding (see selfbuild_run.exs); the match form is the safe one.
 case success_step do
   nil ->
-    IO.puts("No zero-exit step found in the step journal; the seed stays proposed (the injection proof still stands).")
+    IO.puts(
+      "No zero-exit step found in the step journal; the seed stays proposed (the injection proof still stands)."
+    )
 
   step ->
     IO.puts("Evidence step: #{step.id} (run #{step.run_id})")
@@ -85,8 +87,8 @@ case Embedder.write(
          scope: "project",
          record_type: "command",
          claim: claim,
-         source_run_id: (if success_step, do: success_step.run_id, else: nil),
-         source_step_id: (if success_step, do: success_step.id, else: nil)
+         source_run_id: if(success_step, do: success_step.run_id, else: nil),
+         source_step_id: if(success_step, do: success_step.id, else: nil)
        },
        owner
      ) do
@@ -107,7 +109,7 @@ case Embedder.write(
 
     {:ok, missions} =
       Ash.read(
-        Ash.Query.filter(Ash.Query.new(Mission), [key: mission_key]),
+        Ash.Query.filter(Ash.Query.new(Mission), key: mission_key),
         actor: owner
       )
 
@@ -120,7 +122,7 @@ case Embedder.write(
 
     {:ok, workspaces} =
       Ash.read(
-        Ash.Query.filter(Ash.Query.new(Workspace), [mission_id: mission.id, status: "ready"]),
+        Ash.Query.filter(Ash.Query.new(Workspace), mission_id: mission.id, status: "ready"),
         actor: owner
       )
 
@@ -143,14 +145,15 @@ case Embedder.write(
       # discovery-style prompt burned the 250k token budget in ~13
       # whole-tree listings before completing; the proof is the injection
       # + a completed run, not the discovery path.)
-      input: "Confirm the harness test suite runs green: use the run_tests tool in the harness directory of your worktree and report the result. Do not edit any file.",
+      input:
+        "Confirm the harness test suite runs green: use the run_tests tool in the harness directory of your worktree and report the result. Do not edit any file.",
       subject_type: "Harness.Mission.Workspace",
       subject_id: workspace.id
     }
 
     run =
       case Ash.read(
-             Ash.Query.filter(Ash.Query.new(Run), [run_key: run_key]),
+             Ash.Query.filter(Ash.Query.new(Run), run_key: run_key),
              actor: owner
            ) do
         {:ok, [existing | _]} ->
@@ -159,7 +162,9 @@ case Embedder.write(
 
         {:ok, []} ->
           case Harness.Execution.Runner.start(run_attrs, actor: owner) do
-            {:ok, started} -> started
+            {:ok, started} ->
+              started
+
             {:error, changeset} ->
               IO.puts("run start failed: #{inspect(changeset.errors)}")
               exit({:shutdown, 1})
@@ -188,7 +193,7 @@ case Embedder.write(
 
     {:ok, records} =
       Ash.read(
-        Ash.Query.filter(Ash.Query.new(Record), [source_run_id: final.id]),
+        Ash.Query.filter(Ash.Query.new(Record), source_run_id: final.id),
         authorize?: false
       )
 
@@ -196,7 +201,9 @@ case Embedder.write(
     IO.puts("== EXTRACTION WROTE #{length(records)} record(s) for the run (#{verified} verified)")
 
     if length(records) == 0 do
-      IO.puts("WARNING: no extraction records — the extraction assist is best-effort; the injection proof stands")
+      IO.puts(
+        "WARNING: no extraction records — the extraction assist is best-effort; the injection proof stands"
+      )
     end
 
     if final.status == :completed do

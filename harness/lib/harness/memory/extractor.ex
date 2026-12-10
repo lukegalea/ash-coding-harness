@@ -62,7 +62,10 @@ defmodule Harness.Memory.Extractor do
             case ChatAssist.json(prompt_system(), prompt_user(run, steps)) do
               {:ok, body} ->
                 candidates = parse_candidates(body, known_step_ids(steps))
-                {records, failures} = Enum.map_reduce(candidates, 0, &insert_candidate(&1, run, actor, &2))
+
+                {records, failures} =
+                  Enum.map_reduce(candidates, 0, &insert_candidate(&1, run, actor, &2))
+
                 records = Enum.concat(records)
 
                 records =
@@ -150,7 +153,7 @@ defmodule Harness.Memory.Extractor do
            Step
            |> Ash.Query.new()
            |> Ash.Query.filter(run_id == ^run.id)
-           |> Ash.Query.sort([seq: :asc]),
+           |> Ash.Query.sort(seq: :asc),
            authorize?: false
          ) do
       {:ok, steps} -> {:ok, steps}
@@ -419,7 +422,13 @@ defmodule Harness.Memory.Extractor do
           record_type: normalize_type(raw["record_type"]),
           source_path: normalize_path(raw["source_path"]),
           source_step_id: normalize_step(raw, known_steps),
-          evidence: raw["evidence"] |> trim() |> then(fn nil -> nil; v -> String.slice(v, 0, 160) end)
+          evidence:
+            raw["evidence"]
+            |> trim()
+            |> then(fn
+              nil -> nil
+              v -> String.slice(v, 0, 160)
+            end)
         }
     end
   end
@@ -550,9 +559,7 @@ defmodule Harness.Memory.Extractor.ChatAssist do
 
   defp attempt(cfg, url, body) do
     result =
-      Req.Request.run_request(
-        Req.new(request_options(cfg, url, body))
-      )
+      Req.Request.run_request(Req.new(request_options(cfg, url, body)))
 
     case classify(result) do
       {:ok, content} ->
@@ -560,6 +567,7 @@ defmodule Harness.Memory.Extractor.ChatAssist do
 
       {:retry, reason} ->
         Logger.warning("memory: chat-assist call failed (#{inspect(reason)}); retrying once")
+
         classify(Req.Request.run_request(Req.new(request_options(cfg, url, body))))
         |> case do
           {:ok, content} -> {:ok, content}
@@ -580,7 +588,9 @@ defmodule Harness.Memory.Extractor.ChatAssist do
       # Req 0.7.5: the socket-connect timeout lives in `:connect_options`;
       # `:receive_timeout` bounds the response. No `:into` (the body is
       # collected as a binary and decoded in content_of/decode).
-      connect_options: [timeout: Keyword.get(cfg, :local_chat_connect_timeout, @default_connect_timeout)],
+      connect_options: [
+        timeout: Keyword.get(cfg, :local_chat_connect_timeout, @default_connect_timeout)
+      ],
       receive_timeout: Keyword.get(cfg, :local_chat_timeout, @default_timeout)
     ]
 

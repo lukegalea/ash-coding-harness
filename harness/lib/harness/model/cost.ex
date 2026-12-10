@@ -16,7 +16,11 @@ defmodule Harness.Model.Cost do
 
   alias Harness.Model.Registry
 
-  @type usage :: %{optional(:input) => number(), optional(:cached) => number(), optional(:output) => number()}
+  @type usage :: %{
+          optional(:input) => number(),
+          optional(:cached) => number(),
+          optional(:output) => number()
+        }
 
   @doc "Micro-dollars for `usage` at `price` (see `Harness.Model.Registry.price/1`), or nil when unpriced."
   @spec micro_usd(Registry.price() | nil, usage()) :: non_neg_integer() | nil
@@ -43,11 +47,20 @@ defmodule Harness.Model.Cost do
       entry ->
         case Registry.price(entry) do
           nil ->
-            {:error, "#{inspect(key)} has no price (llm_db does not know it and the entry sets none)"}
+            {:error,
+             "#{inspect(key)} has no price (llm_db does not know it and the entry sets none)"}
 
           price ->
             micro = micro_usd(price, tokens)
-            {:ok, %{key: key, cloud?: entry.cloud?, price: price, tokens: tokens, usd: micro / 1_000_000}}
+
+            {:ok,
+             %{
+               key: key,
+               cloud?: entry.cloud?,
+               price: price,
+               tokens: tokens,
+               usd: micro / 1_000_000
+             }}
         end
     end
   end

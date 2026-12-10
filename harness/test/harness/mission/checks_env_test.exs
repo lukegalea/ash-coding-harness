@@ -42,7 +42,10 @@ defmodule Harness.Mission.ChecksEnvTest do
       ~s|for v <- ~w(HARNESS_CATALOGUE_ROOT HARNESS_BENCH_ONLY HARNESS_MISSION_KEY), System.get_env(v) != nil, do: System.halt(3)\n|
     )
 
-    saved = for v <- ~w(HARNESS_CATALOGUE_ROOT HARNESS_BENCH_ONLY HARNESS_MISSION_KEY), do: {v, System.get_env(v)}
+    saved =
+      for v <- ~w(HARNESS_CATALOGUE_ROOT HARNESS_BENCH_ONLY HARNESS_MISSION_KEY),
+          do: {v, System.get_env(v)}
+
     for {v, _} <- saved, do: System.put_env(v, "set-by-the-driver")
 
     try do

@@ -8,11 +8,21 @@ defmodule FakeSse do
   def port, do: @port
 
   def body do
-    c1 = ~s(data: {"id":"cr1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"},"finish_reason":null}]})
-    c2 = ~s(data: {"id":"cr1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{"content":"lo!"},"finish_reason":null}]})
-    c3 = ~s(data: {"id":"cr1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}})
+    c1 =
+      ~s(data: {"id":"cr1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"},"finish_reason":null}]})
 
-    c1 <> "\r\n" <> c2 <> "\r\n" <> c3 <> "\r\n" <>
+    c2 =
+      ~s(data: {"id":"cr1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{"content":"lo!"},"finish_reason":null}]})
+
+    c3 =
+      ~s(data: {"id":"cr1","object":"chat.completion.chunk","created":1,"model":"fake-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}})
+
+    c1 <>
+      "\r\n" <>
+      c2 <>
+      "\r\n" <>
+      c3 <>
+      "\r\n" <>
       "data: [DONE]\r\n" <> "\r\n"
   end
 
@@ -106,7 +116,9 @@ try do
   IO.puts("body_bytes=#{res.body |> to_string() |> byte_size()}")
 catch
   kind, reason ->
-    IO.puts("REQ CRASHED: #{kind} #{Exception.format(kind, reason, __STACKTRACE__) |> String.slice(0, 300)}")
+    IO.puts(
+      "REQ CRASHED: #{kind} #{Exception.format(kind, reason, __STACKTRACE__) |> String.slice(0, 300)}"
+    )
 end
 
 IO.puts("holding fake for 90s for manual curl")

@@ -224,6 +224,7 @@ defmodule Harness.Mission.ExplainerTest do
     assert explanation.gaps == []
 
     refute Enum.any?(explanation.steps, &match?(%AshProvenance.Plan{}, &1.plan))
+
     refute Enum.any?(explanation.steps, fn step ->
              match?(%AshProvenance.Address{type: "agent_run"}, step.entity)
            end)

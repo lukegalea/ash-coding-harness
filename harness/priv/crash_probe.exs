@@ -52,7 +52,9 @@ defmodule CrashProbe do
     text = Map.get(chunk, :text)
 
     if n < 8 do
-      IO.puts("#{inspect(n + 1)}: type=#{inspect(type)} text=#{inspect(text) |> String.slice(0, 30)}")
+      IO.puts(
+        "#{inspect(n + 1)}: type=#{inspect(type)} text=#{inspect(text) |> String.slice(0, 30)}"
+      )
     end
 
     if n > 25 do
@@ -160,7 +162,13 @@ end
 
 IO.puts("\n================ TOOLLOOP (vendor, req_llm: ReqLLM) ================")
 
-loop_opts = [model: spec, req_llm: ReqLLM, req_llm_opts: opts, max_iterations: 1, otp_app: :harness]
+loop_opts = [
+  model: spec,
+  req_llm: ReqLLM,
+  req_llm_opts: opts,
+  max_iterations: 1,
+  otp_app: :harness
+]
 
 try do
   result =

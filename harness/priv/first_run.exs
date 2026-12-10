@@ -24,7 +24,7 @@ input =
 
 {:ok, runs} =
   Ash.read(
-    Ash.Query.filter(Ash.Query.new(Execution.Run), [run_key: run_key]),
+    Ash.Query.filter(Ash.Query.new(Execution.Run), run_key: run_key),
     actor: owner
   )
 
@@ -82,7 +82,7 @@ if final.status == :completed do
 
   {:ok, steps} =
     Ash.read(
-      Ash.Query.filter(Ash.Query.new(Execution.Step), [run_id: final.id]),
+      Ash.Query.filter(Ash.Query.new(Execution.Step), run_id: final.id),
       actor: owner
     )
 
@@ -94,7 +94,7 @@ if final.status == :completed do
 
   {:ok, invocations} =
     Ash.read(
-      Ash.Query.filter(Ash.Query.new(Execution.Invocation), [run_id: final.id]),
+      Ash.Query.filter(Ash.Query.new(Execution.Invocation), run_id: final.id),
       actor: owner
     )
 
@@ -121,7 +121,7 @@ if final.status == :completed do
 
   {:ok, notes} =
     Ash.read(
-      Ash.Query.filter(Ash.Query.new(Note), [run_id: final.id]),
+      Ash.Query.filter(Ash.Query.new(Note), run_id: final.id),
       actor: owner
     )
 

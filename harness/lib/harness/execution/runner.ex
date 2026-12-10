@@ -40,7 +40,11 @@ defmodule Harness.Execution.Runner do
             Retrieval.scope_for(Map.get(attrs, :subject_type), Map.get(attrs, :subject_id))
           end)
 
-        Map.put(attrs, :input, Retrieval.injected_input(input, k: Keyword.get(opts, :k, 5), scope: scope))
+        Map.put(
+          attrs,
+          :input,
+          Retrieval.injected_input(input, k: Keyword.get(opts, :k, 5), scope: scope)
+        )
       else
         attrs
       end

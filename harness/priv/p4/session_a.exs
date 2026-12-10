@@ -21,7 +21,8 @@ alias Harness.Execution
 alias Harness.Memory.{Embedder, Extractor, Record}
 
 owner = Harness.Dev.Seeds.owner()
-canary = "lib/harness/dev/stale_canary.ex"   # CWD-relative (harness/)
+# CWD-relative (harness/)
+canary = "lib/harness/dev/stale_canary.ex"
 
 # Idempotent: the runs table has a unique index on run_key, and mrun retries
 # (and repeated acceptance runs) re-insert the same key. Retire the previous
@@ -46,7 +47,8 @@ Harness.Repo.query("DELETE FROM runs WHERE run_key = 'p4-mem-a'", [])
     Ash.Query.limit(
       Ash.Query.filter(
         Ash.Query.new(Execution.AgentVersion),
-        [key: "coder", status: "published"]
+        key: "coder",
+        status: "published"
       ),
       1
     ),
@@ -89,7 +91,12 @@ tool_call = %{
   Harness.Repo.query(
     "INSERT INTO agent_steps (id, run_id, seq, role, parts, tool_calls)
      VALUES ($1, $2, 0, 'tool', $3, $4)",
-    [step_id_raw, run_id_raw, [%{"type" => "tool_result", "content" => step_content}], [tool_call]]
+    [
+      step_id_raw,
+      run_id_raw,
+      [%{"type" => "tool_result", "content" => step_content}],
+      [tool_call]
+    ]
   )
 
 IO.puts("RUN COMPLETED #{run_id}")
@@ -109,7 +116,7 @@ end
 {:ok, proposed} =
   Ash.read(
     Ash.Query.limit(
-      Ash.Query.filter(Ash.Query.new(Record), [source_step_id: step_id]),
+      Ash.Query.filter(Ash.Query.new(Record), source_step_id: step_id),
       20
     ),
     actor: owner
@@ -148,7 +155,8 @@ verified =
         %{
           scope: "project",
           record_type: "command",
-          claim: "How to run the ash_agent tests: cd vendor/ash_agent && mix deps.get && mix test",
+          claim:
+            "How to run the ash_agent tests: cd vendor/ash_agent && mix deps.get && mix test",
           source_path: canary,
           source_run_id: run_id,
           source_step_id: step_id,

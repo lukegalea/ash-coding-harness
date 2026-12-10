@@ -95,7 +95,9 @@ defmodule Harness.Execution.NulToolCallTest do
     Application.put_env(
       :harness,
       Harness.AgentRuntime,
-      runtime |> Keyword.put(:req_llm, ScriptedModel) |> Keyword.put_new(:model, "openai:gpt-4o-mini")
+      runtime
+      |> Keyword.put(:req_llm, ScriptedModel)
+      |> Keyword.put_new(:model, "openai:gpt-4o-mini")
     )
 
     on_exit(fn -> Application.put_env(:harness, Harness.AgentRuntime, runtime) end)
@@ -122,6 +124,7 @@ defmodule Harness.Execution.NulToolCallTest do
     [row] = invocations(run)
     assert row.status == :rejected
     assert row.error_code =~ "pattern contains a NUL character"
+
     # The row is stored with the NUL marked as visible text, so the refusal itself could be written.
     assert row.args["pattern"] == "lib/\\u0000*.ex"
 
@@ -185,14 +188,20 @@ defmodule Harness.Execution.NulToolCallTest do
       )
 
     {:ok, published} =
-      Ash.update(draft, %{authority: %{"type" => "requester"}}, action: :apply_publish, actor: @owner)
+      Ash.update(draft, %{authority: %{"type" => "requester"}},
+        action: :apply_publish,
+        actor: @owner
+      )
 
     published
   end
 
   defp start!(key) do
     {:ok, run} =
-      Ash.create(Run, %{agent: key, input: "SYNTHETIC: which files are under lib?"}, action: :start, actor: @owner)
+      Ash.create(Run, %{agent: key, input: "SYNTHETIC: which files are under lib?"},
+        action: :start,
+        actor: @owner
+      )
 
     run
   end

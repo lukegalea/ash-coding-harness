@@ -65,7 +65,9 @@ defmodule Harness.Memory.CheckpointTest do
 
   setup_all do
     unless memory_table?() do
-      raise_or_skip("harness test database is not migrated (memory_records missing): run `mix ash_postgres.migrate` first")
+      raise_or_skip(
+        "harness test database is not migrated (memory_records missing): run `mix ash_postgres.migrate` first"
+      )
     end
 
     {:ok, counter} = Agent.start_link(fn -> 0 end)
@@ -74,12 +76,12 @@ defmodule Harness.Memory.CheckpointTest do
     previous_embed_adapter = Application.get_env(:harness, :embed_adapter)
     previous_embed_model = Application.get_env(:harness, :embed_model)
 
-    Application.put_env(:harness, :memory, [
+    Application.put_env(:harness, :memory,
       local_chat_url: "http://127.0.0.1:1/v1",
       local_chat_model: "chat-27b",
       local_chat_adapter: __MODULE__.FakeLocalChat,
       fake_local_chat: %{counter: counter}
-    ])
+    )
 
     Application.put_env(:harness, :embed_adapter, __MODULE__.FakeEmbed)
     Application.put_env(:harness, :embed_model, "fake-embed-model")
@@ -164,7 +166,16 @@ defmodule Harness.Memory.CheckpointTest do
       """,
       # `limits` is a jsonb column bound as a jsonb parameter: pass the map,
       # not a pre-encoded string (see insert_run/3).
-      [uuid(version_id), "coder-test", 1, "you are a coding agent", "default", %{}, "test-hash", "published"]
+      [
+        uuid(version_id),
+        "coder-test",
+        1,
+        "you are a coding agent",
+        "default",
+        %{},
+        "test-hash",
+        "published"
+      ]
     )
   end
 
@@ -176,7 +187,11 @@ defmodule Harness.Memory.CheckpointTest do
   end
 
   defp insert_workspace(workspace_id, path, mission_id) do
-    insert("INSERT INTO workspaces (id, path, mission_id) VALUES ($1,$2,$3)", [uuid(workspace_id), path, uuid(mission_id)])
+    insert("INSERT INTO workspaces (id, path, mission_id) VALUES ($1,$2,$3)", [
+      uuid(workspace_id),
+      path,
+      uuid(mission_id)
+    ])
   end
 
   defp insert_run(version_id, run_id, opts) do
@@ -218,8 +233,15 @@ defmodule Harness.Memory.CheckpointTest do
 
     # The four scalar params (id, run_id, seq, role) occupy $1..$4, so the
     # parts start at $5.
-    parts_sql = if parts == [], do: "ARRAY[]::jsonb[]", else: "ARRAY[" <> jsonb_array_sql(5, length(parts)) <> "]"
-    calls_sql = if tool_calls == [], do: "ARRAY[]::jsonb[]", else: "ARRAY[" <> jsonb_array_sql(5 + length(parts), length(tool_calls)) <> "]"
+    parts_sql =
+      if parts == [],
+        do: "ARRAY[]::jsonb[]",
+        else: "ARRAY[" <> jsonb_array_sql(5, length(parts)) <> "]"
+
+    calls_sql =
+      if tool_calls == [],
+        do: "ARRAY[]::jsonb[]",
+        else: "ARRAY[" <> jsonb_array_sql(5 + length(parts), length(tool_calls)) <> "]"
 
     params = [uuid(id), uuid(run_id), seq, role] ++ parts ++ tool_calls
 
@@ -275,9 +297,19 @@ defmodule Harness.Memory.CheckpointTest do
       1,
       "assistant",
       [
-        part("text", %{"text" => "Let me get the dependencies, write the canary module, and test."}),
-        part("tool_call", %{"id" => "call_1", "name" => "bash", "arguments" => Jason.encode!(%{"command" => "mix deps.get"})}),
-        part("tool_call", %{"id" => "call_3", "name" => "write", "arguments" => Jason.encode!(%{"path" => "lib/harness/dev/stale_canary.ex"})})
+        part("text", %{
+          "text" => "Let me get the dependencies, write the canary module, and test."
+        }),
+        part("tool_call", %{
+          "id" => "call_1",
+          "name" => "bash",
+          "arguments" => Jason.encode!(%{"command" => "mix deps.get"})
+        }),
+        part("tool_call", %{
+          "id" => "call_3",
+          "name" => "write",
+          "arguments" => Jason.encode!(%{"path" => "lib/harness/dev/stale_canary.ex"})
+        })
       ],
       [
         part("tool_call", %{"id" => "call_1", "name" => "bash"}),
@@ -319,7 +351,11 @@ defmodule Harness.Memory.CheckpointTest do
       "assistant",
       [
         part("text", %{"text" => "Now running the tests."}),
-        part("tool_call", %{"id" => "call_2", "name" => "bash", "arguments" => Jason.encode!(%{"command" => "mix test"})})
+        part("tool_call", %{
+          "id" => "call_2",
+          "name" => "bash",
+          "arguments" => Jason.encode!(%{"command" => "mix test"})
+        })
       ],
       [part("tool_call", %{"id" => "call_2", "name" => "bash"})]
     )
@@ -343,7 +379,8 @@ defmodule Harness.Memory.CheckpointTest do
 
   # -- tests -------------------------------------------------------------------
 
-  test "writes a workspace-scoped checkpoint with the seven deterministic fields, no model call", %{counter: counter} do
+  test "writes a workspace-scoped checkpoint with the seven deterministic fields, no model call",
+       %{counter: counter} do
     run_id = Ecto.UUID.generate()
     version_id = Ecto.UUID.generate()
     fixture(version_id, run_id, mission: true)
@@ -368,7 +405,9 @@ defmodule Harness.Memory.CheckpointTest do
     assert record.claim =~ "next_action: none (run completed)"
   end
 
-  test "fills gaps with LocalChat assist, preserving the deterministic values", %{counter: counter} do
+  test "fills gaps with LocalChat assist, preserving the deterministic values", %{
+    counter: counter
+  } do
     run_id = Ecto.UUID.generate()
     version_id = Ecto.UUID.generate()
     # No mission: no acceptance in the contract -> an assist is needed.
