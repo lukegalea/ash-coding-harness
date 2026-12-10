@@ -1,0 +1,13 @@
+# Designs
+
+Gap designs from the hiness review — proposals only. Each names the seam it
+would change, the mechanism it borrows, what is deliberately not adopted, and
+its pass/fail tests. None is built; nothing here auto-adopts, and adoption is
+always a person's recorded act.
+
+| Design | Gap | Status |
+|---|---|---|
+| [workspace-lease](workspace-lease.md) | two writers can hold one worktree | needs a caller before it is built |
+| [steering-while-busy](steering-while-busy.md) | no seam for user input mid-turn | decision fixed ahead of a session host |
+| [remote-execution-fencing](remote-execution-fencing.md) | MCP calls carry no identity or replay protection | blocked until a remote executor exists |
+| [compaction-summary](compaction-summary.md) | fold truncates old tool results; nothing summarises | pure core can precede any flag |
