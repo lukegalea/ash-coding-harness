@@ -41,7 +41,10 @@ defmodule Harness.Induction.Run do
   @spec run(ir :: module(), cases :: [map()], opts :: keyword()) ::
           {:ok, result()} | {:error, term()}
   def run(ir, cases, opts \\ []) do
-    opts = Keyword.validate!(opts, @defaults)
+    # caller values win on known keys; an IR's own options (outcomes:, say)
+    # pass through untouched, because context/2 reads them from here
+    opts = Keyword.merge(@defaults, opts)
+
     ids = Enum.map(cases, &Map.fetch!(&1, :id))
 
     with {:ok, partition} <- Split.partition(ids, opts[:split]),

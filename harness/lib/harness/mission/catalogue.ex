@@ -77,7 +77,8 @@ defmodule Harness.Mission.Catalogue do
   @spec keys() :: [String.t()]
   def keys do
     for set <- Enum.sort(Map.keys(@sets)),
-        file <- root() |> Path.join(set) |> Path.join("tickets/*.md") |> Path.wildcard() |> Enum.sort(),
+        file <-
+          root() |> Path.join(set) |> Path.join("tickets/*.md") |> Path.wildcard() |> Enum.sort(),
         do: "#{set}/#{Path.basename(file, ".md")}"
   end
 
@@ -147,35 +148,59 @@ defmodule Harness.Mission.Catalogue do
     named = for o <- observations, is_binary(o["check"]), into: MapSet.new(), do: o["check"]
 
     kinds =
-      for o <- observations, o["type"] in ~w(compile test probe), is_nil(o["check"]),
+      for o <- observations,
+          o["type"] in ~w(compile test probe),
+          is_nil(o["check"]),
           into: MapSet.new(),
           do: o["type"]
 
     Enum.filter(specs, &(MapSet.member?(named, &1["id"]) or MapSet.member?(kinds, &1["kind"])))
   end
 
+  @self_check_clauses [
+    check_each: "Before you finish, check your work against each acceptance criterion below.",
+    keep_working_or_finish:
+      "If one is not met yet, keep working on it; if they all are, give your final answer again, unchanged or corrected.",
+    judged_by_hidden_checks:
+      "Your answer is judged against these criteria by checks you cannot run or see."
+  ]
+
   @doc """
   The self-check turn's text: the criteria's wording, for the run to check its
   work against before its answer is judged.
-  """
-  @spec self_check_prompt([map()]) :: String.t() | nil
-  def self_check_prompt([]), do: nil
 
-  def self_check_prompt(criteria) do
+  `clauses` selects which instruction sentences appear, in their declared order.
+  The default is all three — the prompt as written. An unknown clause raises
+  `ArgumentError`.
+  """
+  @spec self_check_prompt([map()], [atom()]) :: String.t() | nil
+  def self_check_prompt(criteria, clauses \\ Keyword.keys(@self_check_clauses))
+
+  def self_check_prompt([], _clauses), do: nil
+
+  def self_check_prompt(criteria, clauses) do
+    unknown = Enum.reject(clauses, &Keyword.has_key?(@self_check_clauses, &1))
+
+    if unknown != [] do
+      raise ArgumentError,
+            "unknown self-check clause(s) #{inspect(unknown)} — valid: " <>
+              "#{inspect(Keyword.keys(@self_check_clauses))}"
+    end
+
     lines =
       Enum.map_join(criteria, "\n", fn c ->
         c = Criterion.normalize(c)
         "- #{c["id"]}: #{c["wording"]}"
       end)
 
-    """
-    Before you finish, check your work against each acceptance criterion below. If one \
-    is not met yet, keep working on it; if they all are, give your final answer again, \
-    unchanged or corrected. Your answer is judged against these criteria by checks you \
-    cannot run or see.
+    instructions =
+      @self_check_clauses
+      |> Enum.filter(fn {name, _text} -> name in clauses end)
+      |> Enum.map_join(" ", &elem(&1, 1))
 
-    #{lines}
-    """
+    if instructions == "",
+      do: "#{lines}\n",
+      else: "#{instructions}\n\n#{lines}\n"
   end
 
   # --- tickets -------------------------------------------------------------
@@ -235,9 +260,15 @@ defmodule Harness.Mission.Catalogue do
 
     rel =
       case parsed.check do
-        "suite" -> nil
-        nil -> if File.exists?(Path.join([dir, "checks", prefix <> ".exs"])), do: "checks/#{prefix}.exs"
-        rel -> rel
+        "suite" ->
+          nil
+
+        nil ->
+          if File.exists?(Path.join([dir, "checks", prefix <> ".exs"])),
+            do: "checks/#{prefix}.exs"
+
+        rel ->
+          rel
       end
 
     rel && Path.join(dir, rel)
