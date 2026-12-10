@@ -92,14 +92,14 @@ defmodule Harness.Mission.SelfCheckTest do
       ]
     }
 
-    assert SelfCheck.record_verdicts("m1-ash-bench/f1", verdict) == :ok
+    assert SelfCheck.record_verdicts(verdict) == :ok
 
     table = Evidence.read(path)
     all_clauses = Catalogue.self_check_clauses()
 
-    assert table[{all_clauses, "m1-ash-bench/f1/T/AC-1"}] == :met
-    assert table[{all_clauses, "m1-ash-bench/f1/T/AC-2"}] == :not_met
-    assert table[{all_clauses, "m1-ash-bench/f1/T/AC-3"}] == :insufficient
+    assert table[{all_clauses, "T/AC-1"}] == :met
+    assert table[{all_clauses, "T/AC-2"}] == :not_met
+    assert table[{all_clauses, "T/AC-3"}] == :insufficient
 
     File.rm(path)
   end
