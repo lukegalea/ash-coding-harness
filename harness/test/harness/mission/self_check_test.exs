@@ -79,20 +79,27 @@ defmodule Harness.Mission.SelfCheckTest do
     refute prompt =~ "keep working on it"
   end
 
-  test "the done condition records every judged criterion when a path is set" do
+  test "the staged verdict wrapper records every criterion entry when a path is set" do
     path = Path.join(System.tmp_dir!(), "self-check-evidence-#{System.unique_integer()}.jsonl")
     Application.put_env(:harness, :self_check_evidence_path, path)
 
-    criterion = %{"id" => "T/AC-1", "version" => 1, "wording" => "w"}
-    mission = %{key: "m1-ash-bench/f1"}
+    verdict = %{
+      "verdict" => "not_met",
+      "criteria" => [
+        %{"id" => "T/AC-1", "verdict" => "met", "stage" => "observed"},
+        %{"id" => "T/AC-2", "verdict" => "not_met", "stage" => "observed"},
+        %{"id" => "T/AC-3", "verdict" => "insufficient", "stage" => "judged"}
+      ]
+    }
 
-    entry = Harness.Mission.DoneCondition.judge(criterion, %{}, mission, [])
+    assert SelfCheck.record_verdicts("m1-ash-bench/f1", verdict) == :ok
 
-    # no judge is configured here, so the entry is a person's decision
-    assert entry["verdict"] == "insufficient"
+    table = Evidence.read(path)
+    all_clauses = Catalogue.self_check_clauses()
 
-    assert Evidence.read(path)[{Catalogue.self_check_clauses(), "m1-ash-bench/f1/T/AC-1"}] ==
-             :insufficient
+    assert table[{all_clauses, "m1-ash-bench/f1/T/AC-1"}] == :met
+    assert table[{all_clauses, "m1-ash-bench/f1/T/AC-2"}] == :not_met
+    assert table[{all_clauses, "m1-ash-bench/f1/T/AC-3"}] == :insufficient
 
     File.rm(path)
   end

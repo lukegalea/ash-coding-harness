@@ -57,6 +57,32 @@ defmodule Harness.Mission.SelfCheck do
     :ok
   end
 
+  @doc """
+  Record every criterion entry of a staged verdict map (observed, journeys
+  and judged entries alike): one evidence line per criterion, case
+  `<mission key>/<criterion id>`. Recording is off unless a path is set.
+  """
+  @spec record_verdicts(String.t(), map(), String.t() | nil) :: :ok
+  def record_verdicts(mission_key, verdict, path \\ evidence_path())
+
+  def record_verdicts(_mission_key, _verdict, nil), do: :ok
+
+  def record_verdicts(mission_key, verdict, path)
+      when is_map(verdict) and is_binary(mission_key) do
+    for entry <- Map.get(verdict, "criteria", []),
+        is_map(entry),
+        id = Map.get(entry, "id"),
+        v = Map.get(entry, "verdict"),
+        is_binary(id),
+        is_binary(v) do
+      record("#{mission_key}/#{id}", String.to_atom(v), path)
+    end
+
+    :ok
+  end
+
+  def record_verdicts(_mission_key, _verdict, _path), do: :ok
+
   defp from_env do
     case System.get_env(@env_clauses) do
       nil -> Harness.Mission.Catalogue.self_check_clauses()

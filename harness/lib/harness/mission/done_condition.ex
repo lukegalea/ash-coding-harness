@@ -48,13 +48,17 @@ defmodule Harness.Mission.DoneCondition do
     criteria = Enum.map(mission.criteria || [], &stringify/1)
     {journeys, others} = Enum.split_with(criteria, &AshJourneys.Criterion.journey?/1)
 
-    Staged.staged(
-      __MODULE__,
-      run,
-      %{mission | criteria: others},
-      output,
-      Keyword.put(opts, :journey_criteria, journeys)
-    )
+    {:ok, verdict} =
+      Staged.staged(
+        __MODULE__,
+        run,
+        %{mission | criteria: others},
+        output,
+        Keyword.put(opts, :journey_criteria, journeys)
+      )
+
+    SelfCheck.record_verdicts(Map.get(mission, :key), verdict)
+    {:ok, verdict}
   end
 
   @impl true
@@ -74,20 +78,8 @@ defmodule Harness.Mission.DoneCondition do
   end
 
   @impl true
-  def judge(criterion, run, mission, opts) do
-    entry = Harness.Mission.Judge.verdict(criterion, run, opts)
-
-    case_id = "#{Map.get(mission, :key)}/#{criterion["id"]}"
-    SelfCheck.record(case_id, outcome_atom(entry))
-    entry
-  end
-
-  defp outcome_atom(entry) when is_map(entry) do
-    case entry["verdict"] do
-      v when is_binary(v) -> String.to_atom(v)
-      other -> other
-    end
-  end
+  def judge(criterion, run, _mission, opts),
+    do: Harness.Mission.Judge.verdict(criterion, run, opts)
 
   # Slack for the git reads and the verdict around the checks.
   @lease_margin_ms 60_000
