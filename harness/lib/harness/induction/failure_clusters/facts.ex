@@ -65,14 +65,22 @@ defmodule Harness.Induction.FailureClusters.Facts do
 
     case Map.get(record, :suite_output) do
       nil ->
-        %{status: status, failure_class: failure_class, suite: :na, compile_error: false, tests_failed: :none}
+        %{
+          status: status,
+          failure_class: failure_class,
+          suite: :na,
+          compile_error: false,
+          tests_failed: :none
+        }
 
       output ->
         report = Harness.Tools.TestReport.parse(output)
         compile_error = Map.get(report, :compile_error) != nil
 
         tests_failed =
-          if is_integer(Map.get(report, :failed)) and Map.get(report, :failed) > 0, do: :some, else: :none
+          if is_integer(Map.get(report, :failed)) and Map.get(report, :failed) > 0,
+            do: :some,
+            else: :none
 
         suite =
           cond do
@@ -82,7 +90,13 @@ defmodule Harness.Induction.FailureClusters.Facts do
             true -> :fail
           end
 
-        %{status: status, failure_class: failure_class, suite: suite, compile_error: compile_error, tests_failed: tests_failed}
+        %{
+          status: status,
+          failure_class: failure_class,
+          suite: suite,
+          compile_error: compile_error,
+          tests_failed: tests_failed
+        }
     end
   end
 
@@ -131,7 +145,8 @@ defmodule Harness.Induction.FailureClusters.Facts do
     unique? = conditions == Enum.uniq(conditions)
 
     # a catch-all may sit only on the last rule
-    catch_all_last? = rules |> Enum.drop(-1) |> Enum.all?(&(Map.get(&1, :when, [:sentinel]) != []))
+    catch_all_last? =
+      rules |> Enum.drop(-1) |> Enum.all?(&(Map.get(&1, :when, [:sentinel]) != []))
 
     unique? and catch_all_last?
   end
