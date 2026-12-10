@@ -31,7 +31,7 @@ run =
            seed: 7,
            split: [salt: "clause-ab-#{n}", minimum_held_out: 1]
          ) do
-      {:ok, %{partition: %{optimise: optimise}} = run} when length(optimise) >= 3 -> run
+      {:ok, %{partition: %{optimise: optimise}} = run} when optimise != [] -> run
       _ -> nil
     end
   end)
@@ -47,6 +47,11 @@ IO.puts(
 )
 
 IO.puts("")
+
+if length(run.partition.optimise) < 3 do
+  IO.puts("small sample (#{length(run.partition.optimise)} optimise cases): the empty program can outrank on complexity; treat the order as a plumbing proof, not a preference.")
+  IO.puts("")
+end
 
 for {signal, evaluation, claim} <-
       Enum.zip([run.candidates, run.evaluations, run.claims]) do
