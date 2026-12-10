@@ -47,6 +47,9 @@ defmodule Harness.MixProject do
       {:llm_db, ">= 2026.11.0"},
       {:finch, ">= 0.19.0"},
       {:jason, "~> 1.4"},
+      # Split measures and record digests round ratios through Decimal and
+      # never let a float cross the boundary (Harness.Induction.*).
+      {:decimal, "~> 3.2"},
       # Structured edits (Harness.Edit.*): symbol spans come from
       # Sourceror ranges, codemods run through ex_ast, and a JSON edit can
       # check its result against a JSON Schema. ex_ast and jsv also arrive
@@ -98,6 +101,14 @@ defmodule Harness.MixProject do
       # `ash_agent.edit` JSON task is invoked through it. It also carries
       # the ash_ai adapter, so the vendor override applies to it too.
       {:ash_agent_tools, path: "../vendor/ash_agent_tools", override: true},
+      # The symbolic-induction kernel: a pure, zero-dependency sparse package of the
+      # ash_enterprise repository. One Space per harness IR lives under
+      # Harness.Induction.*; the kernel proposes and never decides. Pinned to
+      # upstream main's head (the kernel PR merged there); bump when upstream moves.
+      {:ash_induction,
+       git: "https://github.com/lukegalea/ash_enterprise.git",
+       sparse: "ash_induction",
+       ref: "58dcee1f747d797c4b170be7b398f46a0093c5ef"},
       # The two vendors disagree on ash_state_machine (ash_agent: `~> 0.2`,
       # ash_agent_tools: `~> 0.2.13`); the intersection is what we pin here
       # with the override that unifies them.

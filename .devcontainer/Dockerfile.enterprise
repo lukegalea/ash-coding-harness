@@ -4,6 +4,8 @@
 # 28.5 image. Used for packages that need the alternate OTP line.
 #
 # Base images pinned by digest for reproducibility.
+ARG ELIXIR_BASE=hexpm/elixir:1.20.4-erlang-27.3.4.19-debian-bookworm-20261027-slim
+ARG NODE_BASE=node:22.23.2-bookworm-slim
 FROM ${NODE_BASE} AS node
 
 FROM ${ELIXIR_BASE}

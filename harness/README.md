@@ -34,7 +34,7 @@ mix run priv/first_run.exs    # the first governed Local loop
 | Variable | Default | Meaning |
 |---|---|---|
 | `HARNESS_LOCAL_URL` | `http://localhost:8080/v1` | Local OpenAI-compatible serve, auth-none |
-| `HARNESS_MODEL` | `local-coder/qwen3.8-27b` | the model id served there |
+| `HARNESS_AGENT_MODEL` | `local-coder/qwen3.8-27b` | the model id served there (`HARNESS_MODEL` is only the bench's record label) |
 | `HARNESS_API_KEY` | `local` | dummy key; the serve is auth-none |
 | `HARNESS_DIGEST_KEY` | `harness-dev-digest-key` | HMAC key for invocation argument digests; derive a real one for any deployment |
 | `PGPORT` / `PGDATABASE` / `DB_USER` | `5432` / `harness_dev` / `postgres` | devenv Postgres (trust auth) |
@@ -61,6 +61,7 @@ lib/harness/
   repo.ex          AshPostgres.Repo (Ecto.Repo wrapper)
   agent/runtime.ex AshAgent.Runtime: model + GuardedReqLLM per loop
   ai/              guarded req_llm (budget + journaling wrapper)
+  induction/       Gate 0 splits, the three induction Spaces and the typed records
   execution/       the run plane: Identity, ApprovalAuthority, DigestKey
   execution.ex     AgentVersion/Run/Step/Invocation (nested; AshAgent fragments)
   catalog.ex       Project

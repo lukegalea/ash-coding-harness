@@ -74,7 +74,7 @@ let
   stateDir = config.devenv.state;
 in
 {
-  name = "ash-enterprise-coding-harness";
+  name = "ash-coding-harness";
 
   # ---------------------------------------------------------------------------
   # Languages

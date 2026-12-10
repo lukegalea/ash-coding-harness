@@ -25,79 +25,79 @@ defmodule Harness.ToolCall do
     extensions: [AshAgent.Effects, AshAi]
 
   postgres do
-    table "tool_calls"
-    repo Harness.Repo
+    table("tool_calls")
+    repo(Harness.Repo)
   end
 
   attributes do
-    uuid_primary_key :id
+    uuid_primary_key(:id)
 
     attribute :run_id, :uuid do
-      public? true
-      writable? true
-      allow_nil? true
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
     end
 
     attribute :seq, :integer do
-      public? true
-      writable? true
-      allow_nil? true
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
     end
 
     attribute :tool, :string do
-      public? true
-      writable? true
-      allow_nil? false
-      constraints [max_length: 128]
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      constraints(max_length: 128)
     end
 
     attribute :args, :string do
-      public? true
-      writable? true
-      allow_nil? true
-      sensitive? true
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      sensitive?(true)
     end
 
     attribute :result, :string do
-      public? true
-      writable? true
-      allow_nil? true
-      sensitive? true
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+      sensitive?(true)
     end
 
     attribute :exit_code, :integer do
-      public? true
-      writable? true
-      allow_nil? true
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
     end
 
     attribute :duration_ms, :integer do
-      public? true
-      writable? true
-      allow_nil? true
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
     end
 
     attribute :recorded_at, :utc_datetime do
-      public? true
-      writable? false
-      default &DateTime.utc_now/0
+      public?(true)
+      writable?(false)
+      default(&DateTime.utc_now/0)
     end
   end
 
   identities do
     # Postgres treats NULLs as distinct in a unique index, so rows with a
     # nil run_id or seq never collide.
-    identity :run_seq, [:run_id, :seq]
+    identity(:run_seq, [:run_id, :seq])
   end
 
   actions do
-    defaults [:read]
+    defaults([:read])
 
     # The journal row's own create: internal, called from the tool
     # implementations (never offered as a tool).
     create :journalize do
-      description "Insert one tool-call journal row."
-      accept [:run_id, :seq, :tool, :args, :result, :exit_code, :duration_ms]
+      description("Insert one tool-call journal row.")
+      accept([:run_id, :seq, :tool, :args, :result, :exit_code, :duration_ms])
     end
 
     # --- the workspace tools ----------------------------------------------
@@ -109,155 +109,156 @@ defmodule Harness.ToolCall do
     # transaction.
 
     action :ash_describe, :string do
-      description "Describe an Ash resource: its actions, arguments, identities and policies."
-      transaction? false
+      description("Describe an Ash resource: its actions, arguments, identities and policies.")
+      transaction?(false)
 
-      argument :resource, :string, allow_nil?: false
-      argument :action, :string
+      argument(:resource, :string, allow_nil?: false)
+      argument(:action, :string)
 
-      run Harness.ToolCall.Actions.AshDescribe
+      run(Harness.ToolCall.Actions.AshDescribe)
     end
 
     action :ash_search, :string do
-      description "Search the DSL by name or description."
-      transaction? false
+      description("Search the DSL by name or description.")
+      transaction?(false)
 
-      argument :query, :string, allow_nil?: false
+      argument(:query, :string, allow_nil?: false)
 
-      run Harness.ToolCall.Actions.AshSearch
+      run(Harness.ToolCall.Actions.AshSearch)
     end
 
     action :ash_context, :string do
-      description "Get the source context of a DSL element."
-      transaction? false
+      description("Get the source context of a DSL element.")
+      transaction?(false)
 
-      argument :name_path, :string, allow_nil?: false
+      argument(:name_path, :string, allow_nil?: false)
 
-      run Harness.ToolCall.Actions.AshContext
+      run(Harness.ToolCall.Actions.AshContext)
     end
 
     action :ash_validate, :string do
-      description "Validate DSL source and return errors."
-      transaction? false
+      description("Validate DSL source and return errors.")
+      transaction?(false)
 
-      argument :name_path, :string, allow_nil?: false
+      argument(:name_path, :string, allow_nil?: false)
 
-      run Harness.ToolCall.Actions.AshValidate
+      run(Harness.ToolCall.Actions.AshValidate)
     end
 
     action :ash_can, :string do
-      description "Check whether an actor can perform an action."
-      transaction? false
+      description("Check whether an actor can perform an action.")
+      transaction?(false)
 
-      argument :action, :string, allow_nil?: false
-      argument :actor, :string
+      argument(:action, :string, allow_nil?: false)
+      argument(:actor, :string)
 
-      run Harness.ToolCall.Actions.AshCan
+      run(Harness.ToolCall.Actions.AshCan)
     end
 
     action :ash_forbidden, :string do
-      description "Check whether an actor is forbidden from an action."
-      transaction? false
+      description("Check whether an actor is forbidden from an action.")
+      transaction?(false)
 
-      argument :action, :string, allow_nil?: false
-      argument :actor, :string
+      argument(:action, :string, allow_nil?: false)
+      argument(:actor, :string)
 
-      run Harness.ToolCall.Actions.AshForbidden
+      run(Harness.ToolCall.Actions.AshForbidden)
     end
 
     action :ash_rules, :string do
-      description "List the decision rules of a decision table or domain."
-      transaction? false
+      description("List the decision rules of a decision table or domain.")
+      transaction?(false)
 
-      argument :resource, :string
+      argument(:resource, :string)
 
-      run Harness.ToolCall.Actions.AshRules
+      run(Harness.ToolCall.Actions.AshRules)
     end
 
     action :ash_transitions, :string do
-      description "List the transition rules of a resource."
-      transaction? false
+      description("List the transition rules of a resource.")
+      transaction?(false)
 
-      argument :resource, :string
+      argument(:resource, :string)
 
-      run Harness.ToolCall.Actions.AshTransitions
+      run(Harness.ToolCall.Actions.AshTransitions)
     end
 
     action :ash_processes, :string do
-      description "List the process definitions of a resource."
-      transaction? false
+      description("List the process definitions of a resource.")
+      transaction?(false)
 
-      argument :resource, :string
+      argument(:resource, :string)
 
-      run Harness.ToolCall.Actions.AshProcesses
+      run(Harness.ToolCall.Actions.AshProcesses)
     end
 
     action :ash_process_instance, :string do
-      description "Get one process instance by id."
-      transaction? false
+      description("Get one process instance by id.")
+      transaction?(false)
 
-      argument :id, :string, allow_nil?: false
+      argument(:id, :string, allow_nil?: false)
 
-      run Harness.ToolCall.Actions.AshProcessInstance
+      run(Harness.ToolCall.Actions.AshProcessInstance)
     end
 
     action :ash_decisions, :string do
-      description "List the decision tables of a domain."
-      transaction? false
+      description("List the decision tables of a domain.")
+      transaction?(false)
 
-      argument :domain, :string
+      argument(:domain, :string)
 
-      run Harness.ToolCall.Actions.AshDecisions
+      run(Harness.ToolCall.Actions.AshDecisions)
     end
 
     action :ash_reload, :string do
-      description "Reload the daemon's view of the code (after external changes)."
-      transaction? false
+      description("Reload the daemon's view of the code (after external changes).")
+      transaction?(false)
 
-      run Harness.ToolCall.Actions.AshReload
+      run(Harness.ToolCall.Actions.AshReload)
     end
 
     action :ash_daemon_status, :string do
-      description "The daemon's current status (uptime, code version, watch state)."
-      transaction? false
+      description("The daemon's current status (uptime, code version, watch state).")
+      transaction?(false)
 
-      run Harness.ToolCall.Actions.AshDaemonStatus
+      run(Harness.ToolCall.Actions.AshDaemonStatus)
     end
 
     action :read_file, :string do
-      description "Read one file of the workspace worktree."
-      transaction? false
+      description("Read one file of the workspace worktree.")
+      transaction?(false)
 
-      argument :path, :string, allow_nil?: false
+      argument(:path, :string, allow_nil?: false)
 
-      run Harness.ToolCall.Actions.ReadFile
+      run(Harness.ToolCall.Actions.ReadFile)
     end
 
     action :list_files, :string do
-      description "List the workspace worktree's files."
-      transaction? false
+      description("List the workspace worktree's files.")
+      transaction?(false)
 
-      argument :prefix, :string
+      argument(:prefix, :string)
 
-      run Harness.ToolCall.Actions.ListFiles
+      run(Harness.ToolCall.Actions.ListFiles)
     end
 
     action :run_tests, :string do
-      description """
+      description("""
       Run the workspace's tests (mix test in harness/) and report the outcome:
       summary counts and each failure's test, file:line and message. Narrow it
       with `target` (test paths or path:line, space-separated) and `tag`.
-      """
-      transaction? false
+      """)
 
-      argument :target, :string
-      argument :tag, :string
+      transaction?(false)
 
-      run Harness.ToolCall.Actions.RunTests
+      argument(:target, :string)
+      argument(:tag, :string)
+
+      run(Harness.ToolCall.Actions.RunTests)
     end
 
     action :ash_edit, :string do
-      description """
+      description("""
       Edit one DSL entity of the workspace. `name_path` (required) names the
       entity, e.g. "Harness.Note/attributes/priority". `op` is one of
       replace | create | insert-before | insert-after | delete (default
@@ -265,16 +266,17 @@ defmodule Harness.ToolCall do
       delete). Digest-guarded and compile-gated: a stale digest is refused, a
       broken edit reverts. If it reports a stale digest, re-read the file with
       read_file, then retry with the current content.
-      """
-      transaction? false
+      """)
 
-      argument :name_path, :string, allow_nil?: false
-      argument :op, :string
-      argument :body, :string
-      argument :anchor, :string
-      argument :position, :string
+      transaction?(false)
 
-      run Harness.ToolCall.Actions.AshEdit
+      argument(:name_path, :string, allow_nil?: false)
+      argument(:op, :string)
+      argument(:body, :string)
+      argument(:anchor, :string)
+      argument(:position, :string)
+
+      run(Harness.ToolCall.Actions.AshEdit)
     end
 
     # --- the coding kit (engine 3.1 ------------------------------
@@ -285,96 +287,104 @@ defmodule Harness.ToolCall do
     # collide with the resource's own `:read`.
 
     action :kit_read, :string do
-      description """
+      description("""
       Read a workspace file (or an art: handle from shell): numbered lines, 300 at a
       time. Returns `digest` (pass it to edit/write) and `next_offset` when more remains;
       the first page of a long file includes an outline (modules, functions, headings)
       so you can jump with `offset`.
-      """
-      transaction? false
-      argument :path, :string, allow_nil?: false
-      argument :offset, :integer
-      argument :limit, :integer
-      run Harness.ToolCall.Actions.KitRead
+      """)
+
+      transaction?(false)
+      argument(:path, :string, allow_nil?: false)
+      argument(:offset, :integer)
+      argument(:limit, :integer)
+      run(Harness.ToolCall.Actions.KitRead)
     end
 
     action :kit_grep, :string do
-      description "Search file contents (regex) across the workspace, grouped by file, paged."
-      transaction? false
-      argument :pattern, :string, allow_nil?: false
-      argument :path, :string
-      argument :glob, :string
-      argument :ignore_case, :boolean
-      argument :fixed, :boolean
-      argument :offset, :integer
-      argument :limit, :integer
-      run Harness.ToolCall.Actions.KitGrep
+      description("Search file contents (regex) across the workspace, grouped by file, paged.")
+      transaction?(false)
+      argument(:pattern, :string, allow_nil?: false)
+      argument(:path, :string)
+      argument(:glob, :string)
+      argument(:ignore_case, :boolean)
+      argument(:fixed, :boolean)
+      argument(:offset, :integer)
+      argument(:limit, :integer)
+      run(Harness.ToolCall.Actions.KitGrep)
     end
 
     action :kit_glob, :string do
-      description "List workspace files matching a glob pattern, e.g. \"harness/lib/**/*.ex\"."
-      transaction? false
-      argument :pattern, :string, allow_nil?: false
-      argument :limit, :integer
-      run Harness.ToolCall.Actions.KitGlob
+      description("List workspace files matching a glob pattern, e.g. \"harness/lib/**/*.ex\".")
+      transaction?(false)
+      argument(:pattern, :string, allow_nil?: false)
+      argument(:limit, :integer)
+      run(Harness.ToolCall.Actions.KitGlob)
     end
 
     action :kit_edit, :string do
-      description """
+      description("""
       Replace text in a file: `old_text` must occur exactly once (or pass replace_all);
       indentation differences are tolerated when the exact text is not found. Pass the
       `digest` from your last read to guard against a stale view. The result shows the
       changed lines and a diff, so you need not re-read the file to confirm.
-      """
-      transaction? false
-      argument :path, :string, allow_nil?: false
-      argument :old_text, :string, allow_nil?: false
-      argument :new_text, :string, allow_nil?: false
-      argument :digest, :string
-      argument :replace_all, :boolean
-      run Harness.ToolCall.Actions.KitEdit
+      """)
+
+      transaction?(false)
+      argument(:path, :string, allow_nil?: false)
+      argument(:old_text, :string, allow_nil?: false)
+      argument(:new_text, :string, allow_nil?: false)
+      argument(:digest, :string)
+      argument(:replace_all, :boolean)
+      run(Harness.ToolCall.Actions.KitEdit)
     end
 
     action :kit_write, :string do
-      description "Create a file (directories included), or overwrite one you have read (pass its digest)."
-      transaction? false
-      argument :path, :string, allow_nil?: false
-      argument :content, :string, allow_nil?: false
-      argument :digest, :string
-      run Harness.ToolCall.Actions.KitWrite
+      description(
+        "Create a file (directories included), or overwrite one you have read (pass its digest)."
+      )
+
+      transaction?(false)
+      argument(:path, :string, allow_nil?: false)
+      argument(:content, :string, allow_nil?: false)
+      argument(:digest, :string)
+      run(Harness.ToolCall.Actions.KitWrite)
     end
 
     action :kit_shell, :string do
-      description """
+      description("""
       Run one allow-listed command in the workspace (mix compile/test/format/ash.codegen,
       git status/diff/log/show, ls/cat/head/tail/wc/find...). `cd DIR` persists. No pipes or
       redirection. Long output is cut to its head and tail; the full output is an art: handle
       you can read.
-      """
-      transaction? false
-      argument :command, :string, allow_nil?: false
-      argument :timeout, :integer
-      run Harness.ToolCall.Actions.KitShell
+      """)
+
+      transaction?(false)
+      argument(:command, :string, allow_nil?: false)
+      argument(:timeout, :integer)
+      run(Harness.ToolCall.Actions.KitShell)
     end
 
     action :kit_test, :string do
-      description """
+      description("""
       Run the workspace's tests (mix test in harness/): summary counts and each failure's
       test, file:line and message. Narrow it with `target` (test paths or path:line) and `tag`.
-      """
-      transaction? false
-      argument :target, :string
-      argument :tag, :string
-      run Harness.ToolCall.Actions.KitTest
+      """)
+
+      transaction?(false)
+      argument(:target, :string)
+      argument(:tag, :string)
+      run(Harness.ToolCall.Actions.KitTest)
     end
 
     action :kit_diagnostics, :string do
-      description """
+      description("""
       Compile the workspace and report errors, plus warnings in the files you changed
       (standing warnings elsewhere are only counted).
-      """
-      transaction? false
-      run Harness.ToolCall.Actions.KitDiagnostics
+      """)
+
+      transaction?(false)
+      run(Harness.ToolCall.Actions.KitDiagnostics)
     end
 
     # --- structured edits (engine 3.3 ----------------------------
@@ -385,100 +395,107 @@ defmodule Harness.ToolCall do
     # when they introduce an error in the edited file.
 
     action :kit_edit_symbol, :string do
-      description """
+      description("""
       Replace, insert next to, or delete an Elixir symbol by its name path (as read's
       outline shows it): a module, a function (all clauses, e.g. "Harness.Note.priority/0"),
       a DSL entity ("Harness.Note/actions/create"), "Mod.fun/2@doc", "Mod@moduledoc" or
       "Mod@attr". The file is formatted and compiled; an edit that breaks compilation is
       reverted. Returns the changed lines, a diff and the diagnostics.
-      """
-      transaction? false
-      argument :path, :string, allow_nil?: false
-      argument :symbol, :string, allow_nil?: false
-      argument :new_source, :string
-      argument :mode, :string
-      argument :digest, :string
-      run Harness.ToolCall.Actions.KitEditSymbol
+      """)
+
+      transaction?(false)
+      argument(:path, :string, allow_nil?: false)
+      argument(:symbol, :string, allow_nil?: false)
+      argument(:new_source, :string)
+      argument(:mode, :string)
+      argument(:digest, :string)
+      run(Harness.ToolCall.Actions.KitEditSymbol)
     end
 
     action :kit_edit_section, :string do
-      description """
+      description("""
       Edit a Markdown section by its heading path ("Setup > Postgres", or a unique heading):
       replace its body, append or prepend to it, insert a new section after it, or delete it.
       The heading tree is re-checked; content may only add headings deeper than the section.
-      """
-      transaction? false
-      argument :path, :string, allow_nil?: false
-      argument :heading, :string, allow_nil?: false
-      argument :content, :string
-      argument :mode, :string
-      argument :digest, :string
-      run Harness.ToolCall.Actions.KitEditSection
+      """)
+
+      transaction?(false)
+      argument(:path, :string, allow_nil?: false)
+      argument(:heading, :string, allow_nil?: false)
+      argument(:content, :string)
+      argument(:mode, :string)
+      argument(:digest, :string)
+      run(Harness.ToolCall.Actions.KitEditSection)
     end
 
     action :kit_edit_json, :string do
-      description """
+      description("""
       Edit a JSON file by JSON pointer: a list of {"op": "set", "pointer": "/a/b", "value": ...}
       and {"op": "delete", "pointer": "/a/0"} operations, all or none. Key order and
       indentation are kept; pass `schema` (a JSON Schema file path) to validate the result.
-      """
-      transaction? false
-      argument :path, :string, allow_nil?: false
-      argument :operations, {:array, :map}, allow_nil?: false
-      argument :schema, :string
-      argument :digest, :string
-      run Harness.ToolCall.Actions.KitEditJson
+      """)
+
+      transaction?(false)
+      argument(:path, :string, allow_nil?: false)
+      argument(:operations, {:array, :map}, allow_nil?: false)
+      argument(:schema, :string)
+      argument(:digest, :string)
+      run(Harness.ToolCall.Actions.KitEditJson)
     end
 
     action :kit_rewrite, :string do
-      description """
+      description("""
       An Elixir codemod by AST pattern: variables capture, _ is a wildcard, e.g. pattern
       "IO.inspect(expr, _)" -> replacement "dbg(expr)". Without apply: true it is a dry
       run returning match counts and sample diffs; review them, then call again with
       apply: true. Applied files are formatted and compile-gated (reverted on error).
-      """
-      transaction? false
-      argument :pattern, :string, allow_nil?: false
-      argument :replacement, :string, allow_nil?: false
-      argument :paths, {:array, :string}
-      argument :inside, :string
-      argument :not_inside, :string
-      argument :apply, :boolean
-      run Harness.ToolCall.Actions.KitRewrite
+      """)
+
+      transaction?(false)
+      argument(:pattern, :string, allow_nil?: false)
+      argument(:replacement, :string, allow_nil?: false)
+      argument(:paths, {:array, :string})
+      argument(:inside, :string)
+      argument(:not_inside, :string)
+      argument(:apply, :boolean)
+      run(Harness.ToolCall.Actions.KitRewrite)
     end
 
     action :memory_search, :string do
-      description "Search the harness memory records (hybrid keyword + vector) and return the top hits."
-      transaction? false
+      description(
+        "Search the harness memory records (hybrid keyword + vector) and return the top hits."
+      )
 
-      argument :query, :string, allow_nil?: false
-      argument :k, :integer
-      argument :scope, :string
+      transaction?(false)
 
-      run Harness.ToolCall.Actions.MemorySearch
+      argument(:query, :string, allow_nil?: false)
+      argument(:k, :integer)
+      argument(:scope, :string)
+
+      run(Harness.ToolCall.Actions.MemorySearch)
     end
 
     # Slice 3.2: result handles over the journal (Harness.Loop.Handles).
     action :handle_peek, :string do
-      description "Read part of a truncated tool result by its handle (tc:<id>)."
-      transaction? false
+      description("Read part of a truncated tool result by its handle (tc:<id>).")
+      transaction?(false)
 
-      argument :handle, :string, allow_nil?: false
-      argument :offset, :integer
-      argument :limit, :integer
+      argument(:handle, :string, allow_nil?: false)
+      argument(:offset, :integer)
+      argument(:limit, :integer)
 
-      run Harness.ToolCall.Actions.HandlePeek
+      run(Harness.ToolCall.Actions.HandlePeek)
     end
 
     action :handle_grep, :string do
-      description "Search a truncated tool result by its handle (tc:<id>) for a substring."
-      transaction? false
+      description("Search a truncated tool result by its handle (tc:<id>) for a substring.")
+      transaction?(false)
 
-      argument :handle, :string, allow_nil?: false
-      argument :pattern, :string, allow_nil?: false
-      argument :context, :integer
+      argument(:handle, :string, allow_nil?: false)
+      argument(:pattern, :string, allow_nil?: false)
+      argument(:context, :integer)
 
-      run Harness.ToolCall.Actions.HandleGrep
+      run(Harness.ToolCall.Actions.HandleGrep)
     end
   end
 
@@ -490,124 +507,131 @@ defmodule Harness.ToolCall do
   # recorded on the invocation as `{"value" => ...}` — a `:read` action would
   # be summarized to a pointer only. All are `open_world?: true`, so none is
   # ever in-loop; every call goes through the governed Invocation path.
+  #
+  # The reads and searches also declare `idempotent?: true`: running one again
+  # repeats nothing, so after a crash or an expired lease the vendor requeues
+  # the call (`AshAgent.Invocation.Reconciler`) instead of marking it
+  # `outcome_unknown` and parking the run for a person who is not there.
+  # Edits, writes, shell and tests leave it undeclared — the cautious
+  # reading; a person settles those.
   effects do
-    action :ash_describe, kind: :read, open_world?: true
-    action :ash_search, kind: :read, open_world?: true
-    action :ash_context, kind: :read, open_world?: true
-    action :ash_validate, kind: :read, open_world?: true
-    action :ash_can, kind: :read, open_world?: true
-    action :ash_forbidden, kind: :read, open_world?: true
-    action :ash_rules, kind: :read, open_world?: true
-    action :ash_transitions, kind: :read, open_world?: true
-    action :ash_processes, kind: :read, open_world?: true
-    action :ash_process_instance, kind: :read, open_world?: true
-    action :ash_decisions, kind: :read, open_world?: true
-    action :ash_reload, kind: :read, open_world?: true
-    action :ash_daemon_status, kind: :read, open_world?: true
-    action :read_file, kind: :read, open_world?: true
-    action :list_files, kind: :read, open_world?: true
-    action :run_tests, kind: :read, read_only?: false, open_world?: true
-    action :ash_edit, kind: :edit, destructive?: false, open_world?: true
-    action :memory_search, kind: :read, open_world?: true
-    action :kit_read, kind: :read, open_world?: true
-    action :kit_grep, kind: :search, open_world?: true
-    action :kit_glob, kind: :search, open_world?: true
-    action :kit_edit, kind: :edit, destructive?: false, open_world?: true
-    action :kit_write, kind: :edit, destructive?: false, open_world?: true
-    action :kit_shell, kind: :execute, read_only?: false, open_world?: true
-    action :kit_test, kind: :execute, read_only?: false, open_world?: true
-    action :kit_diagnostics, kind: :execute, read_only?: false, open_world?: true
-    action :kit_edit_symbol, kind: :edit, destructive?: false, open_world?: true
-    action :kit_edit_section, kind: :edit, destructive?: false, open_world?: true
-    action :kit_edit_json, kind: :edit, destructive?: false, open_world?: true
-    action :kit_rewrite, kind: :edit, destructive?: false, open_world?: true
-    action :handle_peek, kind: :read, open_world?: true
-    action :handle_grep, kind: :read, open_world?: true
+    action(:ash_describe, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_search, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_context, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_validate, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_can, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_forbidden, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_rules, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_transitions, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_processes, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_process_instance, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_decisions, kind: :read, idempotent?: true, open_world?: true)
+    action(:ash_reload, kind: :read, open_world?: true)
+    action(:ash_daemon_status, kind: :read, idempotent?: true, open_world?: true)
+    action(:read_file, kind: :read, idempotent?: true, open_world?: true)
+    action(:list_files, kind: :read, idempotent?: true, open_world?: true)
+    action(:run_tests, kind: :read, read_only?: false, open_world?: true)
+    action(:ash_edit, kind: :edit, destructive?: false, open_world?: true)
+    action(:memory_search, kind: :read, idempotent?: true, open_world?: true)
+    action(:kit_read, kind: :read, idempotent?: true, open_world?: true)
+    action(:kit_grep, kind: :search, idempotent?: true, open_world?: true)
+    action(:kit_glob, kind: :search, idempotent?: true, open_world?: true)
+    action(:kit_edit, kind: :edit, destructive?: false, open_world?: true)
+    action(:kit_write, kind: :edit, destructive?: false, open_world?: true)
+    action(:kit_shell, kind: :execute, read_only?: false, open_world?: true)
+    action(:kit_test, kind: :execute, read_only?: false, open_world?: true)
+    action(:kit_diagnostics, kind: :execute, read_only?: false, open_world?: true)
+    action(:kit_edit_symbol, kind: :edit, destructive?: false, open_world?: true)
+    action(:kit_edit_section, kind: :edit, destructive?: false, open_world?: true)
+    action(:kit_edit_json, kind: :edit, destructive?: false, open_world?: true)
+    action(:kit_rewrite, kind: :edit, destructive?: false, open_world?: true)
+    action(:handle_peek, kind: :read, idempotent?: true, open_world?: true)
+    action(:handle_grep, kind: :read, idempotent?: true, open_world?: true)
   end
 
   tools do
     tool :ash_describe, :ash_describe do
       argument :resource, :string do
-        description "The resource's module name, e.g. \"Harness.Note\"."
-        allow_nil? false
+        description("The resource's module name, e.g. \"Harness.Note\".")
+        allow_nil?(false)
       end
 
       argument :action, :string do
-        description "Optional: one action name to describe in detail."
+        description("Optional: one action name to describe in detail.")
       end
     end
 
     tool :ash_search, :ash_search do
       argument :query, :string do
-        description "The search text (matched against names and descriptions)."
-        allow_nil? false
+        description("The search text (matched against names and descriptions).")
+        allow_nil?(false)
       end
     end
 
     tool :ash_context, :ash_context do
       argument :name_path, :string do
-        description "The element's name path, e.g. \"Harness.Note/attributes/text\"."
-        allow_nil? false
+        description("The element's name path, e.g. \"Harness.Note/attributes/text\".")
+        allow_nil?(false)
       end
     end
 
     tool :ash_validate, :ash_validate do
       argument :name_path, :string do
-        description "The element to validate."
-        allow_nil? false
+        description("The element to validate.")
+        allow_nil?(false)
       end
     end
 
     tool :ash_can, :ash_can do
       argument :action, :string do
-        description "\"Resource.action\", e.g. \"Harness.Note.record\"."
-        allow_nil? false
+        description("\"Resource.action\", e.g. \"Harness.Note.record\".")
+        allow_nil?(false)
       end
 
       argument :actor, :string do
-        description "Optional: whose authority to check (default: the run's actor)."
+        description("Optional: whose authority to check (default: the run's actor).")
       end
     end
 
     tool :ash_forbidden, :ash_forbidden do
       argument :action, :string do
-        description "\"Resource.action\"."
-        allow_nil? false
+        description("\"Resource.action\".")
+        allow_nil?(false)
       end
 
       argument :actor, :string do
-        description "Optional: whose authority to check."
+        description("Optional: whose authority to check.")
       end
     end
 
     tool :ash_rules, :ash_rules do
       argument :resource, :string do
-        description "Optional: narrow to one resource's decision rules."
+        description("Optional: narrow to one resource's decision rules.")
       end
     end
 
     tool :ash_transitions, :ash_transitions do
       argument :resource, :string do
-        description "Optional: narrow to one resource."
+        description("Optional: narrow to one resource.")
       end
     end
 
     tool :ash_processes, :ash_processes do
       argument :resource, :string do
-        description "Optional: narrow to one resource."
+        description("Optional: narrow to one resource.")
       end
     end
 
     tool :ash_process_instance, :ash_process_instance do
       argument :id, :string do
-        description "The process instance id."
-        allow_nil? false
+        description("The process instance id.")
+        allow_nil?(false)
       end
     end
 
     tool :ash_decisions, :ash_decisions do
       argument :domain, :string do
-        description "Optional: narrow to one domain."
+        description("Optional: narrow to one domain.")
       end
     end
 
@@ -619,166 +643,173 @@ defmodule Harness.ToolCall do
 
     tool :read_file, :read_file do
       argument :path, :string do
-        description "The file's path, relative to the workspace root."
-        allow_nil? false
+        description("The file's path, relative to the workspace root.")
+        allow_nil?(false)
       end
     end
 
     tool :list_files, :list_files do
       argument :prefix, :string do
-        description "Optional: only files whose path starts with this prefix."
+        description("Optional: only files whose path starts with this prefix.")
       end
     end
 
     tool :run_tests, :run_tests do
       argument :target, :string do
-        description "Optional: test files or file:line to run, space-separated, e.g. \"test/harness/note_test.exs:12\". Default: the whole suite."
+        description(
+          "Optional: test files or file:line to run, space-separated, e.g. \"test/harness/note_test.exs:12\". Default: the whole suite."
+        )
       end
 
       argument :tag, :string do
-        description "Optional: run only tests with this tag (mix test --only TAG)."
+        description("Optional: run only tests with this tag (mix test --only TAG).")
       end
     end
 
     tool :ash_edit, :ash_edit do
       argument :name_path, :string do
-        description "The entity's name path, e.g. \"Harness.Note/attributes/priority\"."
-        allow_nil? false
+        description("The entity's name path, e.g. \"Harness.Note/attributes/priority\".")
+        allow_nil?(false)
       end
 
       argument :op, :string do
-        description "replace (default), create, insert-before, insert-after or delete."
+        description("replace (default), create, insert-before, insert-after or delete.")
       end
 
       argument :body, :string do
-        description "The entity's source text. Required for every op except \"delete\"."
+        description("The entity's source text. Required for every op except \"delete\".")
       end
 
       argument :anchor, :string do
-        description "Optional: the element a create/insert places beside."
+        description("Optional: the element a create/insert places beside.")
       end
 
       argument :position, :string do
-        description "With \"anchor\": \"before\" or \"after\" (default)."
+        description("With \"anchor\": \"before\" or \"after\" (default).")
       end
     end
 
     tool :read, :kit_read do
       argument :path, :string do
-        description "The file's path relative to the workspace root, or an art: handle."
-        allow_nil? false
+        description("The file's path relative to the workspace root, or an art: handle.")
+        allow_nil?(false)
       end
 
       argument :offset, :integer do
-        description "Optional: the first line to read (1-based)."
+        description("Optional: the first line to read (1-based).")
       end
 
       argument :limit, :integer do
-        description "Optional: how many lines (default 300)."
+        description("Optional: how many lines (default 300).")
       end
     end
 
     tool :grep, :kit_grep do
       argument :pattern, :string do
-        description "A regular expression (or literal text with fixed: true)."
-        allow_nil? false
+        description("A regular expression (or literal text with fixed: true).")
+        allow_nil?(false)
       end
 
       argument :path, :string do
-        description "Optional: a file or directory to search in, e.g. \"harness/lib\"."
+        description("Optional: a file or directory to search in, e.g. \"harness/lib\".")
       end
 
       argument :glob, :string do
-        description "Optional: only files matching this glob, e.g. \"*.ex\"."
+        description("Optional: only files matching this glob, e.g. \"*.ex\".")
       end
 
       argument :ignore_case, :boolean do
-        description "Optional: case-insensitive."
+        description("Optional: case-insensitive.")
       end
 
       argument :fixed, :boolean do
-        description "Optional: treat the pattern as literal text."
+        description("Optional: treat the pattern as literal text.")
       end
 
       argument :offset, :integer do
-        description "Optional: matches to skip (from next_offset)."
+        description("Optional: matches to skip (from next_offset).")
       end
 
       argument :limit, :integer do
-        description "Optional: matches per page (default 100)."
+        description("Optional: matches per page (default 100).")
       end
     end
 
     tool :glob, :kit_glob do
       argument :pattern, :string do
-        description "A glob, e.g. \"harness/lib/**/*.ex\" or \"**/*_test.exs\"."
-        allow_nil? false
+        description("A glob, e.g. \"harness/lib/**/*.ex\" or \"**/*_test.exs\".")
+        allow_nil?(false)
       end
 
       argument :limit, :integer do
-        description "Optional: the maximum number of paths (default 500)."
+        description("Optional: the maximum number of paths (default 500).")
       end
     end
 
     tool :edit, :kit_edit do
       argument :path, :string do
-        description "The file to edit."
-        allow_nil? false
+        description("The file to edit.")
+        allow_nil?(false)
       end
 
       argument :old_text, :string do
-        description "The exact text to replace (copy it from read, without the line-number prefix)."
-        allow_nil? false
+        description(
+          "The exact text to replace (copy it from read, without the line-number prefix)."
+        )
+
+        allow_nil?(false)
       end
 
       argument :new_text, :string do
-        description "The replacement text."
-        allow_nil? false
+        description("The replacement text.")
+        allow_nil?(false)
       end
 
       argument :digest, :string do
-        description "Optional: the digest from your last read of this file."
+        description("Optional: the digest from your last read of this file.")
       end
 
       argument :replace_all, :boolean do
-        description "Optional: replace every occurrence."
+        description("Optional: replace every occurrence.")
       end
     end
 
     tool :write, :kit_write do
       argument :path, :string do
-        description "The file to create or overwrite."
-        allow_nil? false
+        description("The file to create or overwrite.")
+        allow_nil?(false)
       end
 
       argument :content, :string do
-        description "The whole file's content."
-        allow_nil? false
+        description("The whole file's content.")
+        allow_nil?(false)
       end
 
       argument :digest, :string do
-        description "Required to overwrite an existing file: the digest from your read."
+        description("Required to overwrite an existing file: the digest from your read.")
       end
     end
 
     tool :shell, :kit_shell do
       argument :command, :string do
-        description "One command, e.g. \"mix compile\", \"git diff\", \"cd harness\"."
-        allow_nil? false
+        description("One command, e.g. \"mix compile\", \"git diff\", \"cd harness\".")
+        allow_nil?(false)
       end
 
       argument :timeout, :integer do
-        description "Optional: seconds (default 600)."
+        description("Optional: seconds (default 600).")
       end
     end
 
     tool :test, :kit_test do
       argument :target, :string do
-        description "Optional: test files or file:line, space-separated, e.g. \"test/harness/note_test.exs:12\"."
+        description(
+          "Optional: test files or file:line, space-separated, e.g. \"test/harness/note_test.exs:12\"."
+        )
       end
 
       argument :tag, :string do
-        description "Optional: run only tests with this tag."
+        description("Optional: run only tests with this tag.")
       end
     end
 
@@ -787,151 +818,168 @@ defmodule Harness.ToolCall do
 
     tool :edit_symbol, :kit_edit_symbol do
       argument :path, :string do
-        description "The Elixir file, e.g. \"harness/lib/harness/note.ex\"."
-        allow_nil? false
+        description("The Elixir file, e.g. \"harness/lib/harness/note.ex\".")
+        allow_nil?(false)
       end
 
       argument :symbol, :string do
-        description "The name path, e.g. \"Harness.Note.priority/0\", \"Harness.Note@moduledoc\", \"Harness.Note/actions/create\"."
-        allow_nil? false
+        description(
+          "The name path, e.g. \"Harness.Note.priority/0\", \"Harness.Note@moduledoc\", \"Harness.Note/actions/create\"."
+        )
+
+        allow_nil?(false)
       end
 
       argument :new_source, :string do
-        description "The symbol's new source (whole definition, all clauses, any indentation). Omit for delete."
+        description(
+          "The symbol's new source (whole definition, all clauses, any indentation). Omit for delete."
+        )
       end
 
       argument :mode, :string do
-        description "Optional: replace (default), insert_before, insert_after or delete."
+        description("Optional: replace (default), insert_before, insert_after or delete.")
       end
 
       argument :digest, :string do
-        description "Optional: the digest from your last read of this file."
+        description("Optional: the digest from your last read of this file.")
       end
     end
 
     tool :edit_section, :kit_edit_section do
       argument :path, :string do
-        description "The Markdown file."
-        allow_nil? false
+        description("The Markdown file.")
+        allow_nil?(false)
       end
 
       argument :heading, :string do
-        description "The heading path, e.g. \"Guide > Setup\", or a heading that is unique in the file."
-        allow_nil? false
+        description(
+          "The heading path, e.g. \"Guide > Setup\", or a heading that is unique in the file."
+        )
+
+        allow_nil?(false)
       end
 
       argument :content, :string do
-        description "The Markdown to place. Omit for delete."
+        description("The Markdown to place. Omit for delete.")
       end
 
       argument :mode, :string do
-        description "Optional: replace (the body, default), append, prepend, insert_after (a new section, with its heading) or delete."
+        description(
+          "Optional: replace (the body, default), append, prepend, insert_after (a new section, with its heading) or delete."
+        )
       end
 
       argument :digest, :string do
-        description "Optional: the digest from your last read of this file."
+        description("Optional: the digest from your last read of this file.")
       end
     end
 
     tool :edit_json, :kit_edit_json do
       argument :path, :string do
-        description "The JSON file."
-        allow_nil? false
+        description("The JSON file.")
+        allow_nil?(false)
       end
 
       argument :operations, {:array, :map} do
-        description "Operations in order: {\"op\": \"set\", \"pointer\": \"/a/b\", \"value\": ...} or {\"op\": \"delete\", \"pointer\": \"/a/0\"}; \"/-\" appends to an array."
-        allow_nil? false
+        description(
+          "Operations in order: {\"op\": \"set\", \"pointer\": \"/a/b\", \"value\": ...} or {\"op\": \"delete\", \"pointer\": \"/a/0\"}; \"/-\" appends to an array."
+        )
+
+        allow_nil?(false)
       end
 
       argument :schema, :string do
-        description "Optional: a JSON Schema file to validate the result against."
+        description("Optional: a JSON Schema file to validate the result against.")
       end
 
       argument :digest, :string do
-        description "Optional: the digest from your last read of this file."
+        description("Optional: the digest from your last read of this file.")
       end
     end
 
     tool :rewrite, :kit_rewrite do
       argument :pattern, :string do
-        description "An Elixir AST pattern, e.g. \"IO.inspect(expr, _)\"."
-        allow_nil? false
+        description("An Elixir AST pattern, e.g. \"IO.inspect(expr, _)\".")
+        allow_nil?(false)
       end
 
       argument :replacement, :string do
-        description "The replacement, using the pattern's variables, e.g. \"dbg(expr)\"."
-        allow_nil? false
+        description("The replacement, using the pattern's variables, e.g. \"dbg(expr)\".")
+        allow_nil?(false)
       end
 
       argument :paths, {:array, :string} do
-        description "Optional: files or globs, e.g. [\"harness/lib/**/*.ex\"] (default: harness/lib and harness/test)."
+        description(
+          "Optional: files or globs, e.g. [\"harness/lib/**/*.ex\"] (default: harness/lib and harness/test)."
+        )
       end
 
       argument :inside, :string do
-        description "Optional: only matches inside an ancestor matching this pattern."
+        description("Optional: only matches inside an ancestor matching this pattern.")
       end
 
       argument :not_inside, :string do
-        description "Optional: skip matches inside an ancestor matching this pattern."
+        description("Optional: skip matches inside an ancestor matching this pattern.")
       end
 
       argument :apply, :boolean do
-        description "Optional: true to write the changes (default: a dry-run preview)."
+        description("Optional: true to write the changes (default: a dry-run preview).")
       end
     end
 
     tool :memory_search, :memory_search do
       argument :query, :string do
-        description "The search text."
-        allow_nil? false
+        description("The search text.")
+        allow_nil?(false)
       end
 
       argument :k, :integer do
-        description "Optional: the maximum number of hits to return (default 5)."
+        description("Optional: the maximum number of hits to return (default 5).")
       end
 
       argument :scope, :string do
-        description "Optional: the memory scope (default \"project\")."
+        description("Optional: the memory scope (default \"project\").")
       end
     end
 
     tool :handle_peek, :handle_peek do
       argument :handle, :string do
-        description "The handle a truncated result names, e.g. \"tc:0b6f...\"."
-        allow_nil? false
+        description("The handle a truncated result names, e.g. \"tc:0b6f...\".")
+        allow_nil?(false)
       end
 
       argument :offset, :integer do
-        description "Optional: the character offset to read from (default 0)."
+        description("Optional: the character offset to read from (default 0).")
       end
 
       argument :limit, :integer do
-        description "Optional: how many characters to read (default 4000, at most 16000)."
+        description("Optional: how many characters to read (default 4000, at most 16000).")
       end
     end
 
     tool :handle_grep, :handle_grep do
       argument :handle, :string do
-        description "The handle a truncated result names, e.g. \"tc:0b6f...\"."
-        allow_nil? false
+        description("The handle a truncated result names, e.g. \"tc:0b6f...\".")
+        allow_nil?(false)
       end
 
       argument :pattern, :string do
-        description "The text to find (case-insensitive substring)."
-        allow_nil? false
+        description("The text to find (case-insensitive substring).")
+        allow_nil?(false)
       end
 
       argument :context, :integer do
-        description "Optional: context around each match, in hundreds of characters (default 2, at most 10)."
+        description(
+          "Optional: context around each match, in hundreds of characters (default 2, at most 10)."
+        )
       end
     end
   end
 
   policies do
     policy do
-      description "owners run the workspace tools"
-      authorize_if actor_attribute_equals(:roles, ["owner"])
+      description("owners run the workspace tools")
+      authorize_if(actor_attribute_equals(:roles, ["owner"]))
     end
   end
 end

@@ -1,4 +1,4 @@
-# ash-enterprise-coding-harness
+# ash-coding-harness
 
 An Ash-native coding harness: one process that runs governed agent work —
 agent versions, runs, steps and invocations — with mission-bound goals,
@@ -18,7 +18,7 @@ It composes the public `ash_agent` / `ash_agent_tools` / `ash_judgments` /
   lookup and replay tickets with fixtures, check scripts and acceptance
   criteria.
 - `scripts/` — the bench drivers (`bench-ab.sh`, `bench-lib.sh`), the
-  contamination detector, and the parity/hide proof scripts.
+  contamination detector, and the checks/hide proof scripts.
 - `vendor/` — pinned clones of the extensions (gitignored); SHAs in
   `vendor/PINS.md`. `bin/setup-vendors.sh` bootstraps them.
 - `.devcontainer/` + `devenv.nix` — the development environment
