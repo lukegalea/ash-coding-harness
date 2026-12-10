@@ -69,12 +69,11 @@ end
 # tail's exit code, so a failing check or migration would read as a pass (it did, in every
 # rep); the output goes to a file and the shell exits with the command's code.
 run_tail = fn dir, cmd ->
-  log = Path.join(System.tmp_dir!(), "eval-#{ticket_id}-#{System.unique_integer([:positive])}.log")
+  log =
+    Path.join(System.tmp_dir!(), "eval-#{ticket_id}-#{System.unique_integer([:positive])}.log")
 
   {out, rc} =
-    sh.(
-      "cd #{dir} && { #{cmd} > #{log} 2>&1; rc=$?; tail -n 5 #{log}; rm -f #{log}; exit $rc; }"
-    )
+    sh.("cd #{dir} && { #{cmd} > #{log} 2>&1; rc=$?; tail -n 5 #{log}; rm -f #{log}; exit $rc; }")
 
   {out, rc}
 end
@@ -91,7 +90,9 @@ end
         run_tail.(harness_dir, "timeout 600 env PGDATABASE=#{db_name} mix run #{check_path}")
 
       lines = out |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
-      last = Enum.find(Enum.reverse(lines), List.last(lines) || "", &String.contains?(&1, "CHECK "))
+
+      last =
+        Enum.find(Enum.reverse(lines), List.last(lines) || "", &String.contains?(&1, "CHECK "))
 
       sh.("dropdb --if-exists #{db_name} 2>/dev/null; true")
 
@@ -143,16 +144,27 @@ end
 
 resolved =
   cond do
-    check_ok == false -> false
-    suite in [:fail] -> false
+    check_ok == false ->
+      false
+
+    suite in [:fail] ->
+      false
+
     transcript != nil and expects != [] ->
       Enum.all?(expects, &String.contains?(transcript_text, &1))
-    check_ok == nil and suite == :na -> :na
-    true -> true
+
+    check_ok == nil and suite == :na ->
+      :na
+
+    true ->
+      true
   end
 
 detail =
-  Enum.reject([check_detail, suite_detail], &(&1 in [nil, "", "no check script", "locator ticket"]))
+  Enum.reject(
+    [check_detail, suite_detail],
+    &(&1 in [nil, "", "no check script", "locator ticket"])
+  )
   |> Enum.join(" | ")
 
 detail = if detail == "", do: "ok", else: detail

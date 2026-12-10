@@ -132,7 +132,11 @@ defmodule Harness.Loop.ObjectionsTest do
       assert ctx =~ "lib/harness/note.ex"
       assert ctx =~ "ash_describe"
       assert ctx =~ "ash_edit"
-      assert "use Ash.Resource" in Objections.check_fast_file("lib/harness/note.ex", @resource_source).markers
+
+      assert "use Ash.Resource" in Objections.check_fast_file(
+               "lib/harness/note.ex",
+               @resource_source
+             ).markers
     end
 
     test "non-Elixir paths are :allow with kind nil" do
@@ -159,7 +163,12 @@ defmodule Harness.Loop.ObjectionsTest do
       assert ctx =~ "ash_search"
 
       assert Objections.dsl_search_nudge("grep", %{"query" => ["use Ash.Resource"]})
-      assert Objections.dsl_search_nudge("read", %{path: "lib/x.ex", grep_keywords: ["defp policy"]})
+
+      assert Objections.dsl_search_nudge("read", %{
+               path: "lib/x.ex",
+               grep_keywords: ["defp policy"]
+             })
+
       assert Objections.search_tool?("find")
       assert Objections.search_tool?("glob")
     end

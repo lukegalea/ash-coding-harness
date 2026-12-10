@@ -58,7 +58,16 @@ defmodule Harness.ToolCall.ActionsTest do
       "INSERT INTO agent_versions (id, key, version, instructions, model_profile, limits, content_hash, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
       # `limits` is jsonb: pass the map, not a pre-encoded string (the
       # repo's Postgrex JSONB encoder re-encodes it).
-      [u(version_id), "coder-test", 1, "you are a coding agent", "local", %{}, "test-hash", "published"]
+      [
+        u(version_id),
+        "coder-test",
+        1,
+        "you are a coding agent",
+        "local",
+        %{},
+        "test-hash",
+        "published"
+      ]
     )
   end
 
@@ -82,7 +91,11 @@ defmodule Harness.ToolCall.ActionsTest do
   end
 
   defp insert_workspace(workspace_id, path) do
-    insert("INSERT INTO workspaces (id, path, status) VALUES ($1,$2,$3)", [u(workspace_id), path, "ready"])
+    insert("INSERT INTO workspaces (id, path, status) VALUES ($1,$2,$3)", [
+      u(workspace_id),
+      path,
+      "ready"
+    ])
   end
 
   # Registered before any write: a fixture that crashes mid-way still gets
@@ -131,7 +144,8 @@ defmodule Harness.ToolCall.ActionsTest do
   # -- tests ----------------------------------------------------------------
 
   test "an unresolvable run is a structured workspace failure, never a crash" do
-    assert {:ok, result} = Actions.dispatch(input(%{"path" => "x"}, nil), [], %FakeContext{}, "read_file")
+    assert {:ok, result} =
+             Actions.dispatch(input(%{"path" => "x"}, nil), [], %FakeContext{}, "read_file")
 
     assert %{"ok" => false, "error" => error} = Jason.decode!(result)
     assert error =~ "workspace_unavailable"
@@ -148,7 +162,8 @@ defmodule Harness.ToolCall.ActionsTest do
     # The run names a subject; the workspace row is deliberately absent.
     insert_run(version_id, run_id, workspace_id)
 
-    assert {:ok, result} = Actions.dispatch(input(%{"path" => "x"}, run_id), [], %FakeContext{}, "read_file")
+    assert {:ok, result} =
+             Actions.dispatch(input(%{"path" => "x"}, run_id), [], %FakeContext{}, "read_file")
 
     assert %{"ok" => false, "error" => error} = Jason.decode!(result)
     assert error =~ "workspace_unavailable"
@@ -169,7 +184,12 @@ defmodule Harness.ToolCall.ActionsTest do
     insert_workspace(workspace_id, root)
 
     assert {:ok, result} =
-             Actions.dispatch(input(%{"path" => "note.txt"}, run_id), [], %FakeContext{}, "read_file")
+             Actions.dispatch(
+               input(%{"path" => "note.txt"}, run_id),
+               [],
+               %FakeContext{},
+               "read_file"
+             )
 
     # The small result is not capped: the JSON decodes to the pipeline's
     # exact shape (ok + the executor's payload).
@@ -245,7 +265,12 @@ defmodule Harness.ToolCall.ActionsTest do
     insert_workspace(workspace_id, root)
 
     assert {:ok, result} =
-             Actions.dispatch(input(%{"path" => "big.txt"}, run_id), [], %FakeContext{}, "read_file")
+             Actions.dispatch(
+               input(%{"path" => "big.txt"}, run_id),
+               [],
+               %FakeContext{},
+               "read_file"
+             )
 
     # The cap keeps the head plus the marker; the raw text is over the cap
     # (marker included) and names it. The truncated JSON is not decodable —
@@ -385,7 +410,8 @@ defmodule Harness.ToolCall.ActionsTest do
       {run_id, root} =
         structured_run(%{
           "lib/note.ex" => @note,
-          "lib/other.ex" => "defmodule Other do\n  def f(x), do: IO.inspect(x, label: \"f\")\nend\n",
+          "lib/other.ex" =>
+            "defmodule Other do\n  def f(x), do: IO.inspect(x, label: \"f\")\nend\n",
           "README.md" => "# T\n\n## A\n\nold\n",
           "c.json" => ~s({"a": 1}\n)
         })
@@ -490,8 +516,8 @@ defmodule Harness.ToolCall.ActionsTest do
            "symbol" => "Note.nope/0",
            "new_source" => "def nope, do: 1"
          }, "symbol_not_found"},
-        {"edit_section",
-         %{"path" => "README.md", "heading" => "Nope", "content" => "x"}, "section_not_found"},
+        {"edit_section", %{"path" => "README.md", "heading" => "Nope", "content" => "x"},
+         "section_not_found"},
         {"edit_section",
          %{"path" => "README.md", "heading" => "A", "content" => "x", "digest" => "sha256:00"},
          "stale_file"},

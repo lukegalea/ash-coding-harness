@@ -25,8 +25,21 @@ defmodule Harness.Bench.StatsTest do
   end
 
   test "pairs only shared cells and tallies the four kinds" do
-    a = %{{1, "t1"} => true, {1, "t2"} => true, {1, "t3"} => false, {1, "t4"} => false, {1, "only_a"} => true}
-    b = %{{1, "t1"} => true, {1, "t2"} => false, {1, "t3"} => true, {1, "t4"} => false, {1, "only_b"} => true}
+    a = %{
+      {1, "t1"} => true,
+      {1, "t2"} => true,
+      {1, "t3"} => false,
+      {1, "t4"} => false,
+      {1, "only_a"} => true
+    }
+
+    b = %{
+      {1, "t1"} => true,
+      {1, "t2"} => false,
+      {1, "t3"} => true,
+      {1, "t4"} => false,
+      {1, "only_b"} => true
+    }
 
     assert %{pairs: 4, both: 1, neither: 1, b: 1, c: 1, p: 1.0} = Stats.paired(a, b)
   end

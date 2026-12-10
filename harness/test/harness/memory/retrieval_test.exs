@@ -72,8 +72,7 @@ defmodule Harness.Memory.RetrievalTest do
   defp ensure_schema do
     Repo.query!("CREATE EXTENSION IF NOT EXISTS vector")
 
-    Repo.query!(
-      "CREATE TABLE IF NOT EXISTS memory_records (
+    Repo.query!("CREATE TABLE IF NOT EXISTS memory_records (
          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
          scope text NOT NULL DEFAULT 'project',
          record_type text NOT NULL,
@@ -87,8 +86,7 @@ defmodule Harness.Memory.RetrievalTest do
          cited_digest text,
          superseded_by uuid,
          verified_at timestamptz
-       )"
-    )
+       )")
   end
 
   defp table_exists? do

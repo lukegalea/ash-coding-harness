@@ -31,6 +31,7 @@ IO.puts("[smoke] repo files: #{Enum.join(names, ", ")}")
     Ash.Query.for_read(RepoFile, :read_file, %{path: "AGENTS.md"}),
     actor: owner
   )
+
 IO.puts("[smoke] AGENTS.md: #{byte_size(agents.content)} bytes")
 
 {:ok, [project]} = Ash.read(Catalog.Project, actor: owner)
@@ -40,21 +41,25 @@ IO.puts("[smoke] project: #{project.path} (#{project.vcs})")
   Ash.read(
     Ash.Query.filter(
       Ash.Query.new(Execution.AgentVersion),
-      [key: "coder", status: :published]
+      key: "coder",
+      status: :published
     ),
     actor: owner
   )
 
 [version | _] = versions
-IO.puts("[smoke] agent #{version.key} v#{version.version} published (#{length(version.toolset)} tools)")
 
-{:ok, [OpenAI-compatible | _]} =
+IO.puts(
+  "[smoke] agent #{version.key} v#{version.version} published (#{length(version.toolset)} tools)"
+)
+
+{:ok, [OpenAI - compatible | _]} =
   Ash.read(
     Ash.Query.for_read(RepoFile, :read_file, %{path: "docs/model-registry.md"}),
     actor: owner
   )
 
-if OpenAI-compatible.content =~ "Local" do
+if OpenAI - compatible.content =~ "Local" do
   IO.puts("[smoke] OpenAI-compatible doc readable: ok")
 else
   raise "OpenAI-compatible doc does not mention Local"
@@ -82,13 +87,13 @@ IO.puts("[smoke] embeddings: ok")
 
 # The model endpoint: one short completion.
 model_ok? =
-  case Req.post("http://localhost:8080/v1/chat/completions", %{
-         model: "local-coder/qwen3.8-27b",
-         messages: [%{role: "user", content: "Reply with exactly: PONG"}],
-         max_tokens: 8
-       },
-       headers: [authorization: "Bearer local"]
-     ) do
+  case Req.post(
+         "http://localhost:8080/v1/chat/completions",
+         %{
+           model: "local-coder/qwen3.8-27b",
+           messages: [%{role: "user", content: "Reply with exactly: PONG"}],
+           max_tokens: 8
+         }, headers: [authorization: "Bearer local"]) do
     {:ok, %{status: 200, body: body}} ->
       %{"choices" => [%{"message" => %{"content" => content}}]} = Jason.decode!(body)
       content |> to_string() =~ "PONG"

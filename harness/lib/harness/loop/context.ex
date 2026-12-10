@@ -114,6 +114,9 @@ defmodule Harness.Loop.Context do
   # --- helpers ---------------------------------------------------------------
 
   defp append_text(content, extra) when is_binary(content), do: content <> extra
-  defp append_text(parts, extra) when is_list(parts), do: parts ++ [ReqLLM.Message.ContentPart.text(extra)]
+
+  defp append_text(parts, extra) when is_list(parts),
+    do: parts ++ [ReqLLM.Message.ContentPart.text(extra)]
+
   defp append_text(_, extra), do: extra
 end

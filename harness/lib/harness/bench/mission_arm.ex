@@ -91,10 +91,10 @@ defmodule Harness.Bench.MissionArm do
   @spec preflight([String.t()]) :: :ok | {:error, String.t()}
   def preflight(item_keys) do
     problems =
-      (case ensure_judge_off() do
-         :ok -> []
-         {:error, :judge_enabled} -> ["HARNESS_MISSION_JUDGE is set: the judge must be off"]
-       end) ++
+      case ensure_judge_off() do
+        :ok -> []
+        {:error, :judge_enabled} -> ["HARNESS_MISSION_JUDGE is set: the judge must be off"]
+      end ++
         for key <- item_keys,
             reason = ticket_problem(key),
             do: "#{key}: #{reason}"
@@ -107,8 +107,11 @@ defmodule Harness.Bench.MissionArm do
          {:ok, _item} <- refuse_judged(item) do
       nil
     else
-      {:error, {:judged_criteria, ids}} -> "criteria without a deterministic observation: #{Enum.join(ids, ", ")}"
-      {:error, reason} -> inspect(reason)
+      {:error, {:judged_criteria, ids}} ->
+        "criteria without a deterministic observation: #{Enum.join(ids, ", ")}"
+
+      {:error, reason} ->
+        inspect(reason)
     end
   end
 

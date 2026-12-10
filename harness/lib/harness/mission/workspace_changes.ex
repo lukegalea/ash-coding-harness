@@ -22,7 +22,10 @@ defmodule Harness.Mission.Workspace.Changes.Worktree do
     base = Ash.Changeset.get_attribute(changeset, :base) || "main"
 
     if is_nil(path) do
-      Ash.Changeset.add_error(changeset, field: :path, message: "workspace create requires :path (worktree path)")
+      Ash.Changeset.add_error(changeset,
+        field: :path,
+        message: "workspace create requires :path (worktree path)"
+      )
     else
       # The workspace path is `<main checkout>/worktrees/<key>-<n>`: the
       # project root is TWO dirnames up (not one — the `worktrees` dir is
@@ -39,7 +42,10 @@ defmodule Harness.Mission.Workspace.Changes.Worktree do
           |> Ash.Changeset.change_attributes(path: worktree, status: "ready")
 
         {:error, reason} ->
-          Ash.Changeset.add_error(changeset, field: :workspace, message: "worktree creation failed: #{inspect(reason)}")
+          Ash.Changeset.add_error(changeset,
+            field: :workspace,
+            message: "worktree creation failed: #{inspect(reason)}"
+          )
       end
     end
   end
@@ -76,8 +82,8 @@ defmodule Harness.Mission.Workspace.Changes.TearDown do
         {_out, 0} ->
           :ok
 
-      {_out, code} ->
-        Logger.warning("workspace teardown for #{path} exited #{code}")
+        {_out, code} ->
+          Logger.warning("workspace teardown for #{path} exited #{code}")
       end
     end
 

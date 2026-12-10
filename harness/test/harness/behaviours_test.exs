@@ -15,8 +15,11 @@ defmodule Harness.BehavioursTest do
   end
 
   test "identity: a stranger person runs as themselves, with no roles" do
-    assert {:ok, %{type: :person, id: "p1"}} = Identity.principal_for(%{id: "p1", type: :person}, %{})
-    assert {:ok, %{roles: []}} = Identity.actor_for(%{executing_principal: %{type: :person, id: "p1"}})
+    assert {:ok, %{type: :person, id: "p1"}} =
+             Identity.principal_for(%{id: "p1", type: :person}, %{})
+
+    assert {:ok, %{roles: []}} =
+             Identity.actor_for(%{executing_principal: %{type: :person, id: "p1"}})
   end
 
   test "identity: run_principal and requester_for both yield the requester" do

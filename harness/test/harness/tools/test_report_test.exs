@@ -66,7 +66,9 @@ defmodule Harness.Tools.TestReportTest do
 
   test "the classic summary" do
     assert %{passed: 101, total: 103, failed: 2, excluded: 1} =
-             TestReport.parse("Finished in 1 second\n8 doctests, 103 tests, 2 failures, 1 excluded\n")
+             TestReport.parse(
+               "Finished in 1 second\n8 doctests, 103 tests, 2 failures, 1 excluded\n"
+             )
   end
 
   test "a run that never reached the tests reports the compile error and a tail" do
@@ -91,5 +93,4 @@ defmodule Harness.Tools.TestReportTest do
     assert length(report.failures) == 20
     assert report.failures_truncated == 5
   end
-
 end

@@ -66,8 +66,10 @@ defmodule Harness.Mission.Evidence do
     if class in @environments,
       do: class,
       else:
-        raise ArgumentError,
-              "environment class #{inspect(class)} is not one of #{Enum.join(@environments, ", ")}"
+        raise(
+          ArgumentError,
+          "environment class #{inspect(class)} is not one of #{Enum.join(@environments, ", ")}"
+        )
   end
 
   @doc "`checks` stamped with the environment class (see the moduledoc)."

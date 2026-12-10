@@ -259,7 +259,9 @@ defmodule Harness.Introspection do
   end
 
   defp resolve_resource(nil), do: {:error, "a resource name is required"}
-  defp resolve_resource(other), do: {:error, "a resource name is required (got #{inspect(other)})"}
+
+  defp resolve_resource(other),
+    do: {:error, "a resource name is required (got #{inspect(other)})"}
 
   defp field_name(field) when is_atom(field) and not is_nil(field), do: Atom.to_string(field)
   defp field_name(field) when is_binary(field), do: field
@@ -276,10 +278,9 @@ defmodule Harness.Introspection do
       |> Enum.map(&Atom.to_string/1)
 
     name in known or
-      (name in
-         Enum.map(Ash.Resource.Info.relationships(resource), fn relationship ->
-           Atom.to_string(relationship.source_attribute)
-         end))
+      name in Enum.map(Ash.Resource.Info.relationships(resource), fn relationship ->
+        Atom.to_string(relationship.source_attribute)
+      end)
   end
 
   ## -- the packet's sections ----------------------------------------------------
@@ -345,21 +346,21 @@ defmodule Harness.Introspection do
                    Ash.Query.new(Execution.AgentVersion),
                    id == ^run.agent_version_id
                  ),
-             authorize?: false
-           ) do
-      if is_nil(version) do
-        nil
-      else
-        Map.new(
-          Enum.map(
-            [:key, :status, :model_profile, :toolset, :limits],
-            fn key -> {key, Map.get(version, key)} end
-          )
-        )
-      end
-    else
-      _ -> nil
-    end
+                 authorize?: false
+               ) do
+          if is_nil(version) do
+            nil
+          else
+            Map.new(
+              Enum.map(
+                [:key, :status, :model_profile, :toolset, :limits],
+                fn key -> {key, Map.get(version, key)} end
+              )
+            )
+          end
+        else
+          _ -> nil
+        end
     end
   end
 
@@ -411,15 +412,15 @@ defmodule Harness.Introspection do
              ),
              authorize?: false
            ),
-           true <- not is_nil(mission),
-           {:ok, workspace} <-
-             Ash.read_one(
-               Ash.Query.filter(
-                 Ash.Query.new(Mission.Workspace),
-                 mission_id == ^mission.id
-               ),
-               authorize?: false
-             ) do
+         true <- not is_nil(mission),
+         {:ok, workspace} <-
+           Ash.read_one(
+             Ash.Query.filter(
+               Ash.Query.new(Mission.Workspace),
+               mission_id == ^mission.id
+             ),
+             authorize?: false
+           ) do
       if is_nil(workspace) do
         nil
       else
@@ -435,9 +436,7 @@ defmodule Harness.Introspection do
           :created_at
         ]
 
-        Map.new(
-          Enum.map(known, fn key -> {key, Map.get(workspace, key)} end)
-        )
+        Map.new(Enum.map(known, fn key -> {key, Map.get(workspace, key)} end))
       end
     else
       _ -> nil
@@ -452,7 +451,7 @@ defmodule Harness.Introspection do
              Execution.Step
              |> Ash.Query.new()
              |> Ash.Query.filter(run_id == ^run.id)
-             |> Ash.Query.sort([desc: :seq])
+             |> Ash.Query.sort(desc: :seq)
              |> Ash.Query.limit(20)
              |> Ash.Query.select([:seq, :role]),
              authorize?: false
@@ -486,7 +485,7 @@ defmodule Harness.Introspection do
                  Ash.Query
                  |> Ash.Query.new(tool_call)
                  |> Ash.Query.filter(run_id == ^run.id)
-                 |> Ash.Query.sort([desc: :started_at])
+                 |> Ash.Query.sort(desc: :started_at)
                  |> Ash.Query.limit(10)
                  |> Ash.Query.select(keys),
                  authorize?: false
@@ -814,7 +813,9 @@ defmodule Harness.Introspection.Actions do
 
       args = %{"resource" => input.arguments.resource, "action" => input.arguments.action}
 
-      payload = Introspection.describe_resource(run, input.arguments.resource, input.arguments.action)
+      payload =
+        Introspection.describe_resource(run, input.arguments.resource, input.arguments.action)
+
       result = Harness.Introspection.Actions.result_term(payload)
 
       Harness.Introspection.Actions.journal(

@@ -6,7 +6,9 @@ defmodule RawProbe do
         text = Map.get(chunk, :text)
 
         if n <= 4 do
-          IO.puts("  CHUNK #{n} type=#{inspect(type)} text=#{inspect(text) |> String.slice(0, 60)}")
+          IO.puts(
+            "  CHUNK #{n} type=#{inspect(type)} text=#{inspect(text) |> String.slice(0, 60)}"
+          )
         end
 
         RawProbe.drive(cont, cont2.({:cont, nil}), n + 1)
@@ -25,7 +27,10 @@ defmodule RawProbe do
 
     try do
       {shape, val, n} = RawProbe.drive(cont, cont.({:cont, nil}), 1)
-      IO.puts("#{label}: DONE shape=#{shape} chunks=#{n} val=#{inspect(val) |> String.slice(0, 120)}")
+
+      IO.puts(
+        "#{label}: DONE shape=#{shape} chunks=#{n} val=#{inspect(val) |> String.slice(0, 120)}"
+      )
     rescue
       e ->
         IO.puts("#{label}: RAISED #{inspect(e) |> String.slice(0, 300)}")

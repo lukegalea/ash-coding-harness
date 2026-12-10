@@ -42,12 +42,16 @@ defmodule Harness.Loop.Handles do
 
   defp parse("tc:" <> id) do
     case Ecto.UUID.cast(String.trim(id)) do
-      {:ok, uuid} -> {:ok, uuid}
-      :error -> {:error, {:bad_handle, "a handle looks like tc:<uuid>, as a truncated result names it"}}
+      {:ok, uuid} ->
+        {:ok, uuid}
+
+      :error ->
+        {:error, {:bad_handle, "a handle looks like tc:<uuid>, as a truncated result names it"}}
     end
   end
 
-  defp parse(_), do: {:error, {:bad_handle, "a handle looks like tc:<uuid>, as a truncated result names it"}}
+  defp parse(_),
+    do: {:error, {:bad_handle, "a handle looks like tc:<uuid>, as a truncated result names it"}}
 
   defp fetch(_id, nil), do: {:error, {:no_run, "handles resolve only inside a run"}}
 

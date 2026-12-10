@@ -43,7 +43,13 @@ defmodule Harness.Mission.MissionsTest.Producer do
   use AshAcceptance.MissionEvidence,
     mission: "m1-ash-bench/f1-note-priority",
     controls: ["SYNTHETIC-CONTROL"],
-    ci_jobs: %{"compile" => "SYNTHETIC-CI", "test" => "SYNTHETIC-CI", "probe" => "SYNTHETIC-CI", "locator" => "SYNTHETIC-CI", "footprint" => "SYNTHETIC-CI"},
+    ci_jobs: %{
+      "compile" => "SYNTHETIC-CI",
+      "test" => "SYNTHETIC-CI",
+      "probe" => "SYNTHETIC-CI",
+      "locator" => "SYNTHETIC-CI",
+      "footprint" => "SYNTHETIC-CI"
+    },
     runs: {Harness.Mission.Evidence, :decided_runs, []}
 
   def results_for(entries),
@@ -228,7 +234,9 @@ defmodule Harness.Mission.MissionsTest do
         waiting
         |> Ash.Changeset.for_update(
           :decide,
-          %{decision: :accept, note: "SYNTHETIC: checked by hand"}, actor: @owner)
+          %{decision: :accept, note: "SYNTHETIC: checked by hand"},
+          actor: @owner
+        )
         |> Ash.update()
 
       assert decided.status == :completed

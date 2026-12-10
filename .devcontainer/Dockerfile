@@ -69,8 +69,6 @@ ENV LANG=C.UTF-8 \
     DB_PASSWORD=postgres \
     HARNESS_LOCAL_URL=http://localhost:8080/v1 \
     HARNESS_JUDGE_URL=http://localhost:8080 \
-    HARNESS_JUDGE_LOCAL_URL=http://localhost:8080 \
-    HARNESS_BONSAI_URL=http://localhost:8080 \
     HARNESS_EMBED_URL=http://localhost:8080
 
 WORKDIR /workspace

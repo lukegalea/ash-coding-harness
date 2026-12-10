@@ -55,6 +55,7 @@ case result do
 
   other ->
     IO.puts("FACADE RESULT: #{inspect(other)}")
+
     applied? =
       inspect(other) |> String.downcase() |> String.contains?("applied") &&
         !inspect(other) |> String.downcase() |> String.contains?("rejected")

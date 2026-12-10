@@ -33,10 +33,12 @@ defmodule Mix.Tasks.Harness.Trace do
 
     spans = Scorecard.spans(card.trace_id)
     shown = if opts[:all], do: spans, else: Enum.take(spans, @limit)
-    origin = case spans do
-      [] -> 0
-      [first | _] -> first.start_us
-    end
+
+    origin =
+      case spans do
+        [] -> 0
+        [first | _] -> first.start_us
+      end
 
     depth = depths(spans)
 
@@ -46,9 +48,7 @@ defmodule Mix.Tasks.Harness.Trace do
       dur = div(s.end_us - s.start_us, 1000)
       flag = if s.status == :error, do: " !", else: ""
 
-      Mix.shell().info(
-        "#{pad(offset)} #{pad(dur)}ms #{indent}#{s.name}#{tokens(s)}#{flag}"
-      )
+      Mix.shell().info("#{pad(offset)} #{pad(dur)}ms #{indent}#{s.name}#{tokens(s)}#{flag}")
     end
 
     if length(shown) < length(spans) do

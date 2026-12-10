@@ -102,7 +102,8 @@ defmodule Harness.Tools.ShellGuard do
   end
 
   defp inside_allowed?(candidate, cwd, allowed) do
-    absolute = if String.starts_with?(candidate, "/"), do: candidate, else: Path.join(cwd, candidate)
+    absolute =
+      if String.starts_with?(candidate, "/"), do: candidate, else: Path.join(cwd, candidate)
 
     case physical(absolute) do
       :loop -> false

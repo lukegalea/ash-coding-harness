@@ -33,6 +33,7 @@ spawn(fn ->
       end
 
       :gen_tcp.close(s)
+
     {:error, reason} ->
       IO.puts("PASSIVE accept error: #{inspect(reason)}")
   end
@@ -78,6 +79,7 @@ case :gen_tcp.connect("127.0.0.1", 18931) do
         end
 
         :gen_tcp.close(s2)
+
       {:accept_err, msg} ->
         IO.puts("ACTIVE accept err: #{msg}")
     after

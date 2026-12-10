@@ -29,21 +29,21 @@ defmodule Harness.Execution do
       ]
 
     postgres do
-      table "agent_versions"
-      repo Harness.Repo
+      table("agent_versions")
+      repo(Harness.Repo)
     end
 
     relationships do
       has_many :runs, Harness.Execution.Run do
-        source_attribute :id
-        destination_attribute :agent_version_id
+        source_attribute(:id)
+        destination_attribute(:agent_version_id)
       end
     end
 
     policies do
       policy do
-        description "owners manage agent versions"
-        authorize_if actor_attribute_equals(:roles, ["owner"])
+        description("owners manage agent versions")
+        authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
   end
@@ -70,14 +70,14 @@ defmodule Harness.Execution do
       ]
 
     postgres do
-      table "agent_missions"
-      repo Harness.Repo
+      table("agent_missions")
+      repo(Harness.Repo)
     end
 
     policies do
       policy do
-        description "owners define, approve, revise and retire missions"
-        authorize_if actor_attribute_equals(:roles, ["owner"])
+        description("owners define, approve, revise and retire missions")
+        authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
 
@@ -109,24 +109,24 @@ defmodule Harness.Execution do
       ]
 
     postgres do
-      table "runs"
-      repo Harness.Repo
+      table("runs")
+      repo(Harness.Repo)
     end
 
     relationships do
       belongs_to :agent_version, Harness.Execution.AgentVersion do
-        define_attribute? false
+        define_attribute?(false)
       end
 
-      has_many :steps, Harness.Execution.Step
+      has_many(:steps, Harness.Execution.Step)
 
-      has_many :invocations, Harness.Execution.Invocation
+      has_many(:invocations, Harness.Execution.Invocation)
     end
 
     policies do
       policy do
-        description "owners manage runs"
-        authorize_if actor_attribute_equals(:roles, ["owner"])
+        description("owners manage runs")
+        authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
 
@@ -139,7 +139,7 @@ defmodule Harness.Execution do
     # the vendor's transitions) is preserved.
     state_machine do
       transitions do
-        transition :reap_deadline, from: [:waiting], to: [:failed]
+        transition(:reap_deadline, from: [:waiting], to: [:failed])
       end
     end
 
@@ -150,72 +150,74 @@ defmodule Harness.Execution do
     # registry) is what lets the vendor's tool loop offer them to a model.
     actions do
       action :describe_resource, :string do
-        description """
+        description("""
         Describe one loaded Ash resource - its fields, relationships and
         actions with their input contracts - from this run's own registry.
         In-process mirror of the daemon's `ash_describe` card.
-        """
+        """)
+
         argument :resource, :string do
-          description "The resource module name, e.g. \"Harness.Note\"."
-          allow_nil? false
+          description("The resource module name, e.g. \"Harness.Note\".")
+          allow_nil?(false)
         end
 
         argument :action, :string do
-          description "Optional: one action name for its full input contract."
+          description("Optional: one action name for its full input contract.")
         end
 
-        run Harness.Introspection.Actions.DescribeResource
+        run(Harness.Introspection.Actions.DescribeResource)
       end
 
       action :explain_policy, :string do
-        description """
+        description("""
         Explain, in human-readable form, which authorization policies apply
         to one field of a loaded resource. In-process mirror of the daemon's
         `ash_forbidden` card, focused on the named field.
-        """
+        """)
+
         argument :resource, :string do
-          description "The resource module name."
-          allow_nil? false
+          description("The resource module name.")
+          allow_nil?(false)
         end
 
         argument :field, :string do
-          description "The field to explain."
-          allow_nil? false
+          description("The field to explain.")
+          allow_nil?(false)
         end
 
-        run Harness.Introspection.Actions.ExplainPolicy
+        run(Harness.Introspection.Actions.ExplainPolicy)
       end
 
       action :actions_catalog, :string do
-        description """
+        description("""
         List every action of every loaded Ash resource with a one-line
         contract: the finite typed candidate set.
-        """
+        """)
 
-        run Harness.Introspection.Actions.ActionsCatalog
+        run(Harness.Introspection.Actions.ActionsCatalog)
       end
 
       action :runtime_probe, :string do
-        description """
+        description("""
         A bounded read-only health snapshot of this BEAM: system, loaded
         registry, job queues and the daemon registry.
-        """
+        """)
 
-        run Harness.Introspection.Actions.RuntimeProbe
+        run(Harness.Introspection.Actions.RuntimeProbe)
       end
 
       action :context_packet, :string do
-        description """
+        description("""
         One packed bundle of the run's own world: run state, pinned agent
         version, mission, workspace, registry size, recent steps and recent
         tool calls.
-        """
+        """)
 
-        run Harness.Introspection.Actions.ContextPacket
+        run(Harness.Introspection.Actions.ContextPacket)
       end
 
       update :reap_deadline do
-        description """
+        description("""
         Fail a run parked past its deadline. The vendor enforces the
         deadline only at claim time: a `queued` run is claimed by the
         stepper and then failed at the check, and a `running` run with an
@@ -228,25 +230,26 @@ defmodule Harness.Execution do
         Uses the `:reap_deadline` machine transition declared on this
         resource (the vendor's transitions are bound to vendor actions
         and cannot be driven from here).
-        """
-        accept []
-        require_atomic? false
+        """)
 
-        change filter(expr(status == :waiting and deadline_at <= now()))
-        change transition_state(:failed)
-        change set_attribute(:failure_class, :timeout)
-        change set_attribute(:error_code, "deadline_exceeded")
-        change set_attribute(:blocked_on, nil)
-        change set_attribute(:lease_expires_at, nil)
+        accept([])
+        require_atomic?(false)
+
+        change(filter(expr(status == :waiting and deadline_at <= now())))
+        change(transition_state(:failed))
+        change(set_attribute(:failure_class, :timeout))
+        change(set_attribute(:error_code, "deadline_exceeded"))
+        change(set_attribute(:blocked_on, nil))
+        change(set_attribute(:lease_expires_at, nil))
       end
     end
 
     effects do
-      action :describe_resource, kind: :read, open_world?: false
-      action :explain_policy, kind: :read, open_world?: false
-      action :actions_catalog, kind: :read, open_world?: false
-      action :runtime_probe, kind: :read, open_world?: false
-      action :context_packet, kind: :read, open_world?: false
+      action(:describe_resource, kind: :read, open_world?: false)
+      action(:explain_policy, kind: :read, open_world?: false)
+      action(:actions_catalog, kind: :read, open_world?: false)
+      action(:runtime_probe, kind: :read, open_world?: false)
+      action(:context_packet, kind: :read, open_world?: false)
     end
 
     oban do
@@ -256,33 +259,33 @@ defmodule Harness.Execution do
         # not have its next job dropped. The claim decides between two jobs and
         # the loser ends :skipped before any model call.
         trigger :step do
-          action :step
-          where expr(needs_step)
-          read_action :read
-          queue :step
-          scheduler_cron "* * * * *"
-          worker_module_name Harness.Execution.Run.AshOban.Worker.Step
-          scheduler_module_name Harness.Execution.Run.AshOban.Scheduler.Step
-          max_attempts 3
-          worker_opts unique: [period: :infinity, states: [:available, :scheduled, :retryable]]
-          actor_persister :none
-          default_actor Harness.Execution.Identity.owner_actor()
+          action(:step)
+          where(expr(needs_step))
+          read_action(:read)
+          queue(:step)
+          scheduler_cron("* * * * *")
+          worker_module_name(Harness.Execution.Run.AshOban.Worker.Step)
+          scheduler_module_name(Harness.Execution.Run.AshOban.Scheduler.Step)
+          max_attempts(3)
+          worker_opts(unique: [period: :infinity, states: [:available, :scheduled, :retryable]])
+          actor_persister(:none)
+          default_actor(Harness.Execution.Identity.owner_actor())
         end
 
         # The sweep for a run whose worker died holding its lease; nothing else
         # enqueues it.
         trigger :recover do
-          action :recover
-          where expr(status == :running and lease_expires_at <= now())
-          read_action :read
-          stream_with :full_read
-          queue :recover
-          scheduler_cron "* * * * *"
-          worker_module_name Harness.Execution.Run.AshOban.Worker.Recover
-          scheduler_module_name Harness.Execution.Run.AshOban.Scheduler.Recover
-          max_attempts 5
-          actor_persister :none
-          default_actor Harness.Execution.Identity.owner_actor()
+          action(:recover)
+          where(expr(status == :running and lease_expires_at <= now()))
+          read_action(:read)
+          stream_with(:full_read)
+          queue(:recover)
+          scheduler_cron("* * * * *")
+          worker_module_name(Harness.Execution.Run.AshOban.Worker.Recover)
+          scheduler_module_name(Harness.Execution.Run.AshOban.Scheduler.Recover)
+          max_attempts(5)
+          actor_persister(:none)
+          default_actor(Harness.Execution.Identity.owner_actor())
         end
       end
     end
@@ -315,20 +318,20 @@ defmodule Harness.Execution do
       ]
 
     postgres do
-      table "agent_steps"
-      repo Harness.Repo
+      table("agent_steps")
+      repo(Harness.Repo)
     end
 
     relationships do
       belongs_to :run, Harness.Execution.Run do
-        define_attribute? false
+        define_attribute?(false)
       end
     end
 
     policies do
       policy do
-        description "owners read steps"
-        authorize_if actor_attribute_equals(:roles, ["owner"])
+        description("owners read steps")
+        authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
   end
@@ -352,13 +355,13 @@ defmodule Harness.Execution do
       ]
 
     postgres do
-      table "invocations"
-      repo Harness.Repo
+      table("invocations")
+      repo(Harness.Repo)
     end
 
     relationships do
       belongs_to :run, Harness.Execution.Run do
-        define_attribute? false
+        define_attribute?(false)
       end
     end
 
@@ -367,13 +370,13 @@ defmodule Harness.Execution do
     # update follows). Without it the run waited for the minutely :step sweep:
     # 0-60 s idle per tool call, 37.5% untraced wall time on the s30 l1 run.
     changes do
-      change {AshAgent.Run.Changes.Wake, run: Harness.Execution.Run}, on: [:create, :update]
+      change({AshAgent.Run.Changes.Wake, run: Harness.Execution.Run}, on: [:create, :update])
     end
 
     policies do
       policy do
-        description "owners manage invocations"
-        authorize_if actor_attribute_equals(:roles, ["owner"])
+        description("owners manage invocations")
+        authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
 
@@ -382,37 +385,42 @@ defmodule Harness.Execution do
         # The sweep for a ready row whose job was lost; request and
         # apply_decision enqueue inside their own transactions.
         trigger :execute do
-          action :execute
-          where expr(status == :ready and (is_nil(next_attempt_at) or next_attempt_at <= now()))
-          read_action :read
-          stream_with :full_read
-          queue :execute
-          scheduler_cron "* * * * *"
-          worker_module_name Harness.Execution.Invocation.AshOban.Worker.Execute
-          scheduler_module_name Harness.Execution.Invocation.AshOban.Scheduler.Execute
-          max_attempts 3
-          actor_persister :none
-          default_actor Harness.Execution.Identity.owner_actor()
+          action(:execute)
+          where(expr(status == :ready and (is_nil(next_attempt_at) or next_attempt_at <= now())))
+          read_action(:read)
+          stream_with(:full_read)
+          queue(:execute)
+          scheduler_cron("* * * * *")
+          worker_module_name(Harness.Execution.Invocation.AshOban.Worker.Execute)
+          scheduler_module_name(Harness.Execution.Invocation.AshOban.Scheduler.Execute)
+          max_attempts(3)
+          actor_persister(:none)
+          default_actor(Harness.Execution.Identity.owner_actor())
         end
 
         # The sweep for rows whose lease expired or whose dispatch deadline
         # passed. Not optional: without it a row whose worker died stays
         # executing for good.
         trigger :reconcile do
-          action :reconcile
-          where expr(
-                  (status == :executing and lease_expires_at <= now()) or
-                    (status == :dispatched and deadline_at <= now()) or
-                    (status == :outcome_unknown and is_nil(resolution_requested_at)))
-          read_action :read
-          stream_with :full_read
-          queue :reconcile
-          scheduler_cron "* * * * *"
-          worker_module_name Harness.Execution.Invocation.AshOban.Worker.Reconcile
-          scheduler_module_name Harness.Execution.Invocation.AshOban.Scheduler.Reconcile
-          max_attempts 5
-          actor_persister :none
-          default_actor Harness.Execution.Identity.owner_actor()
+          action(:reconcile)
+
+          where(
+            expr(
+              (status == :executing and lease_expires_at <= now()) or
+                (status == :dispatched and deadline_at <= now()) or
+                (status == :outcome_unknown and is_nil(resolution_requested_at))
+            )
+          )
+
+          read_action(:read)
+          stream_with(:full_read)
+          queue(:reconcile)
+          scheduler_cron("* * * * *")
+          worker_module_name(Harness.Execution.Invocation.AshOban.Worker.Reconcile)
+          scheduler_module_name(Harness.Execution.Invocation.AshOban.Scheduler.Reconcile)
+          max_attempts(5)
+          actor_persister(:none)
+          default_actor(Harness.Execution.Identity.owner_actor())
         end
       end
     end

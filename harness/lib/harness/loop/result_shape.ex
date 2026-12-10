@@ -56,7 +56,8 @@ defmodule Harness.Loop.ResultShape do
   defp unwrap(%{"value" => %{} = value}), do: value
   defp unwrap(%{} = map), do: map
 
-  defp test?(name), do: name |> to_string() |> String.split("__") |> List.last() |> then(&(&1 in @test))
+  defp test?(name),
+    do: name |> to_string() |> String.split("__") |> List.last() |> then(&(&1 in @test))
 
   defp test_failed?(%{"exit_status" => n}) when is_integer(n) and n != 0, do: true
   defp test_failed?(%{"failed" => n}) when is_integer(n) and n > 0, do: true

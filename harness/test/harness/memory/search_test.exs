@@ -35,7 +35,7 @@ defmodule Harness.Memory.SearchTest do
     end
 
     def qv do
-      Enum.map(0..1023, fn i -> if i == 0, do: 1.0, else: if i == 1, do: 0.5, else: 0.0 end)
+      Enum.map(0..1023, fn i -> if i == 0, do: 1.0, else: if(i == 1, do: 0.5, else: 0.0) end)
     end
   end
 
@@ -98,8 +98,7 @@ defmodule Harness.Memory.SearchTest do
   defp ensure_schema do
     Repo.query!("CREATE EXTENSION IF NOT EXISTS vector")
 
-    Repo.query!(
-      "CREATE TABLE IF NOT EXISTS memory_records (
+    Repo.query!("CREATE TABLE IF NOT EXISTS memory_records (
          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
          scope text NOT NULL DEFAULT 'project',
          record_type text NOT NULL,
@@ -113,8 +112,7 @@ defmodule Harness.Memory.SearchTest do
          cited_digest text,
          superseded_by uuid,
          verified_at timestamptz
-       )"
-    )
+       )")
   end
 
   defp table_exists? do
@@ -168,8 +166,8 @@ defmodule Harness.Memory.SearchTest do
 
   defp hit_by_id(hits, id) do
     hits
-    |> Enum.find(&(&1.id == id))
-    || raise "expected #{id} in the hits"
+    |> Enum.find(&(&1.id == id)) ||
+      raise "expected #{id} in the hits"
   end
 
   test "hybrid merge: keyword and vector legs fuse, scope/status/supersede filter, k caps",
@@ -182,8 +180,12 @@ defmodule Harness.Memory.SearchTest do
 
     # Excluded: other scope / rejected / superseded.
     excluded_scope = seed(claim: "workspace alpha delta", scope: "workspace", embedding: unit(0))
-    excluded_rejected = seed(claim: "rejected alpha delta", verification_status: :rejected, embedding: unit(0))
-    excluded_superseded = seed(claim: "superseded alpha delta", superseded_by: r1.id, embedding: unit(0))
+
+    excluded_rejected =
+      seed(claim: "rejected alpha delta", verification_status: :rejected, embedding: unit(0))
+
+    excluded_superseded =
+      seed(claim: "superseded alpha delta", superseded_by: r1.id, embedding: unit(0))
 
     {:ok, hits} = Search.search("alpha delta", 5, "project")
 
@@ -275,14 +277,14 @@ defmodule Harness.Memory.SearchTest do
     r1 = seed(claim: "alpha beta gamma", embedding: unit(0))
     r2 = seed(claim: "delta epsilon zeta", embedding: unit(1))
 
-    Application.put_env(:harness, :memory, [
+    Application.put_env(:harness, :memory,
       rerank: [
         enabled: true,
         url: "http://127.0.0.1:1/v1/rerank",
         model: "fake-reranker",
         adapter: FakeReranker
       ]
-    ])
+    )
 
     {:ok, hits} = Search.search("alpha delta", 5, "project")
 
@@ -298,14 +300,14 @@ defmodule Harness.Memory.SearchTest do
     r1 = seed(claim: "alpha beta gamma", embedding: unit(0))
     r2 = seed(claim: "delta epsilon zeta", embedding: unit(1))
 
-    Application.put_env(:harness, :memory, [
+    Application.put_env(:harness, :memory,
       rerank: [
         enabled: true,
         url: "http://127.0.0.1:1/v1/rerank",
         model: "fake-reranker",
         adapter: FakeRerankerFail
       ]
-    ])
+    )
 
     {:ok, hits} = Search.search("alpha delta", 5, "project")
 
@@ -339,6 +341,7 @@ defmodule Harness.Memory.SearchTest do
     assert hit.record_type == "fact"
     assert hit.source_path == "harness/lib/x.ex"
     assert hit.verification_status == "verified"
+
     assert hit.provenance == %{
              run_id: "11111111-1111-1111-1111-111111111111",
              step_id: "22222222-2222-2222-2222-222222222222"

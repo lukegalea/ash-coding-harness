@@ -29,7 +29,9 @@ defmodule Harness.TelemetryTest do
 
   defp cleanup(trace) do
     on_exit(fn ->
-      Ecto.Adapters.SQL.query!(Harness.Repo, "DELETE FROM telemetry_spans WHERE trace_id = $1", [trace])
+      Ecto.Adapters.SQL.query!(Harness.Repo, "DELETE FROM telemetry_spans WHERE trace_id = $1", [
+        trace
+      ])
     end)
   end
 
@@ -46,7 +48,10 @@ defmodule Harness.TelemetryTest do
 
     :telemetry.execute(
       [:req_llm, :request, :stop],
-      %{duration: System.convert_time_unit(2, :millisecond, :native), system_time: System.system_time()},
+      %{
+        duration: System.convert_time_unit(2, :millisecond, :native),
+        system_time: System.system_time()
+      },
       Map.merge(meta, %{
         finish_reason: :tool_calls,
         usage: usage,
@@ -56,7 +61,9 @@ defmodule Harness.TelemetryTest do
   end
 
   test "trace ids: from a traceparent, else the run's uuid" do
-    assert Telemetry.trace_id(%{traceparent: "00-" <> String.duplicate("a", 32) <> "-0123456789abcdef-01"}) ==
+    assert Telemetry.trace_id(%{
+             traceparent: "00-" <> String.duplicate("a", 32) <> "-0123456789abcdef-01"
+           }) ==
              String.duplicate("a", 32)
 
     id = Ecto.UUID.generate()
@@ -73,25 +80,41 @@ defmodule Harness.TelemetryTest do
     :telemetry.span([:ash_agent, :run, :step], %{run: run, agent_version: nil}, fn ->
       req_llm_call("run:#{run.id}:4", %{input_tokens: 1000, output_tokens: 50, cached_tokens: 800})
 
-      :telemetry.execute([:ash, :domain, :action, :start], %{system_time: System.system_time()}, %{
-        domain: Harness.Domain,
-        resource: Harness.ToolCall,
-        resource_short_name: :tool_call,
-        action: :read_file
-      })
+      :telemetry.execute(
+        [:ash, :domain, :action, :start],
+        %{system_time: System.system_time()},
+        %{
+          domain: Harness.Domain,
+          resource: Harness.ToolCall,
+          resource_short_name: :tool_call,
+          action: :read_file
+        }
+      )
 
       :telemetry.execute(
         [:ash, :domain, :action, :stop],
         %{duration: 1000, system_time: System.system_time()},
-        %{domain: Harness.Domain, resource: Harness.ToolCall, resource_short_name: :tool_call, action: :read_file}
+        %{
+          domain: Harness.Domain,
+          resource: Harness.ToolCall,
+          resource_short_name: :tool_call,
+          action: :read_file
+        }
       )
 
       {{:ok, :completed}, %{run: run, agent_version: nil, result: {:ok, :completed}}}
     end)
 
     # Outside any step, nothing binds a trace: an Ash event is dropped.
-    :telemetry.execute([:ash, :domain, :read, :start], %{system_time: System.system_time()}, %{domain: Harness.Domain})
-    :telemetry.execute([:ash, :domain, :read, :stop], %{duration: 1, system_time: System.system_time()}, %{domain: Harness.Domain})
+    :telemetry.execute([:ash, :domain, :read, :start], %{system_time: System.system_time()}, %{
+      domain: Harness.Domain
+    })
+
+    :telemetry.execute(
+      [:ash, :domain, :read, :stop],
+      %{duration: 1, system_time: System.system_time()},
+      %{domain: Harness.Domain}
+    )
 
     Writer.flush()
     spans = Scorecard.spans(trace)
@@ -118,13 +141,24 @@ defmodule Harness.TelemetryTest do
     cleanup(Telemetry.trace_id(run))
 
     {:ok, row} =
-      Ash.create(Harness.ModelCall, %{caller: caller, model: "m", input: []}, action: :open, actor: @owner)
+      Ash.create(Harness.ModelCall, %{caller: caller, model: "m", input: []},
+        action: :open,
+        actor: @owner
+      )
 
     on_exit(fn ->
-      Ecto.Adapters.SQL.query!(Harness.Repo, "DELETE FROM model_calls WHERE id = $1", [Ecto.UUID.dump!(row.id)])
+      Ecto.Adapters.SQL.query!(Harness.Repo, "DELETE FROM model_calls WHERE id = $1", [
+        Ecto.UUID.dump!(row.id)
+      ])
     end)
 
-    req_llm_call(caller, %{input_tokens: 500, output_tokens: 20, cached_tokens: 400, reasoning_tokens: 7})
+    req_llm_call(caller, %{
+      input_tokens: 500,
+      output_tokens: 20,
+      cached_tokens: 400,
+      reasoning_tokens: 7
+    })
+
     Writer.flush()
 
     {:ok, row} = Ash.get(Harness.ModelCall, row.id, actor: @owner)
@@ -137,13 +171,21 @@ defmodule Harness.TelemetryTest do
   end
 
   test "the scorecard: cache hits, growth, repeats, reads before edit, untraced time" do
-    s = fn name, a, b, attrs -> %{name: name, start_us: a, end_us: b, status: :ok, attributes: attrs} end
+    s = fn name, a, b, attrs ->
+      %{name: name, start_us: a, end_us: b, status: :ok, attributes: attrs}
+    end
 
     spans = [
       s.("invoke_agent x", 0, 400, %{}),
-      s.("chat m", 10, 300, %{"gen_ai.usage.input_tokens" => 100, "gen_ai.usage.cache_read.input_tokens" => 0}),
+      s.("chat m", 10, 300, %{
+        "gen_ai.usage.input_tokens" => 100,
+        "gen_ai.usage.cache_read.input_tokens" => 0
+      }),
       s.("invoke_agent x", 600, 1000, %{}),
-      s.("chat m", 610, 900, %{"gen_ai.usage.input_tokens" => 300, "gen_ai.usage.cache_read.input_tokens" => 270})
+      s.("chat m", 610, 900, %{
+        "gen_ai.usage.input_tokens" => 300,
+        "gen_ai.usage.cache_read.input_tokens" => 270
+      })
     ]
 
     calls = [

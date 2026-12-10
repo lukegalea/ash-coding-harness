@@ -10,11 +10,19 @@ defmodule Harness.GitignoreTest do
   @project Path.expand("../..", __DIR__)
 
   test "the ExUnit tmp root is ignored by git" do
-    case System.cmd("git", ["check-ignore", "-q", "tmp/Some.Module/some-test/f.exs"], cd: @project, stderr_to_stdout: true) do
-      {_, 0} -> :ok
+    case System.cmd("git", ["check-ignore", "-q", "tmp/Some.Module/some-test/f.exs"],
+           cd: @project,
+           stderr_to_stdout: true
+         ) do
+      {_, 0} ->
+        :ok
+
       # 128: not a git checkout (a tarball); nothing to check
-      {_, 128} -> :ok
-      {out, code} -> flunk("harness/tmp is not git-ignored (git check-ignore exit #{code}): #{out}")
+      {_, 128} ->
+        :ok
+
+      {out, code} ->
+        flunk("harness/tmp is not git-ignored (git check-ignore exit #{code}): #{out}")
     end
   end
 end

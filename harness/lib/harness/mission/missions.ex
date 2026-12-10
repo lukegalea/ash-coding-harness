@@ -25,7 +25,8 @@ defmodule Harness.Mission.Missions do
   (the agent key, default `"coder"`), `:actor` (default the owner), and any
   envelope or scope attribute to override (`:max_tool_calls`, ...).
   """
-  @spec define_and_approve(String.t(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
+  @spec define_and_approve(String.t(), keyword()) ::
+          {:ok, Ash.Resource.record()} | {:error, term()}
   def define_and_approve(key, opts \\ []) do
     actor = Keyword.get(opts, :actor, Identity.owner_actor())
     agent = Keyword.get(opts, :agent, "coder")
@@ -48,7 +49,8 @@ defmodule Harness.Mission.Missions do
   so the done-condition can tell which journeys the change touches. If it cannot be
   written the run still starts, and its touched journeys are unknown (a person decides).
   """
-  @spec start(Ash.Resource.record(), map(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
+  @spec start(Ash.Resource.record(), map(), keyword()) ::
+          {:ok, Ash.Resource.record()} | {:error, term()}
   def start(mission, attrs \\ %{}, opts \\ []) do
     record_before(attrs)
 

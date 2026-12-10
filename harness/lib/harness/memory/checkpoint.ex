@@ -78,10 +78,12 @@ defmodule Harness.Memory.Checkpoint do
               {:error, reason} -> {:error, reason}
             end
 
-          {:error, reason} -> {:error, reason}
+          {:error, reason} ->
+            {:error, reason}
         end
 
-      {:error, reason} -> {:error, reason}
+      {:error, reason} ->
+        {:error, reason}
     end
   catch
     # Erlang raw errors (e.g. {:badmap, _}) are not exception structs;
@@ -117,7 +119,7 @@ defmodule Harness.Memory.Checkpoint do
            Step
            |> Ash.Query.new()
            |> Ash.Query.filter(run_id == ^run.id)
-           |> Ash.Query.sort([seq: :asc]),
+           |> Ash.Query.sort(seq: :asc),
            authorize?: false
          ) do
       {:ok, steps} -> {:ok, steps}
@@ -217,7 +219,9 @@ defmodule Harness.Memory.Checkpoint do
     |> textify()
   end
 
-  @edit_tools MapSet.new(~w(ash_edit edit write write_file apply_patch patch create_file str_replace_editors))
+  @edit_tools MapSet.new(
+                ~w(ash_edit edit write write_file apply_patch patch create_file str_replace_editors)
+              )
   @test_tools MapSet.new(~w(run_tests mix_test mix_test_async test))
 
   defp changes_of(digest) do
@@ -285,7 +289,9 @@ defmodule Harness.Memory.Checkpoint do
 
     case status_of(run) do
       "failed" ->
-        ["run failed: " <> (run.error_code || text_of(run.failure_class) || "unclassified")] ++ list
+        ["run failed: " <> (run.error_code || text_of(run.failure_class) || "unclassified")] ++
+          list
+
       status when status in ~w(blocked waiting) ->
         ["run blocked: " <> (text_of(run.blocked_on) || "unrecorded dependency")] ++ list
 
@@ -302,9 +308,15 @@ defmodule Harness.Memory.Checkpoint do
 
   defp next_action_of(run) do
     case status_of(run) do
-      "completed" -> "none (run completed)"
-      "failed" -> "investigate: " <> (run.error_code || run.failure_class || "run failure")
-      "cancelled" -> "none (run cancelled)"
+      "completed" ->
+        "none (run completed)"
+
+      "failed" ->
+        "investigate: " <> (run.error_code || run.failure_class || "run failure")
+
+      "cancelled" ->
+        "none (run cancelled)"
+
       status when status in ~w(blocked waiting) ->
         "resume: " <> (text_of(run.blocked_on) || "blocked dependency")
 
@@ -335,7 +347,9 @@ defmodule Harness.Memory.Checkpoint do
       journal = Enum.join(Extractor.journal_lines(run, steps), "\n")
 
       case ChatAssist.json(assist_system(), assist_user(journal, fields)) do
-        {:ok, body} -> merge_assist(fields, body)
+        {:ok, body} ->
+          merge_assist(fields, body)
+
         {:error, reason} ->
           Logger.warning("memory: checkpoint assist failed: #{inspect(reason)}")
           fields
@@ -348,7 +362,10 @@ defmodule Harness.Memory.Checkpoint do
   defp needs_assist?(fields, steps) do
     is_nil(fields.goal) or
       is_nil(fields.acceptance) or
-      (Enum.all?([fields.changes, fields.tests_run, fields.failed_hypotheses, fields.open_uncertainties], &Enum.empty?/1) and steps != [])
+      (Enum.all?(
+         [fields.changes, fields.tests_run, fields.failed_hypotheses, fields.open_uncertainties],
+         &Enum.empty?/1
+       ) and steps != [])
   end
 
   defp assist_system do
@@ -436,6 +453,9 @@ defmodule Harness.Memory.Checkpoint do
   defp value(term), do: inspect(term)
 
   defp join([]), do: "none"
-  defp join(list) when is_list(list), do: Enum.map(list, &textify/1) |> Enum.take(10) |> Enum.join("; ")
+
+  defp join(list) when is_list(list),
+    do: Enum.map(list, &textify/1) |> Enum.take(10) |> Enum.join("; ")
+
   defp join(term), do: textify(term)
 end

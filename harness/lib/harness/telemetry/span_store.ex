@@ -13,6 +13,6 @@ defmodule Harness.Telemetry.SpanStore do
   use Ash.Domain
 
   resources do
-    resource Harness.Telemetry.Span
+    resource(Harness.Telemetry.Span)
   end
 end

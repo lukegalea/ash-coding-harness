@@ -5,7 +5,9 @@ defmodule Harness.Loop.RuntimeLoopTest do
   """
   use ExUnit.Case, async: true
 
-  defp call(id, name, args), do: %{id: id, function: %{name: name, arguments: Jason.encode!(args)}}
+  defp call(id, name, args),
+    do: %{id: id, function: %{name: name, arguments: Jason.encode!(args)}}
+
   defp assistant(c), do: %{role: :assistant, content: [], tool_calls: [c]}
   defp result(id, text), do: %{role: :tool, tool_call_id: id, content: [%{text: text}]}
 
@@ -27,7 +29,9 @@ defmodule Harness.Loop.RuntimeLoopTest do
 
   test "five identical calls fail the run with the guard's code" do
     msgs = history(List.duplicate({"read", %{"path" => "a"}, @ok}, 5))
-    assert {:fail, :permanent, "loop_repeat", _reason} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+
+    assert {:fail, :permanent, "loop_repeat", _reason} =
+             Harness.AgentRuntime.prepare_messages(nil, msgs)
   end
 
   test "edit, then the same test five times over, is not a repeat" do
@@ -44,7 +48,9 @@ defmodule Harness.Loop.RuntimeLoopTest do
 
   test "this host's read tools count as reads" do
     msgs = history(for i <- 1..40, do: {"ash_describe", %{"name" => "r#{i}"}, @ok})
-    assert {:fail, :permanent, "no_progress_reading", _reason} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+
+    assert {:fail, :permanent, "no_progress_reading", _reason} =
+             Harness.AgentRuntime.prepare_messages(nil, msgs)
   end
 
   # The package fails closed: a guard or a callback that raises stops the run before the

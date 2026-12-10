@@ -84,7 +84,10 @@ defmodule Harness.Memory.StalenessTest do
   end
 
   test "a digest set without a source_path: nothing to track, not stale", %{dir: _dir} do
-    record = %{cited_digest: Base.encode16(:crypto.hash(:sha256, "x"), case: :lower), source_path: nil}
+    record = %{
+      cited_digest: Base.encode16(:crypto.hash(:sha256, "x"), case: :lower),
+      source_path: nil
+    }
 
     assert Staleness.stale?(record) == false
   end

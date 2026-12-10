@@ -22,12 +22,17 @@ defmodule Harness.Mission.CatalogueTest do
       File.write!(Path.join(dir, "checks/other.exs"), "")
 
       assert Catalogue.check_path(dir, "f1-x", %{check: nil}) == Path.join(dir, "checks/f1.exs")
-      assert Catalogue.check_path(dir, "f1-x", %{check: "checks/other.exs"}) == Path.join(dir, "checks/other.exs")
+
+      assert Catalogue.check_path(dir, "f1-x", %{check: "checks/other.exs"}) ==
+               Path.join(dir, "checks/other.exs")
+
       assert Catalogue.check_path(dir, "f1-x", %{check: "suite"}) == nil
       assert Catalogue.check_path(dir, "r2-y", %{check: nil}) == nil
     end
 
-    test "a code ticket with no script and no check: suite is undeclared; nothing else is", %{tmp_dir: dir} do
+    test "a code ticket with no script and no check: suite is undeclared; nothing else is", %{
+      tmp_dir: dir
+    } do
       File.mkdir_p!(Path.join(dir, "checks"))
       File.write!(Path.join(dir, "checks/f1.exs"), "")
 
@@ -111,7 +116,11 @@ defmodule Harness.Mission.CatalogueTest do
     {:ok, item} = Catalogue.item("m1-ash-bench/l1-daemon-port-range")
 
     assert [
-             %{"observe" => [%{"type" => "locator", "expected" => ["Harness.Daemons.Pool", "4100"]}]},
+             %{
+               "observe" => [
+                 %{"type" => "locator", "expected" => ["Harness.Daemons.Pool", "4100"]}
+               ]
+             },
              %{"observe" => [%{"type" => "footprint", "max_files" => 0}]}
            ] = item.criteria
 
@@ -134,7 +143,10 @@ defmodule Harness.Mission.CatalogueTest do
     git = "git -c user.email=t@example.invalid -c user.name=t"
 
     {_, 0} =
-      System.cmd("/bin/sh", ["-c", "cd '#{dir}' && git init -q && #{git} add -A && #{git} commit -qm init"])
+      System.cmd("/bin/sh", [
+        "-c",
+        "cd '#{dir}' && git init -q && #{git} add -A && #{git} commit -qm init"
+      ])
 
     File.write!(Path.join(dir, "lib/a.ex"), "a2\n")
     File.rm!(Path.join(dir, "lib/b.ex"))

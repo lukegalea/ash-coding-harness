@@ -58,7 +58,7 @@ defmodule Harness.Tools.Daemon do
     provided = Map.keys(args)
 
     missing = required -- provided
-    unexpected = provided -- required -- optional
+    unexpected = provided -- (required -- optional)
 
     cond do
       missing != [] -> {:error, {:missing_arguments, missing}}

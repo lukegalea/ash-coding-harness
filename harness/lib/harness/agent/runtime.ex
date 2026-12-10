@@ -63,7 +63,8 @@ defmodule Harness.AgentRuntime do
   @impl true
   def prepare_messages(_run, messages) do
     AshAgent.Loop.prepare_messages(messages,
-      context_window: Application.get_env(:harness, :loop, [])[:context_window] || @context_window,
+      context_window:
+        Application.get_env(:harness, :loop, [])[:context_window] || @context_window,
       guards: [tools: @loop_tools, failed?: &Harness.Loop.ResultShape.failed?/2]
     )
   end

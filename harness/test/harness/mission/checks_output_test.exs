@@ -70,12 +70,19 @@ defmodule Harness.Mission.ChecksOutputTest do
     # for the 4,000-byte cut to start `offset` bytes into `char`.
     defp raw(dir, source) do
       File.write!(Path.join(dir, "harness/raw.exs"), source)
-      {out, 0} = System.cmd("mix", ["run", "raw.exs"], cd: Path.join(dir, "harness"), stderr_to_stdout: true)
+
+      {out, 0} =
+        System.cmd("mix", ["run", "raw.exs"],
+          cd: Path.join(dir, "harness"),
+          stderr_to_stdout: true
+        )
+
       out
     end
 
     defp source(char, filler),
-      do: ~s|IO.write(String.duplicate("a", 100) <> "#{char}" <> String.duplicate("z", #{filler}))\n|
+      do:
+        ~s|IO.write(String.duplicate("a", 100) <> "#{char}" <> String.duplicate("z", #{filler}))\n|
 
     defp calibrated(dir, char, offset) do
       # The first `mix run` in a fresh project prints a one-off line while it sets up its
@@ -89,7 +96,9 @@ defmodule Harness.Mission.ChecksOutputTest do
     end
 
     for {char, width} <- [{"é", 2}, {"└", 3}, {"😀", 4}], offset <- 1..(width - 1) do
-      test "a probe whose output is cut #{offset} byte(s) into a #{width}-byte character", %{tmp_dir: dir} do
+      test "a probe whose output is cut #{offset} byte(s) into a #{width}-byte character", %{
+        tmp_dir: dir
+      } do
         char = unquote(char)
         width = unquote(width)
         offset = unquote(offset)
@@ -110,7 +119,11 @@ defmodule Harness.Mission.ChecksOutputTest do
 
     test "output that is invalid UTF-8 and holds a NUL is made storable", %{tmp_dir: dir} do
       assert [check] =
-               probe(dir, "bad_bytes", ~S|IO.binwrite(:stdio, <<"before ", 0x94, 0xFF, 0, " after">>)| <> "\n")
+               probe(
+                 dir,
+                 "bad_bytes",
+                 ~S|IO.binwrite(:stdio, <<"before ", 0x94, 0xFF, 0, " after">>)| <> "\n"
+               )
 
       assert String.valid?(check["output"])
       refute String.contains?(check["output"], <<0>>)

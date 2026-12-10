@@ -54,7 +54,8 @@ defmodule Harness.Dev.Acceptance do
 
   def do_watch(run, deadline, extra_terminal \\ [])
 
-  def do_watch(%{status: status} = run, _deadline, _extra) when status in [:completed, :failed, :cancelled] do
+  def do_watch(%{status: status} = run, _deadline, _extra)
+      when status in [:completed, :failed, :cancelled] do
     run
   end
 

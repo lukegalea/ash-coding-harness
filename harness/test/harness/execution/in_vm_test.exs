@@ -30,7 +30,10 @@ defmodule Harness.Execution.InVmTest do
   end
 
   test "workspace read failures surface as tool errors, not raises", %{root: root} do
-    assert match?({:error, {:read_file, _}}, InVm.execute(root, "read_file", %{"path" => "nope.txt"}))
+    assert match?(
+             {:error, {:read_file, _}},
+             InVm.execute(root, "read_file", %{"path" => "nope.txt"})
+           )
 
     assert {:error, {:read_file, :outside_workspace}} ==
              InVm.execute(root, "read_file", %{"path" => "../../../etc/passwd"})

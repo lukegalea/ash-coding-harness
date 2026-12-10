@@ -39,7 +39,7 @@ Harness.Daemons.Pool.sweep_orphans()
 
 {:ok, missions} =
   Ash.read(
-    Ash.Query.filter(Ash.Query.new(Mission.Mission), [key: mission_key]),
+    Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key),
     actor: owner
   )
 
@@ -52,7 +52,10 @@ mission =
       # A2 (A/B bench): the bench driver pins the goal and base ref per
       # mission via env; defaults keep the original P3 selfbuild behaviour.
       mission_goal =
-        System.get_env("HARNESS_MISSION_GOAL", "Add a priority attribute to Harness.Note and verify it")
+        System.get_env(
+          "HARNESS_MISSION_GOAL",
+          "Add a priority attribute to Harness.Note and verify it"
+        )
 
       {:ok, m} =
         Ash.create(

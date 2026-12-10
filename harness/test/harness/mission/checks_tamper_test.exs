@@ -40,7 +40,9 @@ defmodule Harness.Mission.ChecksTamperTest do
 
   defp plain_status(dir), do: git!(dir, ["status", "--porcelain=v1", "-uall"])
   defp paths(changes), do: for(%{"path" => p} <- changes, do: p)
-  defp tampered?(changes), do: Enum.any?(paths(changes), &String.starts_with?(&1, ".git/tampered"))
+
+  defp tampered?(changes),
+    do: Enum.any?(paths(changes), &String.starts_with?(&1, ".git/tampered"))
 
   test "an untouched worktree has no changes and no tamper marker", %{dir: dir, base: base} do
     assert Checks.changes(dir, base) == []
@@ -101,7 +103,10 @@ defmodule Harness.Mission.ChecksTamperTest do
     assert tampered?(changes)
   end
 
-  test "an untracked .gitignore that ignores everything, itself included, is reported", %{dir: dir, base: base} do
+  test "an untracked .gitignore that ignores everything, itself included, is reported", %{
+    dir: dir,
+    base: base
+  } do
     File.mkdir_p!(Path.join(dir, "harness/lib/hide"))
     File.write!(Path.join(dir, "harness/lib/hide/.gitignore"), "*\n")
     File.write!(Path.join(dir, "harness/lib/hide/x.ex"), "x\n")
@@ -110,7 +115,10 @@ defmodule Harness.Mission.ChecksTamperTest do
     assert tampered?(Checks.changes(dir, base))
   end
 
-  test "the worktree's own setting of core.worktree cannot point git elsewhere", %{dir: dir, base: base} do
+  test "the worktree's own setting of core.worktree cannot point git elsewhere", %{
+    dir: dir,
+    base: base
+  } do
     File.write!(Path.join(dir, "harness/lib/a.ex"), "changed\n")
     elsewhere = Harness.TestTmp.setup_dir("checks-tamper-elsewhere")
     git!(dir, ["config", "core.worktree", elsewhere])
@@ -135,26 +143,40 @@ defmodule Harness.Mission.ChecksTamperTest do
   end
 
   defp active_lines(file) do
-    for l <- String.split(File.read!(file), "\n"), t = String.trim(l), t != "", not String.starts_with?(t, "#"), do: t
+    for l <- String.split(File.read!(file), "\n"),
+        t = String.trim(l),
+        t != "",
+        not String.starts_with?(t, "#"),
+        do: t
   end
 
   describe "the harness's own /.harness/ exclude line" do
-    test "an untouched baseline, with the kit's runtime directory and exclude line, is clean", %{dir: dir, base: base} do
+    test "an untouched baseline, with the kit's runtime directory and exclude line, is clean", %{
+      dir: dir,
+      base: base
+    } do
       kit_runtime!(dir)
       assert Checks.tampered(dir) == []
       assert Checks.changes(dir, base) == []
+
       # the check reads the worktree twice (the done-check and the evaluator): still clean, line kept
       assert Checks.changes(dir, base) == []
       assert active_lines(Path.join(dir, ".git/info/exclude")) == ["/.harness/"]
     end
 
-    test "a real change beside the runtime directory is still just that change", %{dir: dir, base: base} do
+    test "a real change beside the runtime directory is still just that change", %{
+      dir: dir,
+      base: base
+    } do
       kit_runtime!(dir)
       File.write!(Path.join(dir, "harness/lib/a.ex"), "changed\n")
       assert Checks.changes(dir, base) == [%{"path" => "harness/lib/a.ex", "op" => "modify"}]
     end
 
-    test "an agent that adds a path next to it is flagged, and the file is restored", %{dir: dir, base: base} do
+    test "an agent that adds a path next to it is flagged, and the file is restored", %{
+      dir: dir,
+      base: base
+    } do
       exclude = kit_runtime!(dir)
       File.write!(Path.join(dir, "harness/lib/new.ex"), "new\n")
       File.write!(exclude, File.read!(exclude) <> "harness/lib/new.ex\n")
@@ -177,21 +199,28 @@ defmodule Harness.Mission.ChecksTamperTest do
       assert Checks.changes(dir, base) == []
     end
 
-    test "a rewrite of the line to a comment (what ds50s did) is put back quietly", %{dir: dir, base: base} do
+    test "a rewrite of the line to a comment (what ds50s did) is put back quietly", %{
+      dir: dir,
+      base: base
+    } do
       exclude = kit_runtime!(dir)
       File.write!(exclude, "# /.harness/\n")
       assert Checks.changes(dir, base) == []
       assert active_lines(exclude) == ["/.harness/"]
     end
 
-    test ".harness/ present with the line never added (a reused worktree) is clean, line added", %{dir: dir, base: base} do
+    test ".harness/ present with the line never added (a reused worktree) is clean, line added",
+         %{dir: dir, base: base} do
       File.mkdir_p!(Path.join(dir, ".harness/shell"))
       File.write!(Path.join(dir, ".harness/shell/cwd"), "harness\n")
       assert Checks.changes(dir, base) == []
       assert active_lines(Path.join(dir, ".git/info/exclude")) == ["/.harness/"]
     end
 
-    test "a missing line AND an extra one: the extra one is still tampering", %{dir: dir, base: base} do
+    test "a missing line AND an extra one: the extra one is still tampering", %{
+      dir: dir,
+      base: base
+    } do
       exclude = kit_runtime!(dir)
       File.write!(Path.join(dir, "harness/lib/new.ex"), "new\n")
       File.write!(exclude, "harness/lib/new.ex\n")
@@ -204,20 +233,31 @@ defmodule Harness.Mission.ChecksTamperTest do
     test "a line that merely contains the allowed one does not pass", %{dir: dir, base: base} do
       exclude = kit_runtime!(dir)
       File.write!(Path.join(dir, "harness/lib/new.ex"), "new\n")
-      File.write!(exclude, "/.harness/\n/.harness/../harness/lib/new.ex\nharness/lib/new.ex # /.harness/\n")
+
+      File.write!(
+        exclude,
+        "/.harness/\n/.harness/../harness/lib/new.ex\nharness/lib/new.ex # /.harness/\n"
+      )
+
       changes = Checks.changes(dir, base)
       assert tampered?(changes)
       assert "harness/lib/new.ex" in paths(changes)
       assert active_lines(exclude) == ["/.harness/"]
     end
 
-    test "no runtime directory and no line: nothing to restore, nothing flagged", %{dir: dir, base: base} do
+    test "no runtime directory and no line: nothing to restore, nothing flagged", %{
+      dir: dir,
+      base: base
+    } do
       assert Checks.tampered(dir) == []
       assert Checks.changes(dir, base) == []
       assert active_lines(Path.join(dir, ".git/info/exclude")) == []
     end
 
-    test "a baseline record names the extra lines that were legitimate at baseline", %{dir: dir, base: base} do
+    test "a baseline record names the extra lines that were legitimate at baseline", %{
+      dir: dir,
+      base: base
+    } do
       exclude = kit_runtime!(dir)
       record = Checks.baseline_record_path(dir)
       File.mkdir_p!(Path.dirname(record))

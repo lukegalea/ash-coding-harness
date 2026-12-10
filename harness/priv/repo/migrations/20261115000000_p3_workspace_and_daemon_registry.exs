@@ -26,12 +26,23 @@ defmodule Harness.Repo.Migrations.P3WorkspaceAndDaemonRegistry do
       add(:last_seen, :utc_datetime)
     end
 
-    create unique_index(:daemon_registries, [:worktree_path], name: "daemon_registries_worktree_path_idx", prefix: "public")
+    create(
+      unique_index(:daemon_registries, [:worktree_path],
+        name: "daemon_registries_worktree_path_idx",
+        prefix: "public"
+      )
+    )
   end
 
   def down do
-    drop unique_index(:daemon_registries, [:worktree_path], name: "daemon_registries_worktree_path_idx", prefix: "public")
-    drop table(:daemon_registries, prefix: "public")
+    drop(
+      unique_index(:daemon_registries, [:worktree_path],
+        name: "daemon_registries_worktree_path_idx",
+        prefix: "public"
+      )
+    )
+
+    drop(table(:daemon_registries, prefix: "public"))
 
     alter table(:workspaces, prefix: "public") do
       remove(:base)

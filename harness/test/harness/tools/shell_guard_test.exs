@@ -88,7 +88,9 @@ defmodule Harness.Tools.ShellGuardTest do
   end
 
   describe "refused" do
-    test "an absolute path outside the workspace, with a message that names the rule", %{root: root} do
+    test "an absolute path outside the workspace, with a message that names the rule", %{
+      root: root
+    } do
       assert {true, message} = refused?(root, "cat /etc/hostname")
       assert message =~ "outside the workspace"
       assert message =~ "relative"
@@ -148,8 +150,12 @@ defmodule Harness.Tools.ShellGuardTest do
   end
 
   describe "through the kit" do
-    test "an allowed command runs; a refused one is a tool error that names the rule", %{root: root} do
-      assert {:ok, %{exit_status: 0, output: output}} = Kit.execute(root, "shell", %{"command" => "ls lib"})
+    test "an allowed command runs; a refused one is a tool error that names the rule", %{
+      root: root
+    } do
+      assert {:ok, %{exit_status: 0, output: output}} =
+               Kit.execute(root, "shell", %{"command" => "ls lib"})
+
       assert output =~ "x.ex"
 
       assert {:error, {:not_allowed, message}} =

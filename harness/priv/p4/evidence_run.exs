@@ -26,7 +26,7 @@ mission_key = System.get_env("HARNESS_MISSION_KEY", "p4-dogfood")
 
 {:ok, missions} =
   Ash.read(
-    Ash.Query.filter(Ash.Query.new(Harness.Mission.Mission), [key: mission_key]),
+    Ash.Query.filter(Ash.Query.new(Harness.Mission.Mission), key: mission_key),
     actor: owner
   )
 
@@ -41,7 +41,8 @@ end
   Ash.read(
     Ash.Query.filter(
       Ash.Query.new(Harness.Mission.Workspace),
-      [mission_id: mission.id, status: "ready"]
+      mission_id: mission.id,
+      status: "ready"
     ),
     actor: owner
   )
@@ -61,7 +62,7 @@ has_zero_exit? = fn run_id ->
          Step
          |> Ash.Query.new()
          |> Ash.Query.filter(run_id: run_id)
-         |> Ash.Query.sort([seq: :asc]),
+         |> Ash.Query.sort(seq: :asc),
          authorize?: false
        ) do
     {:ok, steps} ->
@@ -76,7 +77,7 @@ end
 
 existing =
   case Ash.read(
-         Ash.Query.filter(Ash.Query.new(Run), [run_key: run_key]),
+         Ash.Query.filter(Ash.Query.new(Run), run_key: run_key),
          actor: owner
        ) do
     {:ok, [run | _]} ->
@@ -93,28 +94,36 @@ run =
       run_key =
         Stream.iterate(run_key, fn key ->
           base = String.split(key, "-") |> Enum.drop_right(1) |> Enum.join("-")
-          n = key |> String.split("-") |> List.last() |> Integer.parse() |> case do
-            {n, _} -> n
-            :error -> 1
-          end
+
+          n =
+            key
+            |> String.split("-")
+            |> List.last()
+            |> Integer.parse()
+            |> case do
+              {n, _} -> n
+              :error -> 1
+            end
 
           base <> "-" <> to_string(n + 1)
         end)
         |> Enum.find(fn key ->
           case Ash.read(
-                 Ash.Query.filter(Ash.Query.new(Run), [run_key: key]),
+                 Ash.Query.filter(Ash.Query.new(Run), run_key: key),
                  actor: owner
                ) do
             {:ok, []} -> true
             _ -> false
           end
-        end) || (raise "no free evidence run key")
+        end) || raise "no free evidence run key"
 
       IO.puts("Using evidence run key #{run_key}")
+
       attrs = %{
         agent: "coder",
         run_key: run_key,
-        input: "Run the harness test suite with the run_tests tool (it lives in the harness directory of your worktree) and report the result. Do not edit any file.",
+        input:
+          "Run the harness test suite with the run_tests tool (it lives in the harness directory of your worktree) and report the result. Do not edit any file.",
         subject_type: "Harness.Mission.Workspace",
         subject_id: workspace.id
       }

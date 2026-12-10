@@ -7,7 +7,11 @@ defmodule Harness.Mission.JourneysTest do
 
   alias Harness.Mission.Journeys
 
-  @journey %{module: __MODULE__, ir: %{"id" => "synthetic", "locales" => ["en"]}, hash: "SYNTHETIC"}
+  @journey %{
+    module: __MODULE__,
+    ir: %{"id" => "synthetic", "locales" => ["en"]},
+    hash: "SYNTHETIC"
+  }
 
   setup do
     previous = Application.get_env(:harness, Journeys)
@@ -87,7 +91,9 @@ defmodule Harness.Mission.JourneysTest do
               "journeys" => [
                 %{
                   "id" => "synthetic",
-                  "reasons" => [%{"symbol" => "action:SYNTHETIC", "change" => "changed", "via" => []}]
+                  "reasons" => [
+                    %{"symbol" => "action:SYNTHETIC", "change" => "changed", "via" => []}
+                  ]
                 }
               ]
             })
@@ -99,7 +105,14 @@ defmodule Harness.Mission.JourneysTest do
           {:ok, 0, " M lib/synthetic.ex\n"}
       end)
 
-      assert [%{"id" => "journeys/synthetic", "journey" => "synthetic", "verdict" => "insufficient", "reasons" => [reason]}] =
+      assert [
+               %{
+                 "id" => "journeys/synthetic",
+                 "journey" => "synthetic",
+                 "verdict" => "insufficient",
+                 "reasons" => [reason]
+               }
+             ] =
                Journeys.entries([], wt)
 
       assert reason =~ "en: unapproved"
@@ -108,7 +121,10 @@ defmodule Harness.Mission.JourneysTest do
     test "a touched query that fails is unknown, never an empty list", %{worktree: wt} do
       File.mkdir_p!(Path.dirname(Journeys.before_path(wt)))
       File.write!(Journeys.before_path(wt), "{}")
-      configure({:ok, %{"synthetic" => @journey}}, fn _cwd, _command -> {:ok, 1, "SYNTHETIC failure"} end)
+
+      configure({:ok, %{"synthetic" => @journey}}, fn _cwd, _command ->
+        {:ok, 1, "SYNTHETIC failure"}
+      end)
 
       assert {:error, reason} = Journeys.touched(wt)
       assert reason =~ "exited 1: SYNTHETIC failure"

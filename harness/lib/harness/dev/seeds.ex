@@ -118,7 +118,8 @@ defmodule Harness.Dev.Seeds do
         Ash.read(
           Ash.Query.filter(
             Ash.Query.new(Execution.AgentVersion),
-            [key: key, status: :published]
+            key: key,
+            status: :published
           ),
           actor: owner
         )

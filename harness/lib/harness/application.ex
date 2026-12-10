@@ -5,7 +5,7 @@ defmodule Harness.Application do
   Ash (Repo) for the data plane, Oban for the job plane the `AshAgent.Run`
   and `AshAgent.Invocation` fragments ride on, and Finch for the model
   client (`ReqLLM`). The model serves may live off-machine
-); only the harness process runs here.
+  ); only the harness process runs here.
   """
   use Application
 

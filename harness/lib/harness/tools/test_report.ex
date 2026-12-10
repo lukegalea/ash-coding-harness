@@ -21,8 +21,13 @@ defmodule Harness.Tools.TestReport do
   @max_message_lines 14
   @tail_lines 30
 
-  @type failure :: %{test: String.t(), module: String.t() | nil, file: String.t() | nil,
-                     line: pos_integer() | nil, message: String.t()}
+  @type failure :: %{
+          test: String.t(),
+          module: String.t() | nil,
+          file: String.t() | nil,
+          line: pos_integer() | nil,
+          message: String.t()
+        }
 
   @doc """
   The report map: `passed`, `failed`, `total`, `skipped`, `excluded` (nil
@@ -52,7 +57,10 @@ defmodule Harness.Tools.TestReport do
     else
       report
       |> Map.put(:compile_error, compile_error(lines))
-      |> Map.put(:tail, lines |> Enum.reject(&(&1 == "")) |> Enum.take(-@tail_lines) |> Enum.join("\n"))
+      |> Map.put(
+        :tail,
+        lines |> Enum.reject(&(&1 == "")) |> Enum.take(-@tail_lines) |> Enum.join("\n")
+      )
     end
   end
 

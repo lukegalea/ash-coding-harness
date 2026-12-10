@@ -17,9 +17,15 @@ defmodule Harness.Model.RegistryTest do
   @secret "sk-or-v1-TESTSECRET-0123456789"
 
   setup_all do
-    case Ecto.Adapters.SQL.query(Harness.Repo, "SELECT column_name FROM information_schema.columns WHERE table_name = 'model_calls' AND column_name = 'cost_micro_usd'") do
-      {:ok, %{rows: []}} -> raise "test database not migrated (model_calls.cost_micro_usd missing)"
-      {:ok, _} -> :ok
+    case Ecto.Adapters.SQL.query(
+           Harness.Repo,
+           "SELECT column_name FROM information_schema.columns WHERE table_name = 'model_calls' AND column_name = 'cost_micro_usd'"
+         ) do
+      {:ok, %{rows: []}} ->
+        raise "test database not migrated (model_calls.cost_micro_usd missing)"
+
+      {:ok, _} ->
+        :ok
     end
 
     Telemetry.attach()
@@ -34,7 +40,12 @@ defmodule Harness.Model.RegistryTest do
     on_exit(fn -> Application.put_env(:harness, Registry, previous) end)
   end
 
-  defp cloud_env(extra \\ %{}), do: Map.merge(%{"HARNESS_CLOUD_APPROVED" => "openrouter", "OPENROUTER_API_KEY" => @secret}, extra)
+  defp cloud_env(extra \\ %{}),
+    do:
+      Map.merge(
+        %{"HARNESS_CLOUD_APPROVED" => "openrouter", "OPENROUTER_API_KEY" => @secret},
+        extra
+      )
 
   describe "the entries" do
     test "name their credentials by variable, never by value" do
@@ -47,7 +58,11 @@ defmodule Harness.Model.RegistryTest do
         assert String.match?(entry.api_key_env, ~r/^[A-Z][A-Z0-9_]+$/)
       end
 
-      assert Enum.sort(for {k, %{cloud?: true}} <- entries(), do: k) == ["deepseek-v41-flash", "qwen38-2400b", "sonnet-5-5"]
+      assert Enum.sort(for {k, %{cloud?: true}} <- entries(), do: k) == [
+               "deepseek-v41-flash",
+               "qwen38-2400b",
+               "sonnet-5-5"
+             ]
     end
 
     test "price and context come from llm_db, with the cached price below the input price" do
@@ -62,7 +77,12 @@ defmodule Harness.Model.RegistryTest do
     end
 
     test "an entry's own price overrides the catalogue, and an unknown model has none" do
-      assert Registry.price(%{price: %{input: 1, output: 2}}) == %{input: 1.0, cached_input: 1.0, output: 2.0}
+      assert Registry.price(%{price: %{input: 1, output: 2}}) == %{
+               input: 1.0,
+               cached_input: 1.0,
+               output: 2.0
+             }
+
       assert Registry.price(%{llm_db: {:openrouter, "no/such-model"}}) == nil
       assert Registry.price("not-a-key") == nil
     end
@@ -81,7 +101,12 @@ defmodule Harness.Model.RegistryTest do
       assert sel.base_url =~ ~r{^http://}
       refute sel.cloud?
 
-      sel = Select.from_env!(%{"HARNESS_MODEL_KEY" => "default", "HARNESS_LOCAL_URL" => "http://x:1/v1"}, entries())
+      sel =
+        Select.from_env!(
+          %{"HARNESS_MODEL_KEY" => "default", "HARNESS_LOCAL_URL" => "http://x:1/v1"},
+          entries()
+        )
+
       assert sel.base_url == "http://x:1/v1"
     end
 
@@ -107,7 +132,15 @@ defmodule Harness.Model.RegistryTest do
       assert sel.api_key == @secret
       assert sel.provider_order == nil
 
-      sel = Select.from_env!(Map.merge(cloud_env(), %{"HARNESS_MODEL_KEY" => "sonnet-5-5", "HARNESS_PROVIDER_ORDER" => "A,B"}), entries())
+      sel =
+        Select.from_env!(
+          Map.merge(cloud_env(), %{
+            "HARNESS_MODEL_KEY" => "sonnet-5-5",
+            "HARNESS_PROVIDER_ORDER" => "A,B"
+          }),
+          entries()
+        )
+
       assert sel.provider_order == ["A", "B"]
     end
 
@@ -118,7 +151,11 @@ defmodule Harness.Model.RegistryTest do
     end
 
     test "an unknown key lists the known ones" do
-      error = assert_raise ArgumentError, fn -> Select.from_env!(%{"HARNESS_MODEL_KEY" => "nope"}, entries()) end
+      error =
+        assert_raise ArgumentError, fn ->
+          Select.from_env!(%{"HARNESS_MODEL_KEY" => "nope"}, entries())
+        end
+
       assert error.message =~ "nope"
       assert error.message =~ "sonnet-5-5"
     end
@@ -143,7 +180,10 @@ defmodule Harness.Model.RegistryTest do
   describe "cost" do
     test "list price from usage: uncached input, cached input and output, in micro-dollars" do
       price = %{input: 2.0, cached_input: 0.1, output: 10.0}
-      assert Cost.micro_usd(price, %{input: 1_000_000, cached: 800_000, output: 100_000}) == 1_480_000
+
+      assert Cost.micro_usd(price, %{input: 1_000_000, cached: 800_000, output: 100_000}) ==
+               1_480_000
+
       assert Cost.micro_usd(price, %{input: 1000, cached: 800, output: 100}) == 1480
       # More cached than input is clamped to the input.
       assert Cost.micro_usd(price, %{input: 100, cached: 500, output: 0}) == 10
@@ -170,12 +210,20 @@ defmodule Harness.Model.RegistryTest do
   describe "who served a cloud call" do
     test "reads the model and provider from the response req_llm hands over" do
       meta = %{
-        response_payload: %{id: "gen-1", model: "qwen/qwen3.8-2.4t-a95b", provider_meta: %{"provider" => "Alibaba"}}
+        response_payload: %{
+          id: "gen-1",
+          model: "qwen/qwen3.8-2.4t-a95b",
+          provider_meta: %{"provider" => "Alibaba"}
+        }
       }
 
       assert Served.extract(meta) == %{model: "qwen/qwen3.8-2.4t-a95b", provider: "Alibaba"}
 
-      assert Served.extract(%{response_payload: %{"model" => "m", "provider" => "P"}}) == %{model: "m", provider: "P"}
+      assert Served.extract(%{response_payload: %{"model" => "m", "provider" => "P"}}) == %{
+               model: "m",
+               provider: "P"
+             }
+
       assert Served.extract(%{provider_meta: %{provider: "DeepInfra"}}).provider == "DeepInfra"
     end
 
@@ -186,10 +234,14 @@ defmodule Harness.Model.RegistryTest do
     end
 
     test "the cloud fingerprint is the key, the served model and the provider; unreported stays unreported" do
-      assert Served.fingerprint("sonnet-5-5", %{model: "anthropic/claude-sonnet-5.5", provider: "Anthropic"}) ==
+      assert Served.fingerprint("sonnet-5-5", %{
+               model: "anthropic/claude-sonnet-5.5",
+               provider: "Anthropic"
+             }) ==
                "or1:sonnet-5-5:anthropic/claude-sonnet-5.5:Anthropic"
 
-      assert Served.fingerprint("sonnet-5-5", %{model: nil, provider: nil}) == "or1:sonnet-5-5:unreported:unreported"
+      assert Served.fingerprint("sonnet-5-5", %{model: nil, provider: nil}) ==
+               "or1:sonnet-5-5:unreported:unreported"
     end
   end
 
@@ -216,14 +268,24 @@ defmodule Harness.Model.RegistryTest do
     test "a cloud call gets its key, list-price cost, served provider and cloud fingerprint" do
       with_registry("sonnet-5-5")
 
-      served = %{response_payload: %{id: "gen-9", model: "anthropic/claude-sonnet-5.5", provider_meta: %{"provider" => "Anthropic"}}}
+      served = %{
+        response_payload: %{
+          id: "gen-9",
+          model: "anthropic/claude-sonnet-5.5",
+          provider_meta: %{"provider" => "Anthropic"}
+        }
+      }
+
       attrs = Telemetry.model_call_attributes(meta(served))
 
       assert attrs["harness.model.key"] == "sonnet-5-5"
       assert attrs["harness.cost.micro_usd"] == 1480
       assert attrs["harness.model.served_provider"] == "Anthropic"
       assert attrs["harness.model.served_model"] == "anthropic/claude-sonnet-5.5"
-      assert attrs["harness.model.fingerprint"] == "or1:sonnet-5-5:anthropic/claude-sonnet-5.5:Anthropic"
+
+      assert attrs["harness.model.fingerprint"] ==
+               "or1:sonnet-5-5:anthropic/claude-sonnet-5.5:Anthropic"
+
       refute inspect(attrs) =~ "gen-9"
 
       # Provider not reported: recorded as unreported, not guessed.
@@ -234,19 +296,38 @@ defmodule Harness.Model.RegistryTest do
 
     test "a local key adds the key and a zero cost, and keeps the behavioural fingerprint" do
       with_registry("default")
-      attrs = Telemetry.model_call_attributes(meta(%{model: %{id: "local-coder/qwen3.8-27b"}, provider: :openai}))
+
+      attrs =
+        Telemetry.model_call_attributes(
+          meta(%{model: %{id: "local-coder/qwen3.8-27b"}, provider: :openai})
+        )
+
       assert attrs["harness.model.key"] == "default"
       assert attrs["harness.cost.micro_usd"] == 0
       assert attrs["harness.model.fingerprint"] == "unknown"
     end
 
     test "the scorecard sums cost and lists who served the run" do
-      s = fn a, b, attrs -> %{name: "chat m", start_us: a, end_us: b, status: :ok, attributes: attrs} end
+      s = fn a, b, attrs ->
+        %{name: "chat m", start_us: a, end_us: b, status: :ok, attributes: attrs}
+      end
 
       spans = [
-        s.(0, 10, %{"harness.cost.micro_usd" => 1480, "harness.model.served_model" => "m", "harness.model.served_provider" => "P"}),
-        s.(20, 30, %{"harness.cost.micro_usd" => 520, "harness.model.served_model" => "m", "harness.model.served_provider" => "P"}),
-        s.(40, 50, %{"harness.cost.micro_usd" => 1000, "harness.model.served_model" => "m", "harness.model.served_provider" => "Q"})
+        s.(0, 10, %{
+          "harness.cost.micro_usd" => 1480,
+          "harness.model.served_model" => "m",
+          "harness.model.served_provider" => "P"
+        }),
+        s.(20, 30, %{
+          "harness.cost.micro_usd" => 520,
+          "harness.model.served_model" => "m",
+          "harness.model.served_provider" => "P"
+        }),
+        s.(40, 50, %{
+          "harness.cost.micro_usd" => 1000,
+          "harness.model.served_model" => "m",
+          "harness.model.served_provider" => "Q"
+        })
       ]
 
       card = Scorecard.compute(spans, [])
@@ -265,13 +346,23 @@ defmodule Harness.Model.RegistryTest do
       trace = Telemetry.trace_id(run_id)
 
       on_exit(fn ->
-        Ecto.Adapters.SQL.query!(Harness.Repo, "DELETE FROM telemetry_spans WHERE trace_id = $1", [trace])
+        Ecto.Adapters.SQL.query!(
+          Harness.Repo,
+          "DELETE FROM telemetry_spans WHERE trace_id = $1",
+          [trace]
+        )
       end)
 
-      {:ok, row} = Ash.create(Harness.ModelCall, %{caller: caller, model: "m", input: []}, action: :open, actor: @owner)
+      {:ok, row} =
+        Ash.create(Harness.ModelCall, %{caller: caller, model: "m", input: []},
+          action: :open,
+          actor: @owner
+        )
 
       on_exit(fn ->
-        Ecto.Adapters.SQL.query!(Harness.Repo, "DELETE FROM model_calls WHERE id = $1", [Ecto.UUID.dump!(row.id)])
+        Ecto.Adapters.SQL.query!(Harness.Repo, "DELETE FROM model_calls WHERE id = $1", [
+          Ecto.UUID.dump!(row.id)
+        ])
       end)
 
       base = meta(%{extra_metadata: %{caller: caller}})
@@ -280,10 +371,17 @@ defmodule Harness.Model.RegistryTest do
 
       :telemetry.execute(
         [:req_llm, :request, :stop],
-        %{duration: System.convert_time_unit(2, :millisecond, :native), system_time: System.system_time()},
+        %{
+          duration: System.convert_time_unit(2, :millisecond, :native),
+          system_time: System.system_time()
+        },
         Map.merge(base, %{
           finish_reason: :stop,
-          response_payload: %{id: "gen-1", model: "anthropic/claude-sonnet-5.5", provider_meta: %{"provider" => "Anthropic"}}
+          response_payload: %{
+            id: "gen-1",
+            model: "anthropic/claude-sonnet-5.5",
+            provider_meta: %{"provider" => "Anthropic"}
+          }
         })
       )
 

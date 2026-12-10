@@ -109,7 +109,9 @@ defmodule Harness.Model.Select do
 
       :error ->
         known = entries |> Map.keys() |> Enum.sort() |> Enum.join(", ")
-        {:error, "HARNESS_MODEL_KEY=#{inspect(key)} is not in the model registry (known: #{known})"}
+
+        {:error,
+         "HARNESS_MODEL_KEY=#{inspect(key)} is not in the model registry (known: #{known})"}
     end
   end
 
@@ -133,14 +135,20 @@ defmodule Harness.Model.Select do
           "environment must set HARNESS_CLOUD_APPROVED=#{provider} to acknowledge it. " <>
           "Cloud models need the owner's explicit approval."
 
-      if Keyword.get(opts, :raise?, true), do: raise(ArgumentError, message), else: {:error, message}
+      if Keyword.get(opts, :raise?, true),
+        do: raise(ArgumentError, message),
+        else: {:error, message}
     end
   end
 
   defp api_key(%{api_key_env: var} = entry, env) do
     case blank_to_nil(env[var]) || Map.get(entry, :api_key_default) do
-      nil -> {:error, "model registry: #{var} is not set in this run's environment (name only; no value is shown)"}
-      value -> {:ok, value}
+      nil ->
+        {:error,
+         "model registry: #{var} is not set in this run's environment (name only; no value is shown)"}
+
+      value ->
+        {:ok, value}
     end
   end
 

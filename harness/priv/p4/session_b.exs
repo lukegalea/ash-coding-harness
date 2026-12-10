@@ -20,7 +20,7 @@ owner = Harness.Dev.Seeds.owner()
 {:ok, [run]} =
   Ash.read(
     Ash.Query.limit(
-      Ash.Query.filter(Ash.Query.new(Execution.Run), [run_key: "p4-mem-a"]),
+      Ash.Query.filter(Ash.Query.new(Execution.Run), run_key: "p4-mem-a"),
       1
     ),
     actor: owner
@@ -29,7 +29,7 @@ owner = Harness.Dev.Seeds.owner()
 {:ok, records} =
   Ash.read(
     Ash.Query.limit(
-      Ash.Query.filter(Ash.Query.new(Record), [source_run_id: run.id]),
+      Ash.Query.filter(Ash.Query.new(Record), source_run_id: run.id),
       20
     ),
     actor: owner

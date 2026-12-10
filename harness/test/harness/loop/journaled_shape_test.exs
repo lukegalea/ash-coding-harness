@@ -14,18 +14,32 @@ defmodule Harness.Loop.JournaledShapeTest do
   defp journaled(payload), do: Jason.encode!(%{"value" => Jason.encode!(payload)})
 
   defp passing(extra \\ %{}),
-    do: journaled(%{"ok" => true, "result" => Map.merge(%{"exit_status" => 0, "total" => 12, "failed" => 0, "passed" => 12}, extra)})
+    do:
+      journaled(%{
+        "ok" => true,
+        "result" =>
+          Map.merge(%{"exit_status" => 0, "total" => 12, "failed" => 0, "passed" => 12}, extra)
+      })
 
   defp failing,
-    do: journaled(%{"ok" => true, "result" => %{"exit_status" => 2, "total" => 12, "failed" => 3, "passed" => 9}})
+    do:
+      journaled(%{
+        "ok" => true,
+        "result" => %{"exit_status" => 2, "total" => 12, "failed" => 3, "passed" => 9}
+      })
 
   defp refused_edit,
     do: journaled(%{"ok" => false, "error" => "digest_mismatch", "path" => "lib/a.ex"})
 
-  defp edit_ok, do: journaled(%{"ok" => true, "result" => %{"path" => "lib/a.ex", "digest" => "sha256:abc"}})
-  defp read_ok, do: journaled(%{"ok" => true, "result" => %{"path" => "lib/a.ex", "end_line" => 10}})
+  defp edit_ok,
+    do: journaled(%{"ok" => true, "result" => %{"path" => "lib/a.ex", "digest" => "sha256:abc"}})
 
-  defp call(id, name, args), do: %{id: id, function: %{name: name, arguments: Jason.encode!(args)}}
+  defp read_ok,
+    do: journaled(%{"ok" => true, "result" => %{"path" => "lib/a.ex", "end_line" => 10}})
+
+  defp call(id, name, args),
+    do: %{id: id, function: %{name: name, arguments: Jason.encode!(args)}}
+
   defp assistant(c), do: %{role: :assistant, content: [], tool_calls: [c]}
   defp tool(id, text), do: %{role: :tool, tool_call_id: id, content: [%{text: text}]}
 
@@ -48,7 +62,9 @@ defmodule Harness.Loop.JournaledShapeTest do
 
     test "four failing runs of one test with no edit between them do" do
       msgs = history(List.duplicate({"test", @test_args, failing()}, 4))
-      assert {:fail, :permanent, "rerun_failing", _reason} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+
+      assert {:fail, :permanent, "rerun_failing", _reason} =
+               Harness.AgentRuntime.prepare_messages(nil, msgs)
     end
 
     test "a successful edit resets the repeat count" do
@@ -66,11 +82,13 @@ defmodule Harness.Loop.JournaledShapeTest do
           [{"edit", %{"path" => "lib/a.ex"}, refused_edit()}] ++
           List.duplicate({"read", @read_args, read_ok()}, 2)
 
-      assert {:fail, :permanent, "loop_repeat", _reason} = Harness.AgentRuntime.prepare_messages(nil, history(steps))
+      assert {:fail, :permanent, "loop_repeat", _reason} =
+               Harness.AgentRuntime.prepare_messages(nil, history(steps))
     end
 
     test "a refused-arguments reply (the package's own wording) is not an edit either" do
-      refused = ~s({"error":"not run: rejected","code":"invalid_arguments: path is required","errors":[]})
+      refused =
+        ~s({"error":"not run: rejected","code":"invalid_arguments: path is required","errors":[]})
 
       steps =
         List.duplicate({"read", @read_args, read_ok()}, 3) ++
@@ -79,7 +97,10 @@ defmodule Harness.Loop.JournaledShapeTest do
 
       # A refusal in this wording is not a dispatch result; it must not crash the guards.
       assert match?({:ok, _}, Harness.AgentRuntime.prepare_messages(nil, history(steps))) or
-               match?({:fail, :permanent, "loop_repeat", _}, Harness.AgentRuntime.prepare_messages(nil, history(steps)))
+               match?(
+                 {:fail, :permanent, "loop_repeat", _},
+                 Harness.AgentRuntime.prepare_messages(nil, history(steps))
+               )
     end
   end
 
@@ -105,12 +126,23 @@ defmodule Harness.Loop.JournaledShapeTest do
     test "a successful non-test result is not failed, even with an exit status in it" do
       refute ResultShape.failed?("edit", edit_ok())
       refute ResultShape.failed?("read", read_ok())
-      refute ResultShape.failed?("shell", journaled(%{"ok" => true, "result" => %{"exit_status" => 1}}))
+
+      refute ResultShape.failed?(
+               "shell",
+               journaled(%{"ok" => true, "result" => %{"exit_status" => 1}})
+             )
     end
 
     test "the value may already be a map" do
-      assert ResultShape.failed?("test", Jason.encode!(%{"value" => %{"ok" => true, "result" => %{"exit_status" => 2}}}))
-      refute ResultShape.failed?("test", Jason.encode!(%{"value" => %{"ok" => true, "result" => %{"exit_status" => 0}}}))
+      assert ResultShape.failed?(
+               "test",
+               Jason.encode!(%{"value" => %{"ok" => true, "result" => %{"exit_status" => 2}}})
+             )
+
+      refute ResultShape.failed?(
+               "test",
+               Jason.encode!(%{"value" => %{"ok" => true, "result" => %{"exit_status" => 0}}})
+             )
     end
 
     test "a result that cannot be read is not failed" do

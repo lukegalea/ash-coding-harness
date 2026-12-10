@@ -10,19 +10,19 @@ defmodule Harness.Domain do
   use Ash.Domain
 
   resources do
-    resource Harness.Catalog.Project
-    resource Harness.Execution.AgentVersion
-    resource Harness.Execution.Mission
-    resource Harness.Execution.Run
-    resource Harness.Execution.Step
-    resource Harness.Execution.Invocation
-    resource Harness.Mission.Mission
-    resource Harness.Mission.Workspace
-    resource Harness.Mission.DaemonRegistry
-    resource Harness.ModelCall
-    resource Harness.Note
-    resource Harness.Memory.Record
-    resource Harness.RepoFile
-    resource Harness.ToolCall
+    resource(Harness.Catalog.Project)
+    resource(Harness.Execution.AgentVersion)
+    resource(Harness.Execution.Mission)
+    resource(Harness.Execution.Run)
+    resource(Harness.Execution.Step)
+    resource(Harness.Execution.Invocation)
+    resource(Harness.Mission.Mission)
+    resource(Harness.Mission.Workspace)
+    resource(Harness.Mission.DaemonRegistry)
+    resource(Harness.ModelCall)
+    resource(Harness.Note)
+    resource(Harness.Memory.Record)
+    resource(Harness.RepoFile)
+    resource(Harness.ToolCall)
   end
 end

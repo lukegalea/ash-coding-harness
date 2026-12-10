@@ -76,9 +76,12 @@ defmodule Harness.Mission.Lock do
         end
       end)
 
-      case Enum.split_with(results, &match?({:ok, _}, &1)) do
-      {oks, []} -> {:ok, Enum.map(oks, fn {:ok, pin} -> Pin.to_json(pin) end)}
-      {_, errors} -> {:error, Enum.map(errors, fn {:error, reason} -> reason end) |> Enum.join("; ")}
+    case Enum.split_with(results, &match?({:ok, _}, &1)) do
+      {oks, []} ->
+        {:ok, Enum.map(oks, fn {:ok, pin} -> Pin.to_json(pin) end)}
+
+      {_, errors} ->
+        {:error, Enum.map(errors, fn {:error, reason} -> reason end) |> Enum.join("; ")}
     end
   end
 

@@ -12,10 +12,28 @@ defmodule Harness.Tools.KitTest do
   setup do
     root = Harness.TestTmp.dir("kit_host")
     File.mkdir_p!(Path.join(root, "harness/lib"))
-    File.write!(Path.join(root, "harness/lib/note.ex"), "defmodule Note do\n  def priority, do: :low\nend\n")
+
+    File.write!(
+      Path.join(root, "harness/lib/note.ex"),
+      "defmodule Note do\n  def priority, do: :low\nend\n"
+    )
+
     {_, 0} = System.cmd("git", ["init", "-q", root])
     {_, 0} = System.cmd("git", ["-C", root, "add", "."])
-    {_, 0} = System.cmd("git", ["-C", root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"])
+
+    {_, 0} =
+      System.cmd("git", [
+        "-C",
+        root,
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "init"
+      ])
+
     on_exit(fn -> File.rm_rf!(root) end)
     {:ok, root: root}
   end
@@ -53,9 +71,14 @@ defmodule Harness.Tools.KitTest do
     assert {:ok, %{files: [%{path: "harness/lib/note.ex"}]}} =
              InVm.execute(root, "grep", %{"pattern" => "priority"})
 
-    assert {:ok, %{files: ["harness/lib/note.ex"]}} = InVm.execute(root, "glob", %{"pattern" => "**/*.ex"})
-    assert {:ok, %{exit_status: 0}} = InVm.execute(root, "shell", %{"command" => "git status --short"})
-    assert {:error, {:not_allowed, _}} = InVm.execute(root, "shell", %{"command" => "rm -rf harness"})
+    assert {:ok, %{files: ["harness/lib/note.ex"]}} =
+             InVm.execute(root, "glob", %{"pattern" => "**/*.ex"})
+
+    assert {:ok, %{exit_status: 0}} =
+             InVm.execute(root, "shell", %{"command" => "git status --short"})
+
+    assert {:error, {:not_allowed, _}} =
+             InVm.execute(root, "shell", %{"command" => "rm -rf harness"})
   end
 
   test "write refuses to clobber an unread file", %{root: root} do
@@ -63,7 +86,10 @@ defmodule Harness.Tools.KitTest do
              InVm.execute(root, "write", %{"path" => "harness/lib/note.ex", "content" => "x"})
 
     assert {:ok, %{created: true}} =
-             InVm.execute(root, "write", %{"path" => "harness/lib/new.ex", "content" => "defmodule New do\nend\n"})
+             InVm.execute(root, "write", %{
+               "path" => "harness/lib/new.ex",
+               "content" => "defmodule New do\nend\n"
+             })
   end
 
   describe "structured edits (engine 3.3)" do
@@ -92,7 +118,11 @@ defmodule Harness.Tools.KitTest do
       File.write!(Path.join(root, "c.json"), ~s({"a": 1}\n))
 
       assert {:ok, %{section: "T > A"}} =
-               InVm.execute(root, "edit_section", %{"path" => "README.md", "heading" => "A", "content" => "new"})
+               InVm.execute(root, "edit_section", %{
+                 "path" => "README.md",
+                 "heading" => "A",
+                 "content" => "new"
+               })
 
       assert File.read!(Path.join(root, "README.md")) == "# T\n\n## A\n\nnew\n"
 
