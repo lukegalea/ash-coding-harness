@@ -39,7 +39,7 @@ defmodule Harness.Mission.DoneCondition do
   use AshAgent.Mission.DoneCondition
 
   alias AshAgent.Mission.DoneCondition, as: Staged
-  alias Harness.Mission.{Catalogue, Checks, Journeys, Evidence}
+  alias Harness.Mission.{Catalogue, Checks, Journeys, Evidence, SelfCheck}
 
   # Journey criteria are the journeys stage's: the staged check sees the others (a
   # criterion with no `"observe"` would otherwise reach the judged stage).
@@ -69,11 +69,25 @@ defmodule Harness.Mission.DoneCondition do
   end
 
   @impl true
-  def self_check_prompt(_run, mission), do: Catalogue.self_check_prompt(mission.criteria || [])
+  def self_check_prompt(_run, mission) do
+    Catalogue.self_check_prompt(mission.criteria || [], SelfCheck.clauses())
+  end
 
   @impl true
-  def judge(criterion, run, _mission, opts),
-    do: Harness.Mission.Judge.verdict(criterion, run, opts)
+  def judge(criterion, run, mission, opts) do
+    entry = Harness.Mission.Judge.verdict(criterion, run, opts)
+
+    case_id = "#{Map.get(mission, :key)}/#{criterion["id"]}"
+    SelfCheck.record(case_id, outcome_atom(entry))
+    entry
+  end
+
+  defp outcome_atom(entry) when is_map(entry) do
+    case entry["verdict"] do
+      v when is_binary(v) -> String.to_atom(v)
+      other -> other
+    end
+  end
 
   # Slack for the git reads and the verdict around the checks.
   @lease_margin_ms 60_000

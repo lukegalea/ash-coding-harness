@@ -1,0 +1,141 @@
+defmodule Harness.Mission.SelfCheckTest do
+  use ExUnit.Case, async: true
+
+  alias Harness.Induction.JudgePrompts
+  alias Harness.Induction.JudgePrompts.Evidence
+  alias Harness.Mission.Catalogue
+  alias Harness.Mission.SelfCheck
+
+  setup do
+    Application.delete_env(:harness, :self_check_clauses)
+    Application.delete_env(:harness, :self_check_evidence_path)
+    System.delete_env("HARNESS_SELF_CHECK_CLAUSES")
+    System.delete_env("HARNESS_SELF_CHECK_EVIDENCE")
+
+    on_exit(fn ->
+      Application.delete_env(:harness, :self_check_clauses)
+      Application.delete_env(:harness, :self_check_evidence_path)
+      System.delete_env("HARNESS_SELF_CHECK_CLAUSES")
+      System.delete_env("HARNESS_SELF_CHECK_EVIDENCE")
+    end)
+
+    :ok
+  end
+
+  describe "clauses/0" do
+    test "the default is all three" do
+      assert SelfCheck.clauses() == Catalogue.self_check_clauses()
+    end
+
+    test "the environment names a subset, sent in declared order" do
+      System.put_env("HARNESS_SELF_CHECK_CLAUSES", "judged_by_hidden_checks,check_each")
+
+      assert SelfCheck.clauses() == [:check_each, :judged_by_hidden_checks]
+    end
+
+    test "the application env wins over the environment" do
+      System.put_env("HARNESS_SELF_CHECK_CLAUSES", "check_each")
+      Application.put_env(:harness, :self_check_clauses, [:keep_working_or_finish])
+
+      assert SelfCheck.clauses() == [:keep_working_or_finish]
+    end
+
+    test "an unknown clause raises" do
+      System.put_env("HARNESS_SELF_CHECK_CLAUSES", "check_each,quietly")
+
+      assert_raise ArgumentError, ~r/unknown self-check clause/, fn -> SelfCheck.clauses() end
+    end
+  end
+
+  describe "record/3" do
+    test "recording is off unless a path is set" do
+      assert SelfCheck.evidence_path() == nil
+      assert SelfCheck.record("m/x", :met) == :ok
+    end
+
+    test "a set path records one JSON line per judged criterion" do
+      path = Path.join(System.tmp_dir!(), "self-check-evidence-#{System.unique_integer()}.jsonl")
+      Application.put_env(:harness, :self_check_evidence_path, path)
+      System.put_env("HARNESS_SELF_CHECK_CLAUSES", "check_each,judged_by_hidden_checks")
+
+      assert SelfCheck.record("m1-ticket/X-AC-1", :met) == :ok
+      assert SelfCheck.record("m1-ticket/X-AC-2", :not_met) == :ok
+
+      table = Evidence.read(path)
+      assert table[{[:check_each, :judged_by_hidden_checks], "m1-ticket/X-AC-1"}] == :met
+      assert table[{[:check_each, :judged_by_hidden_checks], "m1-ticket/X-AC-2"}] == :not_met
+
+      File.rm(path)
+    end
+  end
+
+  test "the done condition sends the selected variant" do
+    System.put_env("HARNESS_SELF_CHECK_CLAUSES", "check_each")
+
+    criteria = [%{"id" => "a", "version" => 1, "wording" => "A"}]
+
+    prompt = Harness.Mission.DoneCondition.self_check_prompt(%{}, %{criteria: criteria})
+    assert prompt =~ "check your work against each acceptance criterion"
+    refute prompt =~ "keep working on it"
+  end
+
+  test "the done condition records every judged criterion when a path is set" do
+    path = Path.join(System.tmp_dir!(), "self-check-evidence-#{System.unique_integer()}.jsonl")
+    Application.put_env(:harness, :self_check_evidence_path, path)
+
+    criterion = %{"id" => "T/AC-1", "version" => 1, "wording" => "w"}
+    mission = %{key: "m1-ash-bench/f1"}
+
+    entry = Harness.Mission.DoneCondition.judge(criterion, %{}, mission, [])
+
+    # no judge is configured here, so the entry is a person's decision
+    assert entry["verdict"] == "insufficient"
+
+    assert Evidence.read(path)[{Catalogue.self_check_clauses(), "m1-ash-bench/f1/T/AC-1"}] ==
+             :insufficient
+
+    File.rm(path)
+  end
+
+  test "a recorded evidence file proposes and claims honestly" do
+    path = Path.join(System.tmp_dir!(), "self-check-evidence-#{System.unique_integer()}.jsonl")
+
+    planted = [:check_each, :judged_by_hidden_checks]
+    others = Enum.reject(JudgePrompts.clauses_subsets(), &(&1 == planted))
+
+    lines =
+      for n <- 1..8 do
+        [%{"clauses" => planted, "case" => "ticket/#{n}", "outcome" => "met"}] ++
+          for variant <- others do
+            %{"clauses" => variant, "case" => "ticket/#{n}", "outcome" => "not_met"}
+          end
+      end
+      |> List.flatten()
+      |> Enum.map(&Jason.encode!/1)
+      |> Enum.join("\n")
+
+    File.write!(path, lines <> "\n")
+
+    run =
+      Stream.iterate(1, &(&1 + 1))
+      |> Enum.find_value(fn n ->
+        case Evidence.propose(path,
+               seed: 7,
+               split: [salt: "evidence-v#{n}", minimum_held_out: 1]
+             ) do
+          {:ok, %{partition: %{optimise: optimise}} = run} when length(optimise) >= 3 -> run
+          _other -> nil
+        end
+      end)
+
+    assert run != nil
+
+    assert hd(run.candidates).candidate["clauses"] == Enum.map(planted, &Atom.to_string/1)
+    assert hd(run.evaluations).optimise["accuracy"] == "1"
+    assert run.posterior.calibrated? == false
+    assert hd(run.claims).level == :held_out_measurement
+    assert hd(run.claims).calibrated? == false
+
+    File.rm(path)
+  end
+end
