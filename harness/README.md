@@ -61,6 +61,7 @@ lib/harness/
   repo.ex          AshPostgres.Repo (Ecto.Repo wrapper)
   agent/runtime.ex AshAgent.Runtime: model + GuardedReqLLM per loop
   ai/              guarded req_llm (budget + journaling wrapper)
+  induction/       Gate 0 splits, the three induction Spaces and the typed records
   execution/       the run plane: Identity, ApprovalAuthority, DigestKey
   execution.ex     AgentVersion/Run/Step/Invocation (nested; AshAgent fragments)
   catalog.ex       Project
