@@ -34,7 +34,7 @@ mix run priv/first_run.exs    # the first governed Local loop
 | Variable | Default | Meaning |
 |---|---|---|
 | `HARNESS_LOCAL_URL` | `http://localhost:8080/v1` | Local OpenAI-compatible serve, auth-none |
-| `HARNESS_MODEL` | `local-coder/qwen3.8-27b` | the model id served there |
+| `HARNESS_AGENT_MODEL` | `local-coder/qwen3.8-27b` | the model id served there (`HARNESS_MODEL` is only the bench's record label) |
 | `HARNESS_API_KEY` | `local` | dummy key; the serve is auth-none |
 | `HARNESS_DIGEST_KEY` | `harness-dev-digest-key` | HMAC key for invocation argument digests; derive a real one for any deployment |
 | `PGPORT` / `PGDATABASE` / `DB_USER` | `5432` / `harness_dev` / `postgres` | devenv Postgres (trust auth) |
