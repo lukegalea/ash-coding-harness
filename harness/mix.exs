@@ -47,6 +47,9 @@ defmodule Harness.MixProject do
       {:llm_db, ">= 2026.11.0"},
       {:finch, ">= 0.19.0"},
       {:jason, "~> 1.4"},
+      # Split measures and record digests round ratios through Decimal and
+      # never let a float cross the boundary (Harness.Induction.*).
+      {:decimal, "~> 3.2"},
       # Structured edits (Harness.Edit.*): symbol spans come from
       # Sourceror ranges, codemods run through ex_ast, and a JSON edit can
       # check its result against a JSON Schema. ex_ast and jsv also arrive
