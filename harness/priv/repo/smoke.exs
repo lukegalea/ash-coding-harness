@@ -93,7 +93,9 @@ model_ok? =
            model: "local-coder/qwen3.8-27b",
            messages: [%{role: "user", content: "Reply with exactly: PONG"}],
            max_tokens: 8
-         }, headers: [authorization: "Bearer local"]) do
+         },
+         headers: [authorization: "Bearer local"]
+       ) do
     {:ok, %{status: 200, body: body}} ->
       %{"choices" => [%{"message" => %{"content" => content}}]} = Jason.decode!(body)
       content |> to_string() =~ "PONG"

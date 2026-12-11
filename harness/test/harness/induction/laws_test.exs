@@ -286,7 +286,7 @@ defmodule Harness.Induction.LawsTest do
     assert {:ok, run_measured} =
              Laws.propose(cases,
                seed: 7,
-               split: [salt: "fixture.laws.smoke2", minimum_held_out: 1]
+               split: [salt: "fixture.laws.smoke4", minimum_held_out: 1]
              )
 
     assert hd(run_measured.evaluations).optimise["accuracy"] == "1"

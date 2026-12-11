@@ -88,7 +88,20 @@ defmodule Harness.Mission.SelfCheckTest do
       "criteria" => [
         %{"id" => "T/AC-1", "verdict" => "met", "stage" => "observed"},
         %{"id" => "T/AC-2", "verdict" => "not_met", "stage" => "observed"},
-        %{"id" => "T/AC-3", "verdict" => "insufficient", "stage" => "judged"}
+        %{"id" => "T/AC-3", "verdict" => "insufficient", "stage" => "judged"},
+        %{
+          "id" => "T/AC-4",
+          "verdict" => "met",
+          "kind" => "judged",
+          "cited" => ["atom-1"],
+          "judged" => [%{"citation_error" => nil, "cited" => ["atom-1"]}]
+        },
+        %{
+          "id" => "T/AC-5",
+          "verdict" => "insufficient",
+          "kind" => "judged",
+          "judged" => [%{"citation_error" => "cited [:atom-9], outside the shortlist"}]
+        }
       ]
     }
 
@@ -100,6 +113,23 @@ defmodule Harness.Mission.SelfCheckTest do
     assert table[{all_clauses, "T/AC-1"}] == :met
     assert table[{all_clauses, "T/AC-2"}] == :not_met
     assert table[{all_clauses, "T/AC-3"}] == :insufficient
+    assert table[{all_clauses, "T/AC-4"}] == :met
+    assert table[{all_clauses, "T/AC-5"}] == :insufficient
+
+    rows =
+      path
+      |> File.read!()
+      |> String.split("\n", trim: true)
+      |> Enum.map(&Jason.decode!/1)
+
+    by_id = Map.new(rows, &{&1["case"], &1})
+
+    assert by_id["T/AC-1"]["stage"] == "observed"
+    assert by_id["T/AC-1"]["citation"] == nil
+    assert by_id["T/AC-4"]["stage"] == "judged"
+    assert by_id["T/AC-4"]["citation"] == "ok"
+    assert by_id["T/AC-5"]["citation"] == "error"
+    assert Map.has_key?(by_id["T/AC-1"], "stamp")
 
     File.rm(path)
   end
