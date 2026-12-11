@@ -355,4 +355,52 @@ defmodule Harness.Loop.CompactionTest do
     refute Compaction.enabled?()
     assert Compaction.context_window() > 0
   end
+
+  # -- the log-only observation -------------------------------------------------
+
+  test "observe returns the plan and emits the compaction event" do
+    messages = settled_conversation(6)
+    ref = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        "compaction-observe-test",
+        [:harness, :loop, :compaction],
+        &__MODULE__.on_event/4,
+        {:tag, self(), ref}
+      )
+
+    on_exit(fn -> :telemetry.detach("compaction-observe-test") end)
+
+    {:ok, plan} = Compaction.observe(messages, summarise_at: 0.0, min_span: 1)
+    assert plan.boundary > 0
+
+    assert_receive {:compaction, ^ref, %{span_tokens: tokens}, meta}, 1_000
+    assert tokens == plan.span_tokens
+    assert meta.boundary == plan.boundary
+    assert meta.span_messages == length(plan.span)
+    assert meta.merge? == false
+  end
+
+  test "observe answers :none under the threshold and emits nothing" do
+    ref = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        "compaction-observe-none",
+        [:harness, :loop, :compaction],
+        &__MODULE__.on_event/4,
+        {:tag, self(), ref}
+      )
+
+    on_exit(fn -> :telemetry.detach("compaction-observe-none") end)
+
+    assert Compaction.observe(settled_conversation(1), summarise_at: 0.0, min_span: 1_000_000) ==
+             :none
+
+    refute_receive {:compaction, ^ref, _m, _meta}, 200
+  end
+
+  def on_event(_event, measurements, metadata, {:tag, pid, ref}),
+    do: send(pid, {:compaction, ref, measurements, metadata})
 end

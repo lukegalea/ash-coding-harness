@@ -60,13 +60,34 @@ defmodule Harness.AgentRuntime do
   # Loop discipline is the package's (`AshAgent.Loop`): it folds a long conversation,
   # steers away from loops and stalls, and fails a run that cannot make progress, all
   # before the model call. This host names its tools and the model's window.
+  # Compaction's log-only observation runs here too — the one point that sees
+  # the exact conversation the model is about to get — flag-gated and
+  # best-effort: a failure in the observer never changes the messages.
   @impl true
   def prepare_messages(_run, messages) do
+    observe_compaction(messages)
+
     AshAgent.Loop.prepare_messages(messages,
       context_window:
         Application.get_env(:harness, :loop, [])[:context_window] || @context_window,
       guards: [tools: @loop_tools, failed?: &Harness.Loop.ResultShape.failed?/2]
     )
+  end
+
+  defp observe_compaction(messages) do
+    if Harness.Loop.Compaction.enabled?() do
+      opts =
+        :harness
+        |> Application.get_env(:loop, [])
+        |> Keyword.get(:compaction, [])
+        |> Keyword.delete(:enabled)
+
+      Harness.Loop.Compaction.observe(messages, opts)
+    end
+
+    :ok
+  rescue
+    _ -> :ok
   end
 
   # The guarded transport, unless config names another `stream_text/3` module
