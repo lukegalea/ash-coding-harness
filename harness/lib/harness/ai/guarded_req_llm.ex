@@ -20,6 +20,17 @@ defmodule Harness.AI.GuardedReqLLM do
 
   @owner Harness.Execution.Identity.owner_actor()
 
+  # A whole model call — retries included — dies at fifteen minutes; a stream
+  # that stops making semantic progress dies at five. Generous by design: the
+  # watchdog exists so a hung call cannot park a run forever, not to race a
+  # slow but working generation.
+  @default_total_timeout 15 * 60 * 1_000
+  @default_stream_idle_timeout 5 * 60 * 1_000
+
+  defp timeout(key, default) do
+    Application.get_env(:harness, __MODULE__, []) |> Keyword.get(key, default)
+  end
+
   def stream_text(model, messages, opts) do
     caller = Keyword.get(opts, :caller)
     label = label(model)
@@ -188,6 +199,20 @@ defmodule Harness.AI.GuardedReqLLM do
   defp req_opts(opts, caller) do
     opts = Keyword.delete(opts, :caller)
     cloud? = Harness.Model.Registry.active_cloud?()
+
+    # A model call that never finishes must die on its own: total_timeout is
+    # the whole-call deadline (retries included) and stream_idle_timeout fails
+    # a stream that stopped making semantic progress. Without them a hung
+    # provider stream parks the step — and the bench arm running it —
+    # forever (seen 2026-12-11: an OpenRouter stream `streaming` for an hour).
+    # The caller may override either; the config may lower them.
+    opts =
+      opts
+      |> Keyword.put_new(:total_timeout, timeout(:total_timeout, @default_total_timeout))
+      |> Keyword.put_new(
+        :stream_idle_timeout,
+        timeout(:stream_idle_timeout, @default_stream_idle_timeout)
+      )
 
     if is_binary(caller) or cloud? do
       telemetry = Keyword.get(opts, :telemetry, [])
