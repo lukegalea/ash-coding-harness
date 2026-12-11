@@ -78,6 +78,33 @@ defmodule Harness.Loop.Compaction do
   end
 
   @doc """
+  Log-only observation (rollout stage two): the plan this conversation would
+  take, emitted as `[:harness, :loop, :compaction]` telemetry — the
+  would-boundary, the span's size and token estimate, the watermark state —
+  and returned to the caller. No model call, no conversation change: fold
+  stays the only mechanism touching the window until a person turns the
+  writer on. `opts` are `plan/2`'s options minus `:window`, which comes from
+  the configuration.
+  """
+  @spec observe([map()], keyword()) :: {:ok, plan()} | :none
+  def observe(messages, opts \\ []) do
+    case plan(messages, [window: context_window()] ++ opts) do
+      {:ok, plan} ->
+        :telemetry.execute([:harness, :loop, :compaction], %{span_tokens: plan.span_tokens}, %{
+          boundary: plan.boundary,
+          span_messages: length(plan.span),
+          watermark: trunc(plan.watermark),
+          merge?: plan.previous != nil
+        })
+
+        {:ok, plan}
+
+      :none ->
+        :none
+    end
+  end
+
+  @doc """
   Whether to compact, and where the boundary cuts: `{:ok, plan}` or `:none`.
   Pure — the same conversation and options always answer the same.
   """

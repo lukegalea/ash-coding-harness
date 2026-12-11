@@ -53,7 +53,11 @@ defmodule Harness.Telemetry do
   # Slice 3.2: the loop guards' verdicts (AshAgent.Loop) become
   # zero-duration spans in the run's trace, so the scorecard and a reader of
   # the trace see when and why the run was steered or stopped.
-  @loop_events [[:ash_agent, :loop, :guard], [:ash_agent, :run, :fail_fast]]
+  @loop_events [
+    [:ash_agent, :loop, :guard],
+    [:ash_agent, :run, :fail_fast],
+    [:harness, :loop, :compaction]
+  ]
 
   @doc "Attach the capture handler (idempotent)."
   @spec attach() :: :ok
@@ -252,6 +256,20 @@ defmodule Harness.Telemetry do
         "harness.loop.stats" => meta[:stats] || %{}
       })
     end
+
+    :ok
+  end
+
+  # Compaction's log-only observation: what the writer would do, recorded so
+  # a later decision to turn it on cites measured trigger rates.
+  defp do_handle([:harness, :loop, :compaction], m, meta) do
+    point_span("harness.loop.compaction", :ok, %{
+      "harness.loop.compaction_boundary" => meta[:boundary],
+      "harness.loop.compaction_span_messages" => meta[:span_messages],
+      "harness.loop.compaction_span_tokens" => m[:span_tokens],
+      "harness.loop.compaction_watermark" => meta[:watermark],
+      "harness.loop.compaction_merge" => meta[:merge?]
+    })
 
     :ok
   end
