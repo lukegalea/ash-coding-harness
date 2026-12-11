@@ -39,22 +39,32 @@ defmodule Harness.Mission.DoneCondition do
   use AshAgent.Mission.DoneCondition
 
   alias AshAgent.Mission.DoneCondition, as: Staged
-  alias Harness.Mission.{Catalogue, Checks, Journeys, Evidence}
+  alias Harness.Mission.{Catalogue, Checks, Journeys, Evidence, SelfCheck}
 
   # Journey criteria are the journeys stage's: the staged check sees the others (a
   # criterion with no `"observe"` would otherwise reach the judged stage).
   @impl true
   def check(run, mission, output, opts) do
+    File.write!(
+      "/tmp/ach-recdbg.log",
+      "CHECK-ENTER key=#{inspect(Map.get(mission, :key))} self_check_evidence=#{inspect(System.get_env("HARNESS_SELF_CHECK_EVIDENCE"))} app=#{inspect(Application.get_env(:harness, :self_check_evidence_path))}\n",
+      [:append]
+    )
+
     criteria = Enum.map(mission.criteria || [], &stringify/1)
     {journeys, others} = Enum.split_with(criteria, &AshJourneys.Criterion.journey?/1)
 
-    Staged.staged(
-      __MODULE__,
-      run,
-      %{mission | criteria: others},
-      output,
-      Keyword.put(opts, :journey_criteria, journeys)
-    )
+    {:ok, verdict} =
+      Staged.staged(
+        __MODULE__,
+        run,
+        %{mission | criteria: others},
+        output,
+        Keyword.put(opts, :journey_criteria, journeys)
+      )
+
+    SelfCheck.record_verdicts(verdict)
+    {:ok, verdict}
   end
 
   @impl true
@@ -69,7 +79,9 @@ defmodule Harness.Mission.DoneCondition do
   end
 
   @impl true
-  def self_check_prompt(_run, mission), do: Catalogue.self_check_prompt(mission.criteria || [])
+  def self_check_prompt(_run, mission) do
+    Catalogue.self_check_prompt(mission.criteria || [], SelfCheck.clauses())
+  end
 
   @impl true
   def judge(criterion, run, _mission, opts),

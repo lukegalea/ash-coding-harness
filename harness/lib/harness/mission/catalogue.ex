@@ -165,6 +165,10 @@ defmodule Harness.Mission.Catalogue do
       "Your answer is judged against these criteria by checks you cannot run or see."
   ]
 
+  @doc "The self-check clause vocabulary, in the order the renderer sends them."
+  @spec self_check_clauses() :: [atom()]
+  def self_check_clauses, do: Keyword.keys(@self_check_clauses)
+
   @doc """
   The self-check turn's text: the criteria's wording, for the run to check its
   work against before its answer is judged.

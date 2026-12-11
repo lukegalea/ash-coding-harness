@@ -72,8 +72,14 @@ over the code:
   `runs`/`invocations` tables (`failure_class`, `error_code`), check
   records, the two pure readers (`Harness.Tools.TestReport.parse/1`,
   `Harness.Bench.Suite.classify/1`), and the bench TSV's `check_detail`.
-- A cited plan document (`ash-synthesis`) is absent from every branch of
-  the repository that cites it; its referenced sections cannot be read.
+- A cited plan document (`ash-synthesis`) was absent from every branch that
+  cited it when this record was written (2026-12-09); it was published on
+  upstream main on 2026-12-10 (commit `85121c4b`, "the Ash Synthesis
+  programme plan"). Its §6 B assigns this repository the consumer role —
+  the kernel, Gate 0 and the ladder inherited, the harness's own IRs and
+  corpora owned here, releases through the gated-release flow — and its
+  §8 defines the pass bars the arms and counterexample work is held to.
+  The contradiction is resolved; the bullets below stand.
 - The private line's working-origin rule versus this repository being the
   product: resolved to public-first, see *Working origin* above.
 
