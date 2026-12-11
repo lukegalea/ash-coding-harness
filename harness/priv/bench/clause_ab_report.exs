@@ -19,6 +19,39 @@ if not File.exists?(path), do: raise("no evidence at #{path}")
 
 table = Evidence.read(path)
 
+# The raw rows keep the repair dynamics that last-wins hides: for each
+# {clauses, case}, the first recorded outcome is the variant's un-repaired
+# behaviour, and every extra row is a repair pass.
+raw_rows =
+  File.stream!(path)
+  |> Enum.flat_map(fn line ->
+    case Jason.decode(line) do
+      {:ok, %{"clauses" => clauses, "case" => case, "outcome" => outcome}} ->
+        [{Enum.map(clauses, &String.to_atom/1), case, String.to_atom(outcome)}]
+
+      _other ->
+        []
+    end
+  end)
+
+pass_stats =
+  raw_rows
+  |> Enum.group_by(fn {clauses, _case, _outcome} -> clauses end)
+  |> Map.new(fn {clauses, rows} ->
+    by_case = Enum.group_by(rows, fn {_c, case, _o} -> case end)
+
+    {passes, first_met} =
+      by_case
+      |> Map.values()
+      |> Enum.reduce({0, 0}, fn outcomes, {passes, first_met} ->
+        first = outcomes |> hd() |> elem(2)
+        {passes + length(outcomes), first_met + ((first == :met && 1) || 0)}
+      end)
+
+    {clauses,
+     %{cases: map_size(by_case), rows: length(rows), passes: passes, first_met: first_met}}
+  end)
+
 case map_size(table) do
   0 -> raise "no readable outcomes in #{path}"
   n -> Logger.info("recorded outcomes: #{n}")
@@ -49,7 +82,10 @@ IO.puts(
 IO.puts("")
 
 if length(run.partition.optimise) < 3 do
-  IO.puts("small sample (#{length(run.partition.optimise)} optimise cases): the empty program can outrank on complexity; treat the order as a plumbing proof, not a preference.")
+  IO.puts(
+    "small sample (#{length(run.partition.optimise)} optimise cases): the empty program can outrank on complexity; treat the order as a plumbing proof, not a preference."
+  )
+
   IO.puts("")
 end
 
@@ -58,7 +94,7 @@ for {signal, evaluation, claim} <-
   clauses = Enum.join(signal.candidate["clauses"], ",")
 
   IO.puts(
-    "#{String.pad_trailing(clauses == "" && "(no clauses)" || clauses, 44)} " <>
+    "#{String.pad_trailing((clauses == "" && "(no clauses)") || clauses, 44)} " <>
       "optimise #{String.pad_trailing(evaluation.optimise["accuracy"] || "-", 6)} " <>
       "cal #{String.pad_trailing(evaluation.calibration["accuracy"] || "-", 6)} " <>
       "#{claim.level} share #{claim.unknown_share || "-"}"
@@ -73,3 +109,20 @@ IO.puts(
   "posterior calibrated?: #{run.posterior.calibrated?} — the ranking is advisory until a person certifies " <>
     "and activates; the ranked variant above is a proposal, never a switch."
 )
+
+IO.puts("")
+
+IO.puts(
+  "Un-repaired behaviour (what accuracy hides: a case's first recorded outcome is the variant as sent, each extra row a repair pass):"
+)
+
+for {clauses, stats} <- Enum.sort(pass_stats) do
+  label = Enum.join(clauses, ",")
+  label = if label == "", do: "(no clauses)", else: label
+
+  IO.puts(
+    "  #{String.pad_trailing(label, 46)} cases #{String.pad_trailing(to_string(stats.cases), 3)} " <>
+      "first-pass met #{String.pad_trailing(to_string(stats.first_met), 3)} " <>
+      "repair rows #{stats.passes - stats.cases}"
+  )
+end

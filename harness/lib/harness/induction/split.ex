@@ -16,6 +16,15 @@ defmodule Harness.Induction.Split do
   `measure/2` refuses to score at all when fewer outcomes arrived than the
   configured minimum: no evidence is not a score.
 
+  The draw, digest and disjoint-check discipline now also ships upstream
+  (`AshJudgments.Calibration.Splits`, ash_judgments #65 — the Gate 0
+  upstream extraction, 2026-12-10). This module keeps its own
+  byte-identical implementation for now: the upstream draw was found to
+  place the same salt+key on different sides than the draws recorded in
+  this repo's manifests, and recorded evidence stays continuous with the
+  draws that produced it. Aligning the two is future work; until then a
+  bump of the vendored package still brings its fixes and advisories.
+
   Pure: no config, no application env, no clock, no database.
   """
 

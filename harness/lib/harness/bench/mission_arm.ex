@@ -90,14 +90,18 @@ defmodule Harness.Bench.MissionArm do
   """
   @spec preflight([String.t()]) :: :ok | {:error, String.t()}
   def preflight(item_keys) do
-    problems =
+    judge_problems =
       case ensure_judge_off() do
         :ok -> []
         {:error, :judge_enabled} -> ["HARNESS_MISSION_JUDGE is set: the judge must be off"]
-      end ++
-        for key <- item_keys,
-            reason = ticket_problem(key),
-            do: "#{key}: #{reason}"
+      end
+
+    ticket_problems =
+      for key <- item_keys,
+          reason = ticket_problem(key),
+          do: "#{key}: #{reason}"
+
+    problems = judge_problems ++ ticket_problems
 
     if problems == [], do: :ok, else: {:error, Enum.join(problems, "; ")}
   end
