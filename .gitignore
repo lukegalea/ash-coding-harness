@@ -49,3 +49,4 @@ vbench-*-logs/
 
 # omp agent workspaces (on the dev host)
 /.omp-work/
+.pi/
