@@ -1,0 +1,91 @@
+{
+  "adopted": [],
+  "contexts": [
+    {
+      "adrs": [],
+      "domain": "Harness.Domain",
+      "edges": [],
+      "id": "harness",
+      "mission": "The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes.",
+      "name": "Harness",
+      "packages": [
+        "ash_agent",
+        "ash_acceptance"
+      ],
+      "plane": "execution",
+      "terms": [
+        {
+          "term": "AgentVersion",
+          "definition": "A published, versioned agent a run executes; an approval covers the version it names."
+        },
+        {
+          "term": "Run",
+          "definition": "One governed execution of an agent version, with its counters and envelope."
+        },
+        {
+          "term": "Step",
+          "definition": "One turn of a run's loop."
+        },
+        {
+          "term": "Invocation",
+          "definition": "One governed effect a step asked for, leased and reconciled through Oban."
+        },
+        {
+          "term": "Mission",
+          "definition": "A run bound to a goal, an envelope, a write scope and a person's approval; a declared done-condition decides success."
+        },
+        {
+          "term": "Workspace",
+          "definition": "The worktree a mission's run edits."
+        },
+        {
+          "term": "ModelCall",
+          "definition": "The journal row for one model call: opened at call time, closed with its usage."
+        },
+        {
+          "term": "Note",
+          "definition": "A note an agent recorded: a run's output, or an observation mid-loop. Owners only."
+        }
+      ]
+    },
+    {
+      "adrs": [],
+      "domain": "Harness.Telemetry.SpanStore",
+      "edges": [],
+      "id": "span-store",
+      "mission": "The span store's own domain, kept apart from the harness domain so the telemetry capture never observes its own writes.",
+      "name": "Span store",
+      "packages": [],
+      "plane": "observability",
+      "terms": [
+        {
+          "term": "Span",
+          "definition": "One finished span, in OpenTelemetry's shape."
+        },
+        {
+          "term": "Trace id",
+          "definition": "32 lowercase hex characters, as in a W3C traceparent."
+        },
+        {
+          "term": "Capture",
+          "definition": "The telemetry handler that writes spans; it skips events from this domain."
+        }
+      ]
+    }
+  ],
+  "first_party_orgs": [],
+  "planes": [
+    {
+      "id": "execution",
+      "name": "Execution",
+      "purpose": "Governed agent work: agent versions, runs, steps and invocations, the missions that bind them, and the journals they write."
+    },
+    {
+      "id": "observability",
+      "name": "Observability",
+      "purpose": "What the harness records about itself, kept apart from what it records about runs."
+    }
+  ],
+  "substrates": [],
+  "vendor_tokens": []
+}

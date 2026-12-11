@@ -1,0 +1,6 @@
+Before you change code: find the context this change touches in
+harness/docs/DOMAIN-MAP.md and read the ADRs its context links (each link shows
+the ADR's current status, read from the ADR; never follow a superseded one, and
+check what amends an accepted one). Then run `mix ash_agent.describe` or
+`mix ash_agent.validate` on the resource you will change, before you edit it.
+When you finish, say which ADRs governed the change.
