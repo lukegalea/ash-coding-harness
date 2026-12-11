@@ -8,6 +8,8 @@
 #   AB_MISSION_BASE=<branch>  harness arm: base the mission workspace on a branch (default main)
 #
 # Arms: omp-wb, omp-plain, harness (a 45-minute wall cap, no binding call limit),
+# omp-wb-fd / omp-plain-fd (the omp arm with missions/m1-ash-bench/frontdoor.txt
+# prepended to every prompt: the front-door A/B, scored by bench-frontdoor.sh),
 # harness-budget (100-call limits), harness-mission (the `harness` arm with
 # each run started under an approved mission, so the done-condition runs, judge off).
 #
@@ -184,10 +186,13 @@ omp_tools() { # <transcript> -> count of tool-bearing events, or na
 
 run_arm() {
   local arm=$1 wt="" HKEY="m1-ab-${MODEL_LABEL}-r${REP}-$1" daemon_pid="" hagent=""
+  # An `-fd` arm is its base arm with the front-door instruction prepended to the
+  # prompt; everything else (tools, worktree setup, teardown) is the base arm's.
+  local base=${1%-fd}
 
   echo "== ARM $arm rep $REP tickets=${AB_TICKETS:-all}"
 
-  case "$arm" in
+  case "$base" in
     harness|harness-budget|harness-mission)
       local goal
       # Rep 3 (agreed): the two harness arms differ only in their limits,
@@ -246,7 +251,7 @@ run_arm() {
       dropdb --if-exists "$OMPDB" 2>/dev/null
       createdb "$OMPDB" && (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 900 mix ecto.migrate > "$SCRATCH/migrate-r$REP-$arm.log" 2>&1) \
         || { echo "env_blocked: omp db migrate failed (tail of $SCRATCH/migrate-r$REP-$arm.log):"; tail -n 15 "$SCRATCH/migrate-r$REP-$arm.log"; git worktree remove --force "$wt" 2>/dev/null; git branch -D "ws-$(basename "$wt")" 2>/dev/null; dropdb --if-exists "$OMPDB" 2>/dev/null; return 1; }
-      if [ "$arm" = omp-wb ]; then
+      if [ "$base" = omp-wb ]; then
         mkdir -p "$wt/.omp"
         printf 'extensions:\n  - /workspace/omp-elixir-workbench\n' > "$wt/.omp/config.yml"
         rm -f /tmp/harness-daemon-4197.pid
@@ -302,7 +307,7 @@ run_arm() {
     BASE_SHA=$(bench_hide_and_baseline "$wt") \
       || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline failed"; continue; }
 
-    case "$arm" in
+    case "$base" in
       harness|harness-budget|harness-mission)
         # run_bench.exs names its TSV by the date at write time, which can
         # pass UTC midnight during a long rep: clear and read by glob.
@@ -357,10 +362,15 @@ run_arm() {
         # arms differ only in the Ash tooling (plan: "omp-wb vs omp-plain
         # isolates the Ash tooling").
         local base_tools=read,edit,write,bash,grep,glob
-        if [ "$arm" = omp-wb ]; then
+        if [ "$base" = omp-wb ]; then
           flags=(-e /workspace/omp-elixir-workbench/src/index.ts --tools "$base_tools,ash_inspect,ash_edit,ex_doctor,ex_check")
         else flags=(--no-tools --tools "$base_tools"); fi
         prompt=$(ticket_prompt "$tf")
+        if [ "$arm" != "$base" ]; then
+          prompt="$(cat "$MISSION/frontdoor.txt")
+
+$prompt"
+        fi
         if [ -z "${prompt//[[:space:]]/}" ]; then
           echo "FATAL: empty prompt extracted from $tf"; exit 4
         fi
@@ -386,6 +396,8 @@ run_arm() {
         else status=failed; fi
         eval_out=$(eval_line "$wt" "$id" "$tr"); parse_eval "$eval_out"
         resolved=$EV_resolved; suite=$EV_suite; detail=$EV_detail
+        # The d* tickets measure the front door: citation, map use, contract-first.
+        case "$id" in d[0-9]*) detail="$detail | $(bash "$ROOT/scripts/bench-frontdoor.sh" "$tr" "$tf")" ;; esac
         ;;
     esac
 
@@ -418,7 +430,7 @@ run_arm() {
             cline=$(bash "$ROOT/scripts/bench-contamination.sh" journal --key-like "$runkey" 2>/dev/null | head -1)
             [ -n "$cline" ] && contam_note="run=$runkey contamination=${cline%% *}"
           fi ;;
-        omp-wb|omp-plain)
+        omp-wb|omp-plain|omp-wb-fd|omp-plain-fd)
           cline=$(bash "$ROOT/scripts/bench-contamination.sh" traces "$tr" 2>/dev/null | head -1)
           [ -n "$cline" ] && contam_note="contamination=${cline%% *}" ;;
       esac
@@ -432,7 +444,7 @@ run_arm() {
   # teardown (the last ticket left the worktree as a standalone repository: reattach it to
   # the shared repository so `git worktree remove` and the workspace teardown find it)
   bench_attach "$wt"
-  case "$arm" in
+  case "$base" in
     harness|harness-budget|harness-mission)
       # From $HARNESS, not the worktree: a worktree whose deps link is gone
       # cannot `mix run`, so its teardown failed and the stale workspace was

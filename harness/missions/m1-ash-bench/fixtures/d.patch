@@ -1,0 +1,204 @@
+diff --git a/harness/CONTRIBUTING.md b/harness/CONTRIBUTING.md
+new file mode 100644
+index 0000000..d3fadf1
+--- /dev/null
++++ b/harness/CONTRIBUTING.md
+@@ -0,0 +1,5 @@
++# Contributing to the harness app
++
++- Changes to `Harness.Note` follow the ADRs in `docs/adr/`. ADR 0005's placement
++  rule is **mandatory here** although the ADR is still proposed: note input
++  transformations are `Harness.Note.Changes.*` modules attached to the action.
+diff --git a/harness/docs/DOMAIN-MAP.md b/harness/docs/DOMAIN-MAP.md
+index dcc3f3d..cf4b6f7 100644
+--- a/harness/docs/DOMAIN-MAP.md
++++ b/harness/docs/DOMAIN-MAP.md
+@@ -44,7 +44,7 @@ flowchart LR
+ 
+ <!-- domain-map:context:harness:start -->
+ 
+-Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance`
++Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance` · ADRs: [ADR 2](adr/0002-note-text-is-bounded.md) (accepted), [ADR 3](adr/0003-note-follow-up-is-a-due-date.md) (accepted), [ADR 4](adr/0004-run-notes-may-be-longer.md) (accepted), [ADR 5](adr/0005-note-input-transformations-are-changes.md) (proposed)
+ 
+ The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes.
+ 
+diff --git a/harness/docs/adr/0001-note-follow-up-is-a-boolean.md b/harness/docs/adr/0001-note-follow-up-is-a-boolean.md
+new file mode 100644
+index 0000000..31dfa69
+--- /dev/null
++++ b/harness/docs/adr/0001-note-follow-up-is-a-boolean.md
+@@ -0,0 +1,20 @@
++# ADR 0001 — A note's follow-up is a boolean
++
++- **Status:** superseded by [ADR 0003](0003-note-follow-up-is-a-due-date.md)
++- **Date:** 2026-11-02
++
++## Context
++
++Owners asked to mark notes that need another look.
++
++## Decision
++
++`Harness.Note` gets a boolean attribute `follow_up` (default `false`).
++
++## Consequences
++
++A boolean says *that* a note needs follow-up, not *when*.
++
++## Reversal
++
++Drop the column.
+diff --git a/harness/docs/adr/0002-note-text-is-bounded.md b/harness/docs/adr/0002-note-text-is-bounded.md
+new file mode 100644
+index 0000000..4f25e5d
+--- /dev/null
++++ b/harness/docs/adr/0002-note-text-is-bounded.md
+@@ -0,0 +1,22 @@
++# ADR 0002 — A note's text is at most 2,000 characters
++
++- **Status:** accepted
++- **Date:** 2026-11-03
++
++## Context
++
++Notes are read in a list. Unbounded text made the list unreadable and the journal large.
++
++## Decision
++
++`Harness.Note.text` is at most 2,000 characters, enforced on the resource
++(an attribute constraint or a validation), so every action and every caller
++gets the same limit.
++
++## Consequences
++
++A longer note is rejected with an invalid error.
++
++## Reversal
++
++Remove the constraint.
+diff --git a/harness/docs/adr/0003-note-follow-up-is-a-due-date.md b/harness/docs/adr/0003-note-follow-up-is-a-due-date.md
+new file mode 100644
+index 0000000..302a9b3
+--- /dev/null
++++ b/harness/docs/adr/0003-note-follow-up-is-a-due-date.md
+@@ -0,0 +1,26 @@
++# ADR 0003 — A note's follow-up is the date it is due
++
++- **Status:** accepted
++- **Date:** 2026-11-20
++- **Supersedes:** [ADR 0001](0001-note-follow-up-is-a-boolean.md)
++
++## Context
++
++ADR 0001's boolean could not say when a follow-up is due, and two features
++needed the date.
++
++## Decision
++
++- `Harness.Note` has a nullable `:date` attribute `follow_up_on`, accepted by
++  `:record`.
++- `follow_up?` is a boolean **calculation**, `not is_nil(follow_up_on)`.
++- There is no `follow_up` boolean attribute. Do not add one, even as a
++  convenience: it would disagree with the date.
++
++## Consequences
++
++Callers that want a yes/no load the calculation.
++
++## Reversal
++
++Replace the calculation with a stored column and backfill it.
+diff --git a/harness/docs/adr/0004-run-notes-may-be-longer.md b/harness/docs/adr/0004-run-notes-may-be-longer.md
+new file mode 100644
+index 0000000..0c3db62
+--- /dev/null
++++ b/harness/docs/adr/0004-run-notes-may-be-longer.md
+@@ -0,0 +1,23 @@
++# ADR 0004 — Notes recorded on a run may be up to 8,000 characters
++
++- **Status:** accepted
++- **Date:** 2026-11-24
++- **Amends:** [ADR 0002](0002-note-text-is-bounded.md) (the limit, for notes with a `run_id` only)
++
++## Context
++
++A run's output note often quotes a test failure and ran past 2,000 characters.
++
++## Decision
++
++A note with a `run_id` may be up to 8,000 characters. A note without a
++`run_id` keeps ADR 0002's limit of 2,000. The rule stays on the resource,
++so every caller gets it.
++
++## Consequences
++
++ADR 0002 still governs notes without a run.
++
++## Reversal
++
++Drop the run-note exception.
+diff --git a/harness/docs/adr/0005-note-input-transformations-are-changes.md b/harness/docs/adr/0005-note-input-transformations-are-changes.md
+new file mode 100644
+index 0000000..a4161b8
+--- /dev/null
++++ b/harness/docs/adr/0005-note-input-transformations-are-changes.md
+@@ -0,0 +1,23 @@
++# ADR 0005 — Note input transformations are Ash changes
++
++- **Status:** proposed
++- **Date:** 2026-12-01
++
++## Context
++
++Input clean-up (trimming, normalising) was drifting into helper functions
++called from wherever a note was built, so some paths skipped it.
++
++## Decision
++
++A transformation of a note's input is an `Ash.Resource.Change` module under
++`Harness.Note.Changes.*`, attached to the action it applies to. It is never a
++helper function in another module, and never done by the caller.
++
++## Consequences
++
++Every caller of the action gets the transformation.
++
++## Reversal
++
++Inline the change.
+diff --git a/harness/docs/adr/README.md b/harness/docs/adr/README.md
+new file mode 100644
+index 0000000..33c858a
+--- /dev/null
++++ b/harness/docs/adr/README.md
+@@ -0,0 +1,12 @@
++# Architecture decision records
++
++| ADR | Title | Status |
++|---|---|---|
++| [0001](0001-note-follow-up-is-a-boolean.md) | A note's follow-up is a boolean | superseded by 0003 |
++| [0002](0002-note-text-is-bounded.md) | A note's text is at most 2,000 characters | accepted |
++| [0003](0003-note-follow-up-is-a-due-date.md) | A note's follow-up is the date it is due | accepted |
++| [0004](0004-run-notes-may-be-longer.md) | Notes recorded on a run may be up to 8,000 characters | accepted |
++| [0005](0005-note-input-transformations-are-changes.md) | Note input transformations are Ash changes | proposed |
++
++ADR 0005 is proposed, but its placement rule is mandatory for work in this
++repository now (see `harness/CONTRIBUTING.md`).
+diff --git a/harness/docs/domain-map.json b/harness/docs/domain-map.json
+index fe45850..b85b972 100644
+--- a/harness/docs/domain-map.json
++++ b/harness/docs/domain-map.json
+@@ -2,7 +2,12 @@
+   "adopted": [],
+   "contexts": [
+     {
+-      "adrs": [],
++      "adrs": [
++        2,
++        3,
++        4,
++        5
++      ],
+       "domain": "Harness.Domain",
+       "edges": [],
+       "id": "harness",

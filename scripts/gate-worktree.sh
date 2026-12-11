@@ -63,6 +63,11 @@ echo "WARNINGS_TOTAL=$(grep -c 'warning:' "$OUT/compile.log")"
 echo "== non-vendor warnings:"
 grep -A4 'warning:' "$OUT/compile.log" | grep -E '^\s+(└─|│)?\s*(lib|test|config)/' | sort | uniq -c | head -40
 grep -B2 -A12 -E '^\*\* \(|== Compilation error' "$OUT/compile.log" | head -60
+# The domain map (harness/docs/DOMAIN-MAP.md) is generated from
+# harness/docs/domain-map.json and the domains; a rendered map that drifted
+# from its source fails the gate.
+timeout 900 mix ash_agent.domain_map --check > "$OUT/domain-map.log" 2>&1; echo "DOMAIN_MAP_CHECK_EXIT=$?"
+tail -3 "$OUT/domain-map.log"
 export PGDATABASE_TEST=$TESTDB PGUSER=${DB_USER:-postgres}
 dropdb --if-exists "$TESTDB" >/dev/null 2>&1; createdb "$TESTDB" && echo "TESTDB $TESTDB"
 MIX_ENV=test timeout 900 mix ecto.migrate > "$OUT/migrate.log" 2>&1; echo "MIGRATE_EXIT=$?"
