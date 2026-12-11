@@ -117,7 +117,7 @@ defmodule Harness.Mission.SelfCheckTest do
       ]
     }
 
-    assert SelfCheck.record_verdicts(verdict) == :ok
+    assert SelfCheck.record_verdicts(verdict, path, 2) == :ok
 
     table = Evidence.read(path)
     all_clauses = Catalogue.self_check_clauses()
@@ -142,6 +142,8 @@ defmodule Harness.Mission.SelfCheckTest do
     assert by_id["T/AC-4"]["citation"] == "ok"
     assert by_id["T/AC-5"]["citation"] == "error"
     assert Map.has_key?(by_id["T/AC-1"], "stamp")
+    assert by_id["T/AC-1"]["repairs"] == 2
+    assert by_id["T/AC-3"]["repairs"] == 2
 
     File.rm(path)
   end

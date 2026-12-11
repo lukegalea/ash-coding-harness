@@ -34,7 +34,8 @@ raw_rows =
            %{
              stamp: Map.get(row, "stamp", ""),
              stage: Map.get(row, "stage"),
-             citation: Map.get(row, "citation")
+             citation: Map.get(row, "citation"),
+             repairs: Map.get(row, "repairs")
            }}
         ]
 
@@ -49,16 +50,27 @@ pass_stats =
   |> Map.new(fn {clauses, rows} ->
     by_case = Enum.group_by(rows, fn {_c, case, _o, meta} -> {case, meta.stamp} end)
 
-    {passes, first_met} =
+    {rows_total, repairs_total, first_met} =
       by_case
       |> Map.values()
-      |> Enum.reduce({0, 0}, fn outcomes, {passes, first_met} ->
-        first_row = outcomes |> hd() |> elem(2)
-        {passes + length(outcomes), first_met + ((first_row == :met && 1) || 0)}
+      |> Enum.reduce({0, 0, 0}, fn outcomes, {rows, repairs, first_met} ->
+        {first_row, meta} = {outcomes |> hd() |> elem(2), outcomes |> hd() |> elem(3)}
+
+        # new files carry the run's repair count per row; older files fall
+        # back to row multiplicity (rows beyond the first were repair passes)
+        case_repairs =
+          case meta.repairs do
+            nil -> length(outcomes) - 1
+            n when is_integer(n) -> n
+            _other -> 0
+          end
+
+        {rows + length(outcomes), repairs + case_repairs,
+         first_met + ((first_row == :met && 1) || 0)}
       end)
 
     {clauses,
-     %{cases: map_size(by_case), rows: length(rows), passes: passes, first_met: first_met}}
+     %{cases: map_size(by_case), rows: rows_total, repairs: repairs_total, first_met: first_met}}
   end)
 
 citation_stats =
@@ -143,7 +155,7 @@ for {clauses, stats} <- Enum.sort(pass_stats) do
   IO.puts(
     "  #{String.pad_trailing(label, 46)} cases #{String.pad_trailing(to_string(stats.cases), 3)} " <>
       "first-pass met #{String.pad_trailing(to_string(stats.first_met), 3)} " <>
-      "repair rows #{stats.passes - stats.cases}"
+      "repair rows #{stats.repairs}"
   )
 end
 

@@ -275,6 +275,23 @@ defmodule Bench do
     # The mission arm has no person: a run the done-condition parked for review ends the ticket.
     final = Dev.Acceptance.watch(run, 10, terminal_blocked: if(item_key, do: [:review], else: []))
 
+    # The driver is the evidence writer (the one writer; see
+    # Harness.Mission.SelfCheck's moduledoc): the run's FINAL verdict, one row
+    # per criterion, with the run's repair count as the cost dimension. The
+    # path comes from the promoted HARNESS_SELF_CHECK_EVIDENCE; nothing
+    # records when it is unset.
+    case Map.get(final, :verdict) do
+      %{} = verdict ->
+        SelfCheck.record_verdicts(
+          verdict,
+          Harness.Mission.SelfCheck.evidence_path(),
+          Map.get(final, :repair_count)
+        )
+
+      _other ->
+        :ok
+    end
+
     wall_ms = System.os_time(:millisecond) - started_at
 
     output =

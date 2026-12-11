@@ -75,20 +75,28 @@ defmodule Harness.Mission.SelfCheck do
   end
 
   @doc """
-  Record every criterion entry of a staged verdict map (observed, journeys
-  and judged entries alike): one evidence line per criterion, the case being
-  the criterion's id (already prefixed with its catalogue path). A judged
-  entry also carries its citation validity: `"ok"` when the acceptance
-  judge's citations all sit inside the shortlist, `"error"` otherwise — the
-  judge's citation discipline, measurable per variant. Recording is off
+  Record every criterion entry of a run's final verdict map (observed,
+  journeys and judged entries alike): one evidence line per criterion, the
+  case being the criterion's id (already prefixed with its catalogue path).
+  A judged entry also carries its citation validity: `"ok"` when the
+  acceptance judge's citations all sit inside the shortlist, `"error"`
+  otherwise — the judge's citation discipline, measurable per variant.
+  `repairs` is the run's repair count, recorded per row.
+
+  The caller is the **bench driver**, after it watches a run to its terminal:
+  the done-condition itself records nothing, because the done-condition runs
+  inside any VM a mission's agent can reach — an agent running the harness's
+  own test suites in-process would otherwise write its fixtures' verdicts
+  into the run's evidence file (the 2026-12-11 contamination, twice). The
+  driver is the one writer; everything else defaults to off. Recording is off
   unless a path is set.
   """
-  @spec record_verdicts(map(), String.t() | nil) :: :ok
-  def record_verdicts(verdict, path \\ evidence_path())
+  @spec record_verdicts(map(), String.t() | nil, non_neg_integer() | nil) :: :ok
+  def record_verdicts(verdict, path \\ evidence_path(), repairs \\ nil)
 
-  def record_verdicts(_verdict, nil), do: :ok
+  def record_verdicts(_verdict, nil, _repairs), do: :ok
 
-  def record_verdicts(verdict, path) when is_map(verdict) do
+  def record_verdicts(verdict, path, repairs) when is_map(verdict) and is_binary(path) do
     for entry <- Map.get(verdict, "criteria", []),
         is_map(entry),
         id = Map.get(entry, "id"),
@@ -102,7 +110,8 @@ defmodule Harness.Mission.SelfCheck do
           "outcome" => to_string(String.to_atom(v)),
           "stage" => stage(entry),
           "citation" => citation(entry),
-          "stamp" => System.get_env("HARNESS_BENCH_STAMP", "")
+          "stamp" => System.get_env("HARNESS_BENCH_STAMP", ""),
+          "repairs" => repairs
         },
         path
       )
@@ -111,7 +120,7 @@ defmodule Harness.Mission.SelfCheck do
     :ok
   end
 
-  def record_verdicts(_verdict, _path), do: :ok
+  def record_verdicts(_verdict, _path, _repairs), do: :ok
 
   defp write_row(row, path) do
     File.write!(path, Jason.encode!(row) <> "\n", [:append])

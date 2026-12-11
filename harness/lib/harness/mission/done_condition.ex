@@ -57,7 +57,6 @@ defmodule Harness.Mission.DoneCondition do
         Keyword.put(opts, :journey_criteria, journeys)
       )
 
-    SelfCheck.record_verdicts(verdict)
     {:ok, verdict}
   end
 
