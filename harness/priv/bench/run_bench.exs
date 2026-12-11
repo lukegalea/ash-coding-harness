@@ -64,6 +64,16 @@ if mission_mode? do
   end
 end
 
+# Recording is Application-env opt-in (SelfCheck.evidence_path/0 reads no
+# ambient env): promote the driver's variable here so the bench VM records
+# while every subprocess the missions spawn — test suites included —
+# defaults to off.
+case System.get_env("HARNESS_SELF_CHECK_EVIDENCE") do
+  nil -> :ok
+  "" -> :ok
+  path -> Application.put_env(:harness, :self_check_evidence_path, path)
+end
+
 # --- workspace + daemon ----------------------------------------------------
 
 {:ok, missions} =

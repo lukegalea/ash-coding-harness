@@ -11,7 +11,10 @@ defmodule Harness.Mission.SelfCheck do
   clause names). An unknown clause name raises: a typo'd variant must fail
   the run, not silently send the full prompt.
 
-  When `HARNESS_SELF_CHECK_EVIDENCE` names a file, every judged criterion is
+  When evidence recording is enabled (`:harness, :self_check_evidence_path`
+  in Application env — the bench driver promotes its
+  `HARNESS_SELF_CHECK_EVIDENCE` environment variable there), every judged
+  criterion is
   recorded there as one JSON line — `{"clauses": [...], "case": ...,
   "outcome": ..., "stage": ..., "citation": ..., "stamp": ...}` — the
   evidence table `Harness.Induction.JudgePrompts` learns from. The stage is
@@ -27,7 +30,6 @@ defmodule Harness.Mission.SelfCheck do
   @app_env :self_check_clauses
   @env_clauses "HARNESS_SELF_CHECK_CLAUSES"
   @app_env_path :self_check_evidence_path
-  @env_path "HARNESS_SELF_CHECK_EVIDENCE"
 
   @doc "The selected clause subset, in the renderer's declared order."
   @spec clauses() :: [atom()]
@@ -41,7 +43,15 @@ defmodule Harness.Mission.SelfCheck do
   @doc "The evidence file's path, or `nil` when recording is off."
   @spec evidence_path() :: String.t() | nil
   def evidence_path do
-    Application.get_env(:harness, @app_env_path) || System.get_env(@env_path) || nil
+    # Application env only, never the ambient System env: the bench exports
+    # HARNESS_SELF_CHECK_EVIDENCE, and a mission's agent runs test suites as
+    # tool calls that inherit it — a suite whose done-condition evaluates a
+    # synthetic mission then appends its verdicts into the run's evidence
+    # file (seen 2026-12-11: 224 rows of SYNTHETIC-1 criteria, zero real
+    # ones). The bench driver promotes the env to Application env explicitly
+    # (run_bench.exs, like catalogue_root), so recording stays opt-in per VM
+    # and every subprocess defaults to off.
+    Application.get_env(:harness, @app_env_path) || nil
   end
 
   @doc "Record one judged criterion, when recording is on."

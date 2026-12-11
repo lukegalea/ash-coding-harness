@@ -48,9 +48,21 @@ defmodule Harness.Mission.SelfCheckTest do
   end
 
   describe "record/3" do
-    test "recording is off unless a path is set" do
+    test "recording is off unless a path is set — even when the ambient env carries one" do
+      assert SelfCheck.evidence_path() == nil
+
+      # the leak that contaminated the 2026-12-11 clause A/B: the bench exports
+      # HARNESS_SELF_CHECK_EVIDENCE, a mission's agent runs this suite as a
+      # tool call, and the ambient env silently turned recording on. Recording
+      # reads Application env only, so the ambient variable must be inert.
+      canary = Path.join(System.tmp_dir!(), "self-check-canary-#{System.unique_integer()}.jsonl")
+      System.put_env("HARNESS_SELF_CHECK_EVIDENCE", canary)
+      on_exit(fn -> System.delete_env("HARNESS_SELF_CHECK_EVIDENCE") end)
+
       assert SelfCheck.evidence_path() == nil
       assert SelfCheck.record("m/x", :met) == :ok
+      refute File.exists?(canary)
+      System.delete_env("HARNESS_SELF_CHECK_EVIDENCE")
     end
 
     test "a set path records one JSON line per judged criterion" do
