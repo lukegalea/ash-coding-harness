@@ -12,8 +12,13 @@ defmodule Harness.Mission.SelfCheck do
   the run, not silently send the full prompt.
 
   When `HARNESS_SELF_CHECK_EVIDENCE` names a file, every judged criterion is
-  recorded there as one JSON line — `{"clauses": [...], "case": ..., "outcome":
-  ...}` — the evidence table `Harness.Induction.JudgePrompts` learns from.
+  recorded there as one JSON line — `{"clauses": [...], "case": ...,
+  "outcome": ..., "stage": ..., "citation": ..., "stamp": ...}` — the
+  evidence table `Harness.Induction.JudgePrompts` learns from. The stage is
+  the criterion's stage (`observed`, `journeys`, `judged`); a judged row
+  also carries the acceptance judge's citation validity; the stamp is the
+  bench run the row belongs to (`HARNESS_BENCH_STAMP`), so pass counts
+  derived from row multiplicity never mix runs.
   Recording is off unless the path is set. The write is a local sidecar of
   the done-condition step (telemetry-like); it changes nothing the vendor
   records and takes no lock.
@@ -46,22 +51,27 @@ defmodule Harness.Mission.SelfCheck do
   def record(_case_id, _outcome, nil), do: :ok
 
   def record(case_id, outcome, path) when is_binary(case_id) do
-    line =
-      Jason.encode!(%{
+    write_row(
+      %{
         "clauses" => clauses() |> Enum.map(&Atom.to_string/1),
         "case" => case_id,
-        "outcome" => to_string(outcome)
-      })
-
-    File.write!(path, line <> "\n", [:append])
-    :ok
+        "outcome" => to_string(outcome),
+        "stage" => "unspecified",
+        "citation" => nil,
+        "stamp" => System.get_env("HARNESS_BENCH_STAMP", "")
+      },
+      path
+    )
   end
 
   @doc """
   Record every criterion entry of a staged verdict map (observed, journeys
   and judged entries alike): one evidence line per criterion, the case being
-  the criterion's id (already prefixed with its catalogue path). Recording
-  is off unless a path is set.
+  the criterion's id (already prefixed with its catalogue path). A judged
+  entry also carries its citation validity: `"ok"` when the acceptance
+  judge's citations all sit inside the shortlist, `"error"` otherwise — the
+  judge's citation discipline, measurable per variant. Recording is off
+  unless a path is set.
   """
   @spec record_verdicts(map(), String.t() | nil) :: :ok
   def record_verdicts(verdict, path \\ evidence_path())
@@ -75,13 +85,43 @@ defmodule Harness.Mission.SelfCheck do
         v = Map.get(entry, "verdict"),
         is_binary(id),
         is_binary(v) do
-      record(id, String.to_atom(v), path)
+      write_row(
+        %{
+          "clauses" => clauses() |> Enum.map(&Atom.to_string/1),
+          "case" => id,
+          "outcome" => to_string(String.to_atom(v)),
+          "stage" => stage(entry),
+          "citation" => citation(entry),
+          "stamp" => System.get_env("HARNESS_BENCH_STAMP", "")
+        },
+        path
+      )
     end
 
     :ok
   end
 
   def record_verdicts(_verdict, _path), do: :ok
+
+  defp write_row(row, path) do
+    File.write!(path, Jason.encode!(row) <> "\n", [:append])
+    :ok
+  end
+
+  defp stage(entry), do: to_string(entry["stage"] || entry["kind"] || "unknown")
+
+  # The judged entries are `AshAcceptance.AgentRun.Judged.entry/4` maps: the
+  # cascade's result list carries `citation_error` when a verdict cited
+  # outside the shortlist (or a supports/contradicts that cited nothing).
+  defp citation(entry) do
+    case entry["judged"] do
+      [result | _] when is_map(result) ->
+        if result["citation_error"], do: "error", else: "ok"
+
+      _other ->
+        nil
+    end
+  end
 
   defp from_env do
     case System.get_env(@env_clauses) do

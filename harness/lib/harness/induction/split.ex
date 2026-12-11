@@ -16,14 +16,14 @@ defmodule Harness.Induction.Split do
   `measure/2` refuses to score at all when fewer outcomes arrived than the
   configured minimum: no evidence is not a score.
 
-  The draw, digest and disjoint-check discipline now also ships upstream
+  The draw, digest and disjoint-check discipline ships upstream
   (`AshJudgments.Calibration.Splits`, ash_judgments #65 — the Gate 0
-  upstream extraction, 2026-12-10). This module keeps its own
-  byte-identical implementation for now: the upstream draw was found to
-  place the same salt+key on different sides than the draws recorded in
-  this repo's manifests, and recorded evidence stays continuous with the
-  draws that produced it. Aligning the two is future work; until then a
-  bump of the vendored package still brings its fixes and advisories.
+  upstream extraction, 2026-12-10): this module delegates those primitives
+  to it and adds what the package does not carry — the `:audit` side, the
+  manifest, its verification and the measure. The upstream draw hashes the
+  salted key twice (the digest of `"salt:key"` is hashed again); manifests
+  self-describe their method, so partitions recorded before this module
+  adopted the upstream draw still verify against their own side lists.
 
   Pure: no config, no application env, no clock, no database.
   """
@@ -33,7 +33,7 @@ defmodule Harness.Induction.Split do
   @default_weights [optimise: 25, calibration: 50, test: 25]
   @default_salt "harness.induction.split.v1"
   @default_minimum_held_out 10
-  @method "sha256(salt:key) as an unsigned big-endian integer mod 100, over cumulative weights; audit is never drawn"
+  @method "sha256(sha256(salt:key)) as an unsigned big-endian integer mod 100, over cumulative weights; audit is never drawn"
 
   @type split :: :optimise | :calibration | :test | :audit
   @type partition :: %{
@@ -44,12 +44,18 @@ defmodule Harness.Induction.Split do
 
   @doc "The four sides, lowest draw order first."
   @spec splits() :: [split()]
-  def splits, do: @splits
+  def splits, do: AshJudgments.Calibration.Splits.valid_splits()
+
+  @doc "The draw `assign/2` and every manifest of this module describe."
+  @spec method() :: String.t()
+  def method, do: @method
 
   @doc """
-  The side `key` draws under `salt` and `weights`: the SHA-256 of
-  `"salt:key"` read as an unsigned big-endian integer mod 100, walked over
-  the cumulative weights in draw order. Deterministic across processes.
+  The side `key` draws under `salt` and `weights`: the SHA-256 of the
+  `"salt:key"` digest, read as an unsigned big-endian integer mod 100,
+  walked over the cumulative weights in draw order (the upstream draw,
+  `AshJudgments.Calibration.Splits.assign_split/2`). Deterministic across
+  processes.
   """
   @spec assign(String.t(), keyword()) :: :optimise | :calibration | :test
   def assign(key, opts \\ []) when is_binary(key) do
@@ -60,17 +66,7 @@ defmodule Harness.Induction.Split do
       raise ArgumentError, "a split key must not be blank"
     end
 
-    bucket =
-      :crypto.hash(:sha256, salt <> ":" <> key)
-      |> :binary.decode_unsigned()
-      |> rem(100)
-
-    bounds = cumulative_bounds(weights)
-
-    case Enum.find(bounds, fn {_split, upper} -> bucket < upper end) do
-      {split, _upper} -> split
-      nil -> :test
-    end
+    AshJudgments.Calibration.Splits.assign_split(key, salt: salt, weights: weights)
   end
 
   @doc """
@@ -79,21 +75,12 @@ defmodule Harness.Induction.Split do
   are equal.
   """
   @spec digest(Enumerable.t()) :: String.t()
-  def digest(ids) do
-    payload = ids |> Enum.map(&to_string/1) |> Enum.uniq() |> Enum.sort() |> Enum.join("\n")
-    "sha256:" <> Base.encode16(:crypto.hash(:sha256, payload), case: :lower)
-  end
+  def digest(ids), do: AshJudgments.Calibration.Splits.split_digest(ids)
 
   @doc "The ids both sides carry, if any."
   @spec verify_disjoint(Enumerable.t(), Enumerable.t()) ::
           :ok | {:error, {:split_overlap, [String.t()]}}
-  def verify_disjoint(a, b) do
-    shared = MapSet.intersection(MapSet.new(a), MapSet.new(b)) |> MapSet.to_list() |> Enum.sort()
-
-    if shared == [],
-      do: :ok,
-      else: {:error, {:split_overlap, shared}}
-  end
+  def verify_disjoint(a, b), do: AshJudgments.Calibration.Splits.verify_disjoint(a, b)
 
   @doc """
   Draw every id onto a side and record the manifest. `:audit_ids` names ids
@@ -246,16 +233,6 @@ defmodule Harness.Induction.Split do
 
   defp boolean(true), do: 1
   defp boolean(false), do: 0
-
-  defp cumulative_bounds(weights) do
-    {pairs, _} =
-      Enum.map_reduce(@draw_order, 0, fn side, acc ->
-        upper = acc + Keyword.fetch!(weights, side)
-        {{side, upper}, upper}
-      end)
-
-    pairs
-  end
 
   defp validate_weights!(weights) do
     unless Keyword.keyword?(weights) and

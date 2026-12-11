@@ -45,12 +45,6 @@ defmodule Harness.Mission.DoneCondition do
   # criterion with no `"observe"` would otherwise reach the judged stage).
   @impl true
   def check(run, mission, output, opts) do
-    File.write!(
-      "/tmp/ach-recdbg.log",
-      "CHECK-ENTER key=#{inspect(Map.get(mission, :key))} self_check_evidence=#{inspect(System.get_env("HARNESS_SELF_CHECK_EVIDENCE"))} app=#{inspect(Application.get_env(:harness, :self_check_evidence_path))}\n",
-      [:append]
-    )
-
     criteria = Enum.map(mission.criteria || [], &stringify/1)
     {journeys, others} = Enum.split_with(criteria, &AshJourneys.Criterion.journey?/1)
 

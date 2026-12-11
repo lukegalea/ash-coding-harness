@@ -20,14 +20,23 @@ if not File.exists?(path), do: raise("no evidence at #{path}")
 table = Evidence.read(path)
 
 # The raw rows keep the repair dynamics that last-wins hides: for each
-# {clauses, case}, the first recorded outcome is the variant's un-repaired
-# behaviour, and every extra row is a repair pass.
+# {clauses, case, stamp}, the first recorded outcome is the variant's
+# un-repaired behaviour, and every extra row is a repair pass. The stamp
+# (the bench run a row belongs to) keeps passes from mixing across runs;
+# older files without stamps read as one run.
 raw_rows =
   File.stream!(path)
   |> Enum.flat_map(fn line ->
     case Jason.decode(line) do
-      {:ok, %{"clauses" => clauses, "case" => case, "outcome" => outcome}} ->
-        [{Enum.map(clauses, &String.to_atom/1), case, String.to_atom(outcome)}]
+      {:ok, %{"clauses" => clauses, "case" => case, "outcome" => outcome} = row} ->
+        [
+          {Enum.map(clauses, &String.to_atom/1), case, String.to_atom(outcome),
+           %{
+             stamp: Map.get(row, "stamp", ""),
+             stage: Map.get(row, "stage"),
+             citation: Map.get(row, "citation")
+           }}
+        ]
 
       _other ->
         []
@@ -36,21 +45,33 @@ raw_rows =
 
 pass_stats =
   raw_rows
-  |> Enum.group_by(fn {clauses, _case, _outcome} -> clauses end)
+  |> Enum.group_by(fn {clauses, _case, _outcome, _meta} -> clauses end)
   |> Map.new(fn {clauses, rows} ->
-    by_case = Enum.group_by(rows, fn {_c, case, _o} -> case end)
+    by_case = Enum.group_by(rows, fn {_c, case, _o, meta} -> {case, meta.stamp} end)
 
     {passes, first_met} =
       by_case
       |> Map.values()
       |> Enum.reduce({0, 0}, fn outcomes, {passes, first_met} ->
-        first = outcomes |> hd() |> elem(2)
-        {passes + length(outcomes), first_met + ((first == :met && 1) || 0)}
+        first_row = outcomes |> hd() |> elem(2)
+        {passes + length(outcomes), first_met + ((first_row == :met && 1) || 0)}
       end)
 
     {clauses,
      %{cases: map_size(by_case), rows: length(rows), passes: passes, first_met: first_met}}
   end)
+
+citation_stats =
+  raw_rows
+  |> Enum.filter(fn {_c, _case, _o, meta} -> meta.stage == "judged" end)
+  |> Enum.group_by(fn {clauses, _case, _o, _meta} -> clauses end)
+  |> Map.new(fn {clauses, rows} ->
+    errors = Enum.count(rows, fn {_c, _case, _o, meta} -> meta.citation == "error" end)
+    {clauses, %{judged: length(rows), errors: errors}}
+  end)
+
+stamps =
+  raw_rows |> MapSet.new(fn {_c, _case, _o, meta} -> meta.stamp end) |> MapSet.to_list()
 
 case map_size(table) do
   0 -> raise "no readable outcomes in #{path}"
@@ -76,7 +97,8 @@ IO.puts("")
 IO.puts(
   "cases: #{map_size(table)} outcomes over #{length(run.partition.optimise)} optimise, " <>
     "#{length(run.partition.calibration)} calibration, #{length(run.partition.test)} test, " <>
-    "#{length(run.partition.audit)} audit (salt #{run.partition.manifest["salt"]})"
+    "#{length(run.partition.audit)} audit (salt #{run.partition.manifest["salt"]}, " <>
+    "draw: #{Split.method()})"
 )
 
 IO.puts("")
@@ -101,8 +123,6 @@ for {signal, evaluation, claim} <-
   )
 end
 
-top_claim = hd(run.claims)
-
 IO.puts("")
 
 IO.puts(
@@ -125,4 +145,36 @@ for {clauses, stats} <- Enum.sort(pass_stats) do
       "first-pass met #{String.pad_trailing(to_string(stats.first_met), 3)} " <>
       "repair rows #{stats.passes - stats.cases}"
   )
+end
+
+IO.puts("")
+
+stamps_label = Enum.join(Enum.sort(stamps), ", ")
+stamps_label = if stamps_label == "", do: "(none recorded)", else: stamps_label
+
+IO.puts("bench runs in this file (stamps): #{stamps_label}")
+
+IO.puts("")
+
+IO.puts(
+  "Judge citations (rows the judged stage produced; an error is a verdict whose citations left the shortlist):"
+)
+
+if citation_stats == %{} do
+  IO.puts("  (no judged rows recorded — this file predates stage recording)")
+else
+  for {clauses, stats} <- Enum.sort(citation_stats) do
+    label = Enum.join(clauses, ",")
+    label = if label == "", do: "(no clauses)", else: label
+
+    rate =
+      if stats.judged == 0,
+        do: "-",
+        else: :erlang.float_to_binary(100 * stats.errors / stats.judged, decimals: 1)
+
+    IO.puts(
+      "  #{String.pad_trailing(label, 46)} judged #{String.pad_trailing(to_string(stats.judged), 4)} " <>
+        "citation errors #{String.pad_trailing(to_string(stats.errors), 3)} (#{rate}%)"
+    )
+  end
 end
