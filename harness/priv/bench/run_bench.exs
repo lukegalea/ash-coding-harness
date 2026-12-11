@@ -43,7 +43,7 @@ results_dir = System.get_env("HARNESS_BENCH_RESULTS", Path.join(harness_root, "b
 
 tickets_dir =
   System.get_env("HARNESS_BENCH_TICKETS") ||
-    Path.join(harness_root, ["missions", mission_key, "tickets"])
+    Path.join([harness_root, "missions", mission_key, "tickets"])
 
 # (Not `case` here: a top-level `var = case ... end` loses the binding
 # under Elixir's .exs script-form case expansion; `if` is safe.)
