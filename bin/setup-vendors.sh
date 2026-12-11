@@ -41,7 +41,7 @@ add() {
 
 add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "30e9862128a13a4f7828a95c2dc60e98c3c14365"
 add ash_agent_tools "https://github.com/lukegalea/ash_agent_tools.git" "c9af3474acedf8fcaf2baa7e63cd231362ecbc17"
-add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "f1b724054c0199aa0642934371b190617948545e"
+add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "c16ec57acc82f979ba7307895c44073cec4d9d91"
 add ash_acceptance  "https://github.com/lukegalea/ash_acceptance.git"  "ca4196ce6b1b8beafd2c81d5691d72b2bac5b4c4"
 
 echo "vendors ready: $(ls -d */ | tr '\n' ' ')"
