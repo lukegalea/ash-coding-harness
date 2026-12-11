@@ -11,7 +11,7 @@ github.com can bootstrap them.
 |---|---|---|---|---|
 | `ash_agent` | `30e9862128a13a4f7828a95c2dc60e98c3c14365` | `main` (head after #47 verify_with merged, 2026-12-08 released main; #54, #55, #49, #50 and #56 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `c9af3474acedf8fcaf2baa7e63cd231362ecbc17` | `master` (head after #46 merged, 2026-12-04) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
-| `ash_judgments` | `f1b724054c0199aa0642934371b190617948545e` | `main` (head after #51 journeys-touched merged, 2026-12-08 released main) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
+| `ash_judgments` | `c16ec57` | `main` (head after #66; carries #65, the four-way split discipline — Gate 0 upstream extraction, 2026-12-10) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `ca4196ce6b1b8beafd2c81d5691d72b2bac5b4c4` | `main` (head after #31 evidence atoms, 2026-12-08 released main) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 
 ```sh
