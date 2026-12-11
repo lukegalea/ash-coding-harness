@@ -21,11 +21,15 @@ defmodule Harness.AI.GuardedReqLLM do
   @owner Harness.Execution.Identity.owner_actor()
 
   # A whole model call — retries included — dies at fifteen minutes; a stream
-  # that stops making semantic progress dies at five. Generous by design: the
-  # watchdog exists so a hung call cannot park a run forever, not to race a
-  # slow but working generation.
+  # that stops making semantic progress dies at two. The idle watchdog counts
+  # real tokens only (req_llm classifies provider keep-alive comments as
+  # non-semantic), so a healthy stream that is actually generating resets it
+  # continuously and never trips it — two minutes of silence means the model
+  # has stopped, not that it is thinking slowly. The totals are generous by
+  # design: the watchdog exists so a hung call cannot park a run forever, not
+  # to race a slow but working generation.
   @default_total_timeout 15 * 60 * 1_000
-  @default_stream_idle_timeout 5 * 60 * 1_000
+  @default_stream_idle_timeout 2 * 60 * 1_000
 
   defp timeout(key, default) do
     Application.get_env(:harness, __MODULE__, []) |> Keyword.get(key, default)
