@@ -74,6 +74,50 @@ case System.get_env("HARNESS_SELF_CHECK_EVIDENCE") do
   path -> Application.put_env(:harness, :self_check_evidence_path, path)
 end
 
+# Compaction's log-only observer (rollout stage two): promote the flag and
+# append every would-trigger to a JSONL, so the stage-three decision cites
+# measured rates instead of a guess. Off unless the driver asks for it.
+case System.get_env("HARNESS_COMPACTION_OBSERVE") do
+  v when v in [nil, "", "0"] ->
+    :ok
+
+  _enabled ->
+    loop = Application.get_env(:harness, :loop, [])
+
+    compaction =
+      loop
+      |> Keyword.get(:compaction, [])
+      |> Keyword.put(:enabled, true)
+
+    Application.put_env(:harness, :loop, Keyword.put(loop, :compaction, compaction))
+
+    case System.get_env("HARNESS_COMPACTION_EVENTS") do
+      path when path not in [nil, ""] ->
+        :telemetry.attach(
+          "bench-compaction-observer",
+          [:harness, :loop, :compaction],
+          fn _event, measurements, metadata, _config ->
+            row = %{
+              "stamp" => System.get_env("HARNESS_BENCH_STAMP", ""),
+              "boundary" => metadata[:boundary],
+              "span_messages" => metadata[:span_messages],
+              "span_tokens" => measurements[:span_tokens],
+              "watermark" => metadata[:watermark],
+              "merge" => metadata[:merge?]
+            }
+
+            File.write!(path, Jason.encode!(row) <> "\n", [:append])
+          end,
+          nil
+        )
+
+        IO.puts("BENCH compaction observer on -> #{path}")
+
+      _unset ->
+        :ok
+    end
+end
+
 # The writer must exist before any ticket runs. A bad reference here once
 # raised inside every ticket's watched run, was caught by the driver's
 # per-ticket rescue, and marked the whole arm crashed after each mission had

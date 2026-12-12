@@ -151,6 +151,10 @@ observer's `enabled` flag gates the log-only stage independently):
 * tests: the replay lookup makes no second model call, a refused summary
   leaves the conversation byte-identical, a drifted covered block raises, and
   the writer is inert with the flag off.
+* the observer's sink: the bench driver enables the log-only observer
+  (`HARNESS_COMPACTION_OBSERVE=1`) and appends every would-trigger to a JSONL
+  (`HARNESS_COMPACTION_EVENTS=<path>`) with its stamp, boundary, span size and
+  watermark, so the default-on decision can cite measured trigger rates.
 
 The rollout's last step — enabling the writer on one lane, then by default —
 still needs a person and the bench's measured trigger rates from the log-only
