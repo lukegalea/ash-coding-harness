@@ -11,5 +11,6 @@ always a person's recorded act.
 | [steering-while-busy](steering-while-busy.md) | no seam for user input mid-turn | decision fixed ahead of a session host |
 | [remote-execution-fencing](remote-execution-fencing.md) | MCP calls carry no identity or replay protection | blocked until a remote executor exists |
 | [compaction-summary](compaction-summary.md) | fold truncates old tool results; nothing summarises | pure core can precede any flag |
+| [clause-ab](clause-ab.md) | do the three self-check sentences earn their place over `check_each` alone | fire 1: non-inferiority (42/42 both, 0 repairs); cost pending the crossover fire |
 | [judge-threshold-ab](judge-threshold-ab.md) | the acceptance judge's admission policy has never been varied on evidence | queued: needs a labelled judged-criteria corpus |
 | [compaction-seam](compaction-seam.md) | where the summarisation writer runs and where the summary lives | decided: prepare_messages + a host record; slice three gated on the writer flag |
