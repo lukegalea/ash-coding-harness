@@ -74,6 +74,19 @@ case System.get_env("HARNESS_SELF_CHECK_EVIDENCE") do
   path -> Application.put_env(:harness, :self_check_evidence_path, path)
 end
 
+# The writer must exist before any ticket runs. A bad reference here once
+# raised inside every ticket's watched run, was caught by the driver's
+# per-ticket rescue, and marked the whole arm crashed after each mission had
+# already completed - the evidence silently lost. Refuse instead.
+if Application.get_env(:harness, :self_check_evidence_path) not in [nil, ""] do
+  Code.ensure_loaded?(Harness.Mission.SelfCheck)
+
+  unless function_exported?(Harness.Mission.SelfCheck, :record_verdicts, 3) do
+    raise "HARNESS_SELF_CHECK_EVIDENCE is set but " <>
+            "Harness.Mission.SelfCheck.record_verdicts/3 is not available"
+  end
+end
+
 # --- workspace + daemon ----------------------------------------------------
 
 {:ok, missions} =
@@ -282,7 +295,7 @@ defmodule Bench do
     # records when it is unset.
     case Map.get(final, :verdict) do
       %{} = verdict ->
-        SelfCheck.record_verdicts(
+        Harness.Mission.SelfCheck.record_verdicts(
           verdict,
           Harness.Mission.SelfCheck.evidence_path(),
           Map.get(final, :repair_count)
