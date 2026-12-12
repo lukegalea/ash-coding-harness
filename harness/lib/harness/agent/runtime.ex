@@ -64,7 +64,11 @@ defmodule Harness.AgentRuntime do
   # the exact conversation the model is about to get — flag-gated and
   # best-effort: a failure in the observer never changes the messages.
   @impl true
-  def prepare_messages(_run, messages) do
+  def prepare_messages(run, messages) do
+    # Compaction's writer (rollout stage three, `compaction: [writer: true]`):
+    # summarise once, read the accepted summary back, and hand the model the
+    # projected view. Flag off means the conversation is returned untouched.
+    messages = Harness.Loop.CompactionWriter.write(run, messages)
     observe_compaction(messages)
 
     AshAgent.Loop.prepare_messages(messages,

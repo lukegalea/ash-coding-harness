@@ -136,3 +136,22 @@ writer has its own flag under the stage-two observer's):
 4. Bench on one lane (scripted model), then the default-on decision cites
    measured trigger rates from the log-only telemetry — a person flips it,
    per the ladder.
+
+### Status
+
+Built, behind its own flag (`loop -> compaction -> writer: true`; the
+observer's `enabled` flag gates the log-only stage independently):
+
+* the record table (`harness_loop_compactions`): append-only rows keyed by run
+  id and boundary, digest-bound, so a replayed step reads the summary that
+  fits its own conversation length;
+* the writer (`Harness.Loop.CompactionWriter`) wired into
+  `AgentRuntime.prepare_messages/2`, routed through the overridable transport
+  under the `:compaction` label with its own 120 s / 60 s watchdogs;
+* tests: the replay lookup makes no second model call, a refused summary
+  leaves the conversation byte-identical, a drifted covered block raises, and
+  the writer is inert with the flag off.
+
+The rollout's last step — enabling the writer on one lane, then by default —
+still needs a person and the bench's measured trigger rates from the log-only
+telemetry.
