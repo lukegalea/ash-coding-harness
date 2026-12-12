@@ -7,7 +7,7 @@
 
 require Logger
 
-alias Harness.Induction.{Record, Split}
+alias Harness.Induction.Split
 alias Harness.Induction.JudgePrompts.Evidence
 
 path = System.get_env("HARNESS_SELF_CHECK_EVIDENCE")
@@ -173,7 +173,14 @@ IO.puts(
 )
 
 if citation_stats == %{} do
-  IO.puts("  (no judged rows recorded — this file predates stage recording)")
+  message =
+    if Enum.any?(raw_rows, fn {_clauses, _case, _outcome, meta} -> meta.stage != nil end) do
+      "  (no judged rows recorded — the judge was off in this fire)"
+    else
+      "  (no judged rows recorded — this file predates stage recording)"
+    end
+
+  IO.puts(message)
 else
   for {clauses, stats} <- Enum.sort(citation_stats) do
     label = Enum.join(clauses, ",")
