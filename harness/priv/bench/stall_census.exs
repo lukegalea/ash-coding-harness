@@ -18,11 +18,13 @@ path = System.get_env("HARNESS_BENCH_CENSUS_PATH")
 since = DateTime.from_unix!(String.to_integer(since_raw))
 owner = Harness.Execution.Identity.owner_actor()
 
+# Read the window in Elixir: the filter macro wants a compiled resource
+# context this script does not have, and the table is small.
 calls =
   Harness.ModelCall
-  |> Ash.Query.filter(started_at >= ^since)
   |> Ash.Query.sort(started_at: :asc)
   |> Ash.read!(actor: owner)
+  |> Enum.filter(&(&1.started_at >= since))
 
 by_status =
   calls |> Enum.frequencies_by(& &1.status) |> Map.new(fn {k, v} -> {to_string(k), v} end)
