@@ -122,7 +122,7 @@ defmodule Harness.Loop.CompactionWriter do
     end
   end
 
-  defp fallback(conversation, nil, messages), do: messages
+  defp fallback(_conversation, nil, messages), do: messages
   defp fallback(conversation, _row, _messages), do: Compaction.project(conversation)
 
   # -- the stored summary, materialised ---------------------------------------
