@@ -51,6 +51,33 @@ variant, and the induction kernel ranks the variants on that evidence.
   −38%, steps −4.6%. Two extra sentences cannot account for a third of the
   tokens; treat this as an arm-order artifact until the crossover fire.
 
+### The crossover fire was invalidated by run-quality drift
+
+The crossover fire (arm order reversed) was stopped after five tickets: every
+`check_each` ticket came back `failed / not_met / 3 repairs` at 84-122 steps
+and 5-12M tokens, where the *same* arm had met 42/42 under the same code and
+tickets two hours earlier. Same checkout, same tickets, same environment;
+only the time of day differed.
+
+The endpoint is not down: a canary (three tiny calls through the same
+transport) passes in 4-10 s. The collapse is mission-scale, and the parallel
+private line independently recorded the class at the same moment (its §72:
+model streams stalling; retry after 60 s instead of waiting out the 300 s
+step lease). The public line's transport fails a stalled call after its
+idle watchdog instead of retrying it, so a stalled step spends its budget.
+
+Consequences, recorded rather than papered over:
+
+* the crossover fire's data (`results6`) is kept and **not cited**; the
+  economy claim remains unproven;
+* the comparison design needs arm interleaving at ticket granularity (or an
+  ABBA sequence repeated within one endpoint-health window) before cost
+  numbers mean anything;
+* a fire needs a stall census beside its evidence - the private line's §72
+  fix will reach this line by snapshot and is the adoption to watch for;
+* the non-inferiority result from fire 1 stands: it is an outcome claim on a
+  fire that ran clean, and drift affects both arms equally when it is absent.
+
 ## Recommendation (a person flips it)
 
 Adopt `check_each` alone as the default self-check clause set — same
