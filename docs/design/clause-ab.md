@@ -1,8 +1,10 @@
 # Clause A/B: the self-check prompt's three sentences, measured
 
 Status: fire 1 complete (2026-12-12, stamps `ab-a-1797043818` /
-`ab-b-1797050019`); a crossover fire with the arm order reversed is running.
-The adoption decision waits for it. Designs propose; a person decides.
+`ab-b-1797050019`). The crossover fire was invalidated by run-quality drift
+(below) and is superseded by the interleaved design. `check_each` alone was
+adopted as the default on 2026-12-12; the cost comparison is still open.
+Designs propose; a person decides.
 
 ## Question
 
@@ -78,13 +80,28 @@ Consequences, recorded rather than papered over:
 * the non-inferiority result from fire 1 stands: it is an outcome claim on a
   fire that ran clean, and drift affects both arms equally when it is absent.
 
-## Recommendation (a person flips it)
+## Interleaved arms (the cost design that survives drift)
 
-Adopt `check_each` alone as the default self-check clause set — same
-verdicts, shorter prompt — once the crossover fire shows the cost delta
-survives order reversal. If it does not survive, the honest verdict is
-"indistinguishable on outcome, no cost evidence" and the default stays as
-written until a judged-criteria corpus makes a real comparison possible.
+Sequential arms confound the cost delta with whatever the endpoint does
+between them, and the crossover showed how large that effect can be.
+`scripts/clause-ab-interleaved.sh` pairs the variants per ticket: each ticket
+runs under both variants, adjacently, from a fresh workspace off `main`, with
+the starting arm alternating by ticket (first ticket: A then B; second: B then
+A; ...). A three-call canary (`priv/bench/canary.exs`) runs before every
+ticket and aborts the fire when the endpoint cannot answer a short prompt, so
+a pair is only written when both arms saw one healthy endpoint. After every
+run, a stall census (`priv/bench/stall_census.exs`) appends the run's
+model-call counts to `census.jsonl` beside the evidence: a failure that is a
+stall reads differently from a failure that is an answer. The paired readout
+is `priv/bench/clause_ab_paired.exs`; the ranking report is unchanged.
+
+## Adopted: `check_each` alone is the default
+
+Adopted by the owner on 2026-12-12. `Harness.Mission.SelfCheck` defaults to
+`[:check_each]`; the full prompt stays expressible by naming all three
+clauses, and bench arms pass their subset explicitly, as this A/B already
+did. The basis is the outcome tie above; the cost delta stays unproven until
+the interleaved fire lands, and nothing about this adoption depends on it.
 
 ## What it took to measure honestly
 
@@ -104,6 +121,7 @@ Three defects made every recent fire measure nothing (all fixed, PRs #18,
 
 ## Next
 
-- Crossover fire (B first) → final cost comparison and the adoption call.
+- Interleaved fire (`scripts/clause-ab-interleaved.sh`) → the cost comparison
+  the sequential fires could not give.
 - A judged arm (judge on, judged outcomes per variant) if a superiority
   claim is wanted; the judge-threshold arm still waits on a labelled corpus.

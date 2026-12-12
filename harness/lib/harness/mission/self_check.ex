@@ -4,12 +4,17 @@ defmodule Harness.Mission.SelfCheck do
   are recorded.
 
   The self-check prompt's instruction clauses can be sent in any subset
-  (`Harness.Mission.Catalogue.self_check_prompt/2`). The default is all
-  three — the prompt as written. A bench arm selects a variant two ways:
-  the application env `:harness, :self_check_clauses` (a list of clause
-  atoms), or the environment `HARNESS_SELF_CHECK_CLAUSES` (comma-separated
-  clause names). An unknown clause name raises: a typo'd variant must fail
-  the run, not silently send the full prompt.
+  (`Harness.Mission.Catalogue.self_check_prompt/2`). The default is
+  `check_each` alone: the clause A/B measured the two extra sentences as
+  non-inferior on fourteen tickets (both variants exact on the optimise and
+  calibration sides, 42/42 first-pass in each arm; see
+  `docs/design/clause-ab.md`), and the owner adopted the shorter prompt on
+  2026-12-12. The full prompt stays expressible by naming all three clauses.
+  A bench arm selects a variant two ways: the application env
+  `:harness, :self_check_clauses` (a list of clause atoms), or the
+  environment `HARNESS_SELF_CHECK_CLAUSES` (comma-separated clause names).
+  An unknown clause name raises: a typo'd variant must fail the run, not
+  silently send the full prompt.
 
   When evidence recording is enabled (`:harness, :self_check_evidence_path`
   in Application env — the bench driver promotes its
@@ -29,6 +34,9 @@ defmodule Harness.Mission.SelfCheck do
 
   @app_env :self_check_clauses
   @env_clauses "HARNESS_SELF_CHECK_CLAUSES"
+  # What a mission sends when nothing names a variant: the clause A/B's
+  # outcome tie plus the owner's adoption (docs/design/clause-ab.md).
+  @default_clauses [:check_each]
   @app_env_path :self_check_evidence_path
 
   @doc "The selected clause subset, in the renderer's declared order."
@@ -144,7 +152,7 @@ defmodule Harness.Mission.SelfCheck do
 
   defp from_env do
     case System.get_env(@env_clauses) do
-      nil -> Harness.Mission.Catalogue.self_check_clauses()
+      nil -> @default_clauses
       raw -> raw |> String.split(",", trim: true) |> Enum.map(&String.to_atom/1) |> validate!()
     end
   end
