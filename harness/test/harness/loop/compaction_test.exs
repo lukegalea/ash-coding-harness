@@ -71,6 +71,35 @@ defmodule Harness.Loop.CompactionTest do
 
   # -- the decision -----------------------------------------------------------
 
+  test "plan/2 reads the OpenAI call shape the vendors record" do
+    # The journal's tool calls arrive with a nested `function` map whose
+    # `arguments` is a JSON string (OpenAI shape), not the flat
+    # id/name/arguments form the fixtures build. The digest and the
+    # summariser's input must accept both.
+    messages =
+      settled_conversation(6)
+      |> Enum.map(fn
+        %{role: :assistant, tool_calls: [%{id: id, name: name, arguments: args}]} = message ->
+          %{
+            message
+            | tool_calls: [
+                %{
+                  id: id,
+                  type: "function",
+                  function: %{name: name, arguments: Jason.encode!(args)}
+                }
+              ]
+          }
+
+        other ->
+          other
+      end)
+
+    assert {:ok, plan} = Compaction.plan(messages, opts())
+    assert plan.span_digest =~ ~r/^[0-9a-f]{64}$/
+    assert Compaction.serialise_input(plan) =~ "read_file"
+  end
+
   test "a conversation under the threshold does not fire" do
     messages = settled_conversation(1)
 
