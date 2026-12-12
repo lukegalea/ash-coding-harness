@@ -23,8 +23,21 @@ defmodule Harness.Mission.SelfCheckTest do
   end
 
   describe "clauses/0" do
-    test "the default is all three" do
-      assert SelfCheck.clauses() == Catalogue.self_check_clauses()
+    test "the default is check_each alone" do
+      assert SelfCheck.clauses() == [:check_each]
+
+      assert Catalogue.self_check_clauses() ==
+               [:check_each, :keep_working_or_finish, :judged_by_hidden_checks]
+    end
+
+    test "naming all three restores the full prompt, in declared order" do
+      System.put_env(
+        "HARNESS_SELF_CHECK_CLAUSES",
+        "judged_by_hidden_checks,keep_working_or_finish,check_each"
+      )
+
+      assert SelfCheck.clauses() ==
+               [:check_each, :keep_working_or_finish, :judged_by_hidden_checks]
     end
 
     test "the environment names a subset, sent in declared order" do
@@ -120,13 +133,16 @@ defmodule Harness.Mission.SelfCheckTest do
     assert SelfCheck.record_verdicts(verdict, path, 2) == :ok
 
     table = Evidence.read(path)
-    all_clauses = Catalogue.self_check_clauses()
+    # Rows are keyed by the variant the run sent — the adopted default unless
+    # a bench arm names a subset.
+    clauses = SelfCheck.clauses()
+    assert clauses == [:check_each]
 
-    assert table[{all_clauses, "T/AC-1"}] == :met
-    assert table[{all_clauses, "T/AC-2"}] == :not_met
-    assert table[{all_clauses, "T/AC-3"}] == :insufficient
-    assert table[{all_clauses, "T/AC-4"}] == :met
-    assert table[{all_clauses, "T/AC-5"}] == :insufficient
+    assert table[{clauses, "T/AC-1"}] == :met
+    assert table[{clauses, "T/AC-2"}] == :not_met
+    assert table[{clauses, "T/AC-3"}] == :insufficient
+    assert table[{clauses, "T/AC-4"}] == :met
+    assert table[{clauses, "T/AC-5"}] == :insufficient
 
     rows =
       path
