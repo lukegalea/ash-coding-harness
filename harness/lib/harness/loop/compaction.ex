@@ -543,11 +543,23 @@ defmodule Harness.Loop.Compaction do
   defp blank_nil(nil), do: nil
   defp blank_nil(value), do: to_string(value)
 
+  # Two call shapes reach this: the flat one the tests build
+  # (`id`/`name`/`arguments`) and the OpenAI shape the vendors record
+  # (`id` + `function: %{name, arguments}`), where `arguments` is a JSON
+  # string. Both render as id/name/inspect(args): the digest binds the call's
+  # identity, never a struct's internal spelling.
   defp call_parts(call) do
+    {name, args} =
+      case Map.get(call, :function) do
+        %{} = function ->
+          {Map.get(function, :name), Map.get(function, :arguments)}
+
+        _other ->
+          {Map.get(call, :name), Map.get(call, :arguments) || Map.get(call, :args)}
+      end
+
     id = Map.get(call, :id) || Map.get(call, :tool_call_id) || ""
-    name = Map.get(call, :name) || Map.get(call, :function) || ""
-    args = Map.get(call, :arguments) || Map.get(call, :args) || %{}
-    {to_string(id), to_string(name), args}
+    {to_string(id), to_string(name || ""), args || %{}}
   end
 
   # -- rendering --------------------------------------------------------------

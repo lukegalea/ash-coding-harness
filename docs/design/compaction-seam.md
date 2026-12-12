@@ -155,6 +155,14 @@ observer's `enabled` flag gates the log-only stage independently):
   (`HARNESS_COMPACTION_OBSERVE=1`) and appends every would-trigger to a JSONL
   (`HARNESS_COMPACTION_EVENTS=<path>`) with its stamp, boundary, span size and
   watermark, so the default-on decision can cite measured trigger rates.
+* **the trigger census** (`priv/bench/compaction_census.exs`): replaying the
+  236 recorded bench runs through the pure planner gives **18/236 (7.6%)
+  would fire at 128k, 42/236 (17.8%) at 64k, 72/236 (30.5%) at 32k**, with
+  fired spans of 36k-231k tokens. The fired runs are the long ones (140-208
+  journal messages). The census also found that the planner crashed on the
+  tool-call shape real journals carry (OpenAI's nested `function` map with a
+  JSON `arguments` string): before that fix the observer was silently dead on
+  every real conversation with a tool call. Fixed, with a regression test.
 
 The rollout's last step — enabling the writer on one lane, then by default —
 still needs a person and the bench's measured trigger rates from the log-only
