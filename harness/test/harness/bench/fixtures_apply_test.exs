@@ -4,8 +4,8 @@ defmodule Harness.Bench.FixturesApplyTest do
 
   A fixture is a patch against source files; a later reformat or refactor of those files
   makes it stop applying, and the bench driver then records the ticket `env_blocked`
-  ("fixture apply failed") in every arm — silently, draw after draw (h2/h6 after the
-  12-11 format sweep). This test is the cheap guard: no model call, no
+  ("fixture apply failed") in every arm — silently, draw after draw (h2/h6 after a
+  format sweep). This test is the cheap guard: no model call, no
   database.
 
   It checks against the index (`git apply --cached --check`), i.e. HEAD's content, so it

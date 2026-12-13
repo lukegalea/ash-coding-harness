@@ -9,7 +9,7 @@
 #   scripts/model-call-census.sh dump                 # model_calls joined to runs and chat spans -> JSONL on stdout
 #   scripts/model-call-census.sh run [dump.jsonl] [--limit-ms N]   # dump (or read dump.jsonl) and print the census
 #
-# On a host that has the journal database:
+# Run it where the journal database is reachable.
 #
 # PSQL overrides the psql invocation (default: the dev postgres container).
 set -euo pipefail

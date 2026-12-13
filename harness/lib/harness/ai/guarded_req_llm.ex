@@ -19,7 +19,7 @@ defmodule Harness.AI.GuardedReqLLM do
   Draining inside `stream_text/3` is what makes a stalled call retryable: the
   caller has seen nothing of an attempt that fails, and a model call has no
   effect outside itself (the tool calls it asks for run in a later step, from
-  the message the loop emits once a stream finished). The 12-12 draw 11 draw
+  the message the loop emits once a stream finished). A bench draw (draw 11)
   lost ~4800 s of a 6653 s wall to 16 streams that stopped answering; the run
   only moved on when the vendor's 300 s step lease expired (`claim_step`'s
   `lease_for`, not a client timeout: `stream_idle_timeout` is 900 s, and no
