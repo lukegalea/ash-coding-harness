@@ -71,6 +71,12 @@ defmodule Harness.AgentRuntime do
   # `config :harness, :edit_policy` is set, a one-line structured-edit
   # steering note (`Harness.Loop.EditPolicy`) is appended after the package's
   # own steering, the same way the package appends its guard notes.
+  #
+  # The observation compiler's proposed answers
+  # (`Harness.Intent.Observation.propose/1`), appended the same way when
+  # `config :harness, :observation_intent` is on — once per run, before the
+  # first model call (the note carries the declared inputs' compiled reads;
+  # a proposal, never enforced, and no model call).
   @impl true
   def prepare_messages(run, messages) do
     # Compaction's writer (rollout stage three, `compaction: [writer: true]`):
@@ -85,6 +91,7 @@ defmodule Harness.AgentRuntime do
       guards: [tools: @loop_tools, failed?: &Harness.Loop.ResultShape.failed?/2]
     )
     |> add_edit_policy_note(messages, run)
+    |> add_observation_note(run)
   end
 
   defp add_edit_policy_note({:ok, prepared}, messages, run) do
@@ -139,6 +146,46 @@ defmodule Harness.AgentRuntime do
   rescue
     _ -> :ok
   end
+
+  # The observation compiler's proposed answers, the EditPolicy note's
+  # convention: appended once per run, before the run's first model call —
+  # a conversation that already carries tool results has had its early
+  # observations, so proposing then would only add noise. The note rides
+  # under the same <steering> tags, is logged and counted, and never
+  # changes a tool, a guard or an enforcement.
+  defp add_observation_note({:ok, prepared}, run) do
+    if Application.get_env(:harness, :observation_intent, false) and first_call?(prepared) do
+      case Harness.Intent.Observation.propose(run) do
+        :none ->
+          {:ok, prepared}
+
+        {:ok, note} ->
+          Logger.info("harness observation_intent: appended proposed answers")
+
+          :telemetry.execute([:harness, :loop, :observation_intent], %{notes: 1}, %{})
+
+          {:ok, prepared ++ [ReqLLM.Context.user("<steering>\n" <> note <> "\n</steering>")]}
+      end
+    else
+      {:ok, prepared}
+    end
+  end
+
+  defp add_observation_note(fail, _run), do: fail
+
+  # The run's first model call: no tool result and no assistant turn yet —
+  # any assistant message means a call already happened. Shape mirrors
+  # `Harness.Loop.EditPolicy`'s message parsing (ReqLLM messages, atom- or
+  # string-keyed).
+  defp first_call?(messages) when is_list(messages),
+    do: not Enum.any?(messages, &toolish?/1)
+
+  defp first_call?(_), do: false
+
+  defp toolish?(%{role: :tool}), do: true
+  defp toolish?(%{role: :assistant}), do: true
+  defp toolish?(%{"role" => role}) when role in ["tool", "assistant"], do: true
+  defp toolish?(_), do: false
 
   # The guarded transport, unless config names another `stream_text/3` module
   # (the mission route tests script the model this way).

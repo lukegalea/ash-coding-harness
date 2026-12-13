@@ -114,6 +114,14 @@ defmodule Harness.Dev.Seeds do
     ]
 
     for %{key: key, deadline: deadline} = spec <- versions do
+      # The induced-clause block rides only when a person has
+      # recorded an accepted clause set (config `:coder_clauses_set`) and
+      # the `:coder_clauses` flag is on — `adorn/1` returns the base
+      # byte-identical otherwise. Proposal-only: nothing enters the
+      # instructions without a passed A/B.
+      {base_instructions, clause_entries} =
+        Harness.Induction.CoderPrompts.adorn(instructions())
+
       {:ok, published} =
         Ash.read(
           Ash.Query.filter(
@@ -135,7 +143,7 @@ defmodule Harness.Dev.Seeds do
             key: key,
             # Slice 3.2: the economy section (Harness.Loop.Economy) rides on
             # every coder version's instructions.
-            instructions: instructions() <> Harness.Loop.Economy.prompt(),
+            instructions: base_instructions <> Harness.Loop.Economy.prompt(),
             model_profile: "default",
             toolset: [
               # The `full` profile (engine 3.1): the coding kit gives
@@ -226,13 +234,22 @@ defmodule Harness.Dev.Seeds do
           actor: owner
         )
 
-      {:ok, _published_version} =
+      {:ok, published_version} =
         Ash.update(
           draft,
           %{authority: %{"type" => "requester"}},
           action: :apply_publish,
           actor: owner
         )
+
+      # The clause application is an Intent-surface row per
+      # applied clause (empty when no block rides). run_id = the published
+      # version's id — the durable unit the decision governs.
+      Harness.Induction.CoderPrompts.record_application(
+        published_version.id,
+        key,
+        clause_entries
+      )
     end
   end
 
