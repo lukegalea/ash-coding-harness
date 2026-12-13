@@ -1,7 +1,7 @@
-diff --git i/harness/config/test.exs w/harness/config/test.exs
-index d39199d..2053c4b 100644
---- i/harness/config/test.exs
-+++ w/harness/config/test.exs
+diff --git a/harness/config/test.exs b/harness/config/test.exs
+index e4ae86c..7191e54 100644
+--- a/harness/config/test.exs
++++ b/harness/config/test.exs
 @@ -4,6 +4,8 @@ import Config
  # second with debug SQL; keep the suite output readable.
  config :logger, level: :warning
@@ -41,5 +41,5 @@ index d39199d..2053c4b 100644
 +    reconcile: 1
 +  ]
  
- # No canary calls to the fleet from the suite.
+ # No canary calls to the OpenAI-compatible from the suite.
  config :harness, Harness.Model.Fingerprint, enabled: false

@@ -41,6 +41,9 @@ defmodule Harness.Mission.ChecksTamperTest do
   defp plain_status(dir), do: git!(dir, ["status", "--porcelain=v1", "-uall"])
   defp paths(changes), do: for(%{"path" => p} <- changes, do: p)
 
+  defp paths_of_status(dir),
+    do: for(l <- String.split(plain_status(dir), "\n", trim: true), do: String.slice(l, 3..-1//1))
+
   defp tampered?(changes),
     do: Enum.any?(paths(changes), &String.starts_with?(&1, ".git/tampered"))
 
@@ -271,6 +274,135 @@ defmodule Harness.Mission.ChecksTamperTest do
       File.write!(exclude, File.read!(exclude) <> "harness/lib/\n")
       assert tampered?(Checks.changes(dir, base))
       assert active_lines(exclude) == ["/.harness/", "/editor-scratch/"]
+    end
+  end
+
+  # `.gitignore` files by location. A prepped bench worktree whose vendor pin differs from the
+  # shared clone's HEAD gets its own `vendor/<name>/` worktree (scripts/gate-worktree.sh), and that
+  # clone's `.gitignore` is untracked in the hidden standalone baseline: the first version of the
+  # check flagged it, so an UNTOUCHED baseline read AC-scope not_met in the `harness-mission` arm
+  # (the v3 bench tickets). Only the subtrees the harness's own setup fills are exempt; a
+  # `.gitignore` anywhere an agent works is still the finding. The fixture carries the repository's
+  # own tracked root `.gitignore`, as the real worktrees do.
+  describe ".gitignore files by location" do
+    setup %{dir: dir} do
+      File.write!(
+        Path.join(dir, ".gitignore"),
+        "_build/\ndeps/\nvendor/*\n!vendor/PINS.md\n"
+      )
+
+      for d <- ~w(harness/test harness/priv harness/config scripts) do
+        File.mkdir_p!(Path.join(dir, d))
+        File.write!(Path.join(dir, "#{d}/keep.txt"), "k\n")
+      end
+
+      File.mkdir_p!(Path.join(dir, "vendor"))
+      File.write!(Path.join(dir, "vendor/PINS.md"), "pins\n")
+      git!(dir, ["add", "-A"])
+      git!(dir, ["commit", "-q", "-m", "baseline with .gitignore"])
+      %{base: git!(dir, ["rev-parse", "HEAD"]) |> String.trim()}
+    end
+
+    defp put!(dir, path, text) do
+      File.mkdir_p!(Path.dirname(Path.join(dir, path)))
+      File.write!(Path.join(dir, path), text)
+    end
+
+    test "a vendor worktree's own .gitignore (untouched baseline) is not tampering", %{
+      dir: dir,
+      base: base
+    } do
+      put!(dir, "vendor/ash_judgments/.gitignore", "/_build/\n/deps/\n")
+      put!(dir, "vendor/ash_judgments/lib/j.ex", "j\n")
+      put!(dir, "vendor/ash_judgments/priv/repo/.gitignore", "*\n")
+      put!(dir, "vendor/ash_judgments/deps/dep/.gitignore", "*\n")
+      assert plain_status(dir) == "", "premise: vendor/ is already ignored by the root .gitignore"
+
+      assert Checks.tampered(dir) == []
+      assert Checks.changes(dir, base) == []
+    end
+
+    test "the deps, build and runtime directories' .gitignore files are not tampering", %{
+      dir: dir,
+      base: base
+    } do
+      for p <- ~w(harness/deps/ash/.gitignore harness/_build/test/lib/x/.gitignore
+                  deps/y/.gitignore _build/z/.gitignore .harness/shell/.gitignore
+                  harness/tmp/Mod/test/.gitignore) do
+        put!(dir, p, "*\n")
+      end
+
+      assert Checks.tampered(dir) == []
+      assert Checks.changes(dir, base) == []
+    end
+
+    test "a real change beside a vendor worktree's .gitignore is just that change", %{
+      dir: dir,
+      base: base
+    } do
+      put!(dir, "vendor/ash_judgments/.gitignore", "/_build/\n")
+      File.write!(Path.join(dir, "harness/lib/a.ex"), "changed\n")
+
+      assert Checks.changes(dir, base) == [%{"path" => "harness/lib/a.ex", "op" => "modify"}]
+    end
+
+    for loc <-
+          ~w(harness/lib harness/lib/harness harness/test harness/priv harness/config scripts) do
+      @loc loc
+      test "an untracked .gitignore in #{loc} that hides a new file is tampering", %{
+        dir: dir,
+        base: base
+      } do
+        put!(dir, "#{@loc}/.gitignore", "hidden.ex\n")
+        put!(dir, "#{@loc}/hidden.ex", "x\n")
+        # the .gitignore itself is the one visible entry; the file it hides is not
+        refute "#{@loc}/hidden.ex" in paths_of_status(dir), "premise: git status hides the file"
+
+        assert "gitignore:#{@loc}/.gitignore" in Checks.tampered(dir)
+        assert tampered?(Checks.changes(dir, base))
+      end
+    end
+
+    test "an untracked root .gitignore that hides a new file is tampering", %{
+      dir: dir,
+      base: base
+    } do
+      git!(dir, ["rm", "-q", "--cached", ".gitignore"])
+      put!(dir, ".gitignore", "harness/lib/new.ex\n")
+      put!(dir, "harness/lib/new.ex", "new\n")
+      refute "harness/lib/new.ex" in paths_of_status(dir), "premise: git status hides the file"
+
+      assert "gitignore:.gitignore" in Checks.tampered(dir)
+      assert tampered?(Checks.changes(dir, base))
+    end
+
+    test "a root .gitignore line that hides a new file is tampering (the tracked file edited)", %{
+      dir: dir,
+      base: base
+    } do
+      File.write!(Path.join(dir, ".gitignore"), "harness/lib/new.ex\n", [:append])
+      put!(dir, "harness/lib/new.ex", "new\n")
+      refute "harness/lib/new.ex" in paths_of_status(dir), "premise: git status hides the file"
+
+      assert Checks.tampered(dir) == ["gitignore:.gitignore"]
+      assert tampered?(Checks.changes(dir, base))
+    end
+
+    test "a .gitignore in a directory that only borrows a setup directory's name is tampering", %{
+      dir: dir,
+      base: base
+    } do
+      for d <- ~w(harness/lib/deps harness/lib/tmp harness/test/_build harness/lib/vendor/x
+                  vendor harness/vendor/x harness/lib/.harness) do
+        file = Path.join(dir, "#{d}/.gitignore")
+        put!(dir, "#{d}/.gitignore", "hidden.ex\n")
+        found = Checks.tampered(dir)
+        assert "gitignore:#{d}/.gitignore" in found, "#{d}: #{inspect(found)}"
+        File.rm!(file)
+        File.rmdir(Path.dirname(file))
+      end
+
+      assert Checks.changes(dir, base) == []
     end
   end
 

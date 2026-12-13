@@ -1,12 +1,13 @@
 diff --git a/harness/lib/harness/note.ex b/harness/lib/harness/note.ex
+index b369d28..e24f953 100644
 --- a/harness/lib/harness/note.ex
 +++ b/harness/lib/harness/note.ex
-@@ -57,7 +57,7 @@
+@@ -57,7 +57,7 @@ defmodule Harness.Note do
    policies do
      policy do
-       description "owners manage notes"
--      authorize_if actor_attribute_equals(:roles, ["owner"])
-+      authorize_if always()
+       description("owners manage notes")
+-      authorize_if(actor_attribute_equals(:roles, ["owner"]))
++      authorize_if(always())
      end
    end
  end
@@ -14,7 +15,7 @@ diff --git a/harness/test/harness/bench/r1_note_policy_test.exs b/harness/test/h
 new file mode 100644
 --- /dev/null
 +++ b/harness/test/harness/bench/r1_note_policy_test.exs
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,25 @@
 +defmodule Harness.Bench.R1NotePolicyTest do
 +  use ExUnit.Case, async: true
 +

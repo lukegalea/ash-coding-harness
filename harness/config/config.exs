@@ -38,7 +38,7 @@ config :ash, custom_types: [harness_term: Harness.Type.HarnessTerm]
 # The one domain of the harness (silences Ash's config-inclusion warning).
 config :harness, ash_domains: [Harness.Domain, Harness.Telemetry.SpanStore]
 
-# The model registry (engine path §6.4): llm_db's catalogue (models.dev,
+# The model registry: llm_db's catalogue (models.dev,
 # OpenRouter and provider APIs, refreshed upstream) plus this overlay for the
 # Local model providers. We maintain only these entries. Execution still routes through
 # `Harness.AgentRuntime`'s model map (runtime.exs); this is the metadata the

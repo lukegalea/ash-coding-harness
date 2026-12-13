@@ -1,7 +1,6 @@
 defmodule Harness.Telemetry.Scorecard do
   @moduledoc """
   A run's scorecard, derived from its spans and its tool-call journal
-  (engine path §2.1, "what the engine reads back").
 
   Figures:
 

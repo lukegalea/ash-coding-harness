@@ -1,7 +1,8 @@
 # Stall census: how a run's model calls actually ended, appended beside the
 # evidence so a failure that is a stall reads differently from a failure that
 # is an answer. The interleaved clause A/B runs this after every ticket with
-# the invocation's start time.
+# the invocation's start time. (Not `scripts/model-call-census.sh`, which reads the
+# whole journal's duration distribution to size the model-call stall limit.)
 #
 #   HARNESS_BENCH_CENSUS_SINCE=<unix seconds> HARNESS_BENCH_CENSUS_TAG=<tag> \
 #   HARNESS_BENCH_CENSUS_PATH=<jsonl> mix run priv/bench/stall_census.exs

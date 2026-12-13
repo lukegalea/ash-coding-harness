@@ -71,6 +71,46 @@ defmodule Harness.Tools.TestReportTest do
              )
   end
 
+  test "a setup_all failure reports its cause, and the tail drops compiler warnings" do
+    output = """
+        warning: Some.Dep.call/1 is undefined (module Some.Dep is not available)
+        │
+     12 │   Some.Dep.call(x)
+        │            ~
+        │
+        └─ (dep 0.1.0) lib/dep.ex:12:5: Dep.run/1
+
+    Running ExUnit with seed: 1, max_cases: 8
+
+      1) Harness.NoteTest: failure on setup_all callback, all tests have been invalidated
+         ** (RuntimeError) harness test database is not migrated (notes.tag missing): run `MIX_ENV=test mix ecto.migrate` first
+         stacktrace:
+           test/harness/note_test.exs:20: Harness.NoteTest.__ex_unit_setup_all_0/1
+
+    Finished in 0.06 seconds (0.00s async, 0.06s sync)
+    """
+
+    report = TestReport.parse(output)
+    refute report.summary_found
+    assert report.setup_error =~ "not migrated (notes.tag missing)"
+    assert report.setup_error =~ "MIX_ENV=test mix ecto.migrate"
+    refute report.setup_error =~ "stacktrace"
+    refute report.tail =~ "warning:"
+    assert report.tail =~ "not migrated"
+  end
+
+  test "a no-summary run with nothing but warnings falls back to the raw tail" do
+    output = """
+        warning: only noise
+        │
+        └─ (dep 0.1.0) lib/dep.ex:1:1: Dep.run/0
+    """
+
+    report = TestReport.parse(output)
+    assert report.setup_error == nil
+    assert report.tail =~ "only noise"
+  end
+
   test "a run that never reached the tests reports the compile error and a tail" do
     out = """
     Compiling 3 files (.ex)

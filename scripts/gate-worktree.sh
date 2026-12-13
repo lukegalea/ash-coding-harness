@@ -10,11 +10,11 @@
 set -uo pipefail
 REF="$1"; CODEGEN="${2:-}"
 # One gate at a time per host (memory): later gates queue here.
-exec 9>/workspace/.jobs/gate.lock; flock 9; date -u +"GATE_LOCK_ACQUIRED %FT%TZ"
+mkdir -p /tmp/gate-state; exec 9>/tmp/gate-state/gate.lock; flock 9; date -u +"GATE_LOCK_ACQUIRED %FT%TZ"
 cd /workspace
 SAFE=$(printf '%s' "$REF" | tr -c 'a-zA-Z0-9' '_' | cut -c1-40)
 WT=/workspace/.worktrees/gate-$SAFE
-OUT=/workspace/.jobs/gate-$SAFE
+OUT=/tmp/gate-state/gate-$SAFE
 TESTDB=harness_test_g_$(printf '%s' "$SAFE" | tr 'A-Z' 'a-z')
 rm -rf "$OUT"; mkdir -p "$OUT"
 git worktree remove --force "$WT" 2>/dev/null; rm -rf "$WT"; git worktree prune
@@ -27,11 +27,14 @@ mkdir -p "$WT/vendor"
 for v in ash_agent ash_agent_tools ash_judgments ash_acceptance; do
   row=$(grep -E "^\| \`$v\` \|" "$WT/vendor/PINS.md" 2>/dev/null)
   [ -n "$row" ] || continue   # a vendor this ref does not pin
-  pin=$(printf '%s' "$row" | sed -E 's/^[^|]*\|[^|]*\| `([0-9a-f]{40})`.*/\1/')
+  # Pins may be full or abbreviated SHAs (public PINS.md writes short ones);
+  # resolve through the shared clone so both work.
+  pin=$(printf '%s' "$row" | sed -E 's/^[^|]*\|[^|]*\| `([0-9a-f]{7,40})`.*/\1/')
   url=$(printf '%s' "$row" | grep -oE 'https://github.com/[^`]+')
   # A vendor the main checkout does not have yet (pinned first on a branch).
   [ -d /workspace/vendor/$v/.git ] || git clone -q "$url" /workspace/vendor/$v
   cur=$(git -C /workspace/vendor/$v rev-parse HEAD)
+  [ "${#pin}" -lt 40 ] && pin=$(git -C /workspace/vendor/$v fetch -q origin "$pin" 2>/dev/null; git -C /workspace/vendor/$v rev-parse "$pin^{commit}" 2>/dev/null || printf '%s' "$pin")
   if [ -z "$pin" ] || [ "$pin" = "$cur" ]; then
     ln -s /workspace/vendor/$v "$WT/vendor/$v"
   else
@@ -61,7 +64,9 @@ fi
 timeout 2400 mix compile --force > "$OUT/compile.log" 2>&1; echo "COMPILE_EXIT=$?"
 echo "WARNINGS_TOTAL=$(grep -c 'warning:' "$OUT/compile.log")"
 echo "== non-vendor warnings:"
-grep -A4 'warning:' "$OUT/compile.log" | grep -E '^\s+(└─|│)?\s*(lib|test|config)/' | sort | uniq -c | head -40
+# The compiler puts the file location on its own └─ line, up to 5 lines
+# below the warning text; match the location lines directly.
+grep -E '^\s*└─ (lib|test|config)/' "$OUT/compile.log" | sort | uniq -c | head -40
 grep -B2 -A12 -E '^\*\* \(|== Compilation error' "$OUT/compile.log" | head -60
 # The domain map (harness/docs/DOMAIN-MAP.md) is generated from
 # harness/docs/domain-map.json and the domains; a rendered map that drifted
