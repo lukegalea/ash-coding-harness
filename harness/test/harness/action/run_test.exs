@@ -5,7 +5,7 @@ defmodule Harness.Action.RunTest do
   still fences it — defense in depth), the mix verbs compose into the
   workspace's harness/ app, the raw `shell` fallback is unchanged, and the
   publication flag reads the app's config, never the process environment
-  (the S3/ds105 lesson).
+  (the S3/draw 6 lesson).
   """
 
   use ExUnit.Case, async: true

@@ -290,7 +290,7 @@ defmodule Harness.Action.Run do
   defp catalogue_item(mission_id) do
     # The harness's own read (the gate is the harness's decision, not the
     # model's): the owner actor, as everywhere the harness reads its
-    # programme state.
+    # run state.
     case Ash.get(Harness.Execution.Mission, mission_id,
            actor: Harness.Execution.Identity.owner_actor(),
            not_found_error?: false

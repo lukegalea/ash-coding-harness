@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
-# edit-census.sh — the apply_edit failure census (,
-#). READ-ONLY: no model call, no fire.
+# edit-census.sh — the apply_edit failure census. READ-ONLY: no model call, no fire.
 #
-#   scripts/edit-census.sh dump > edit.jsonl     # on the gate host (needs the postgres container)
+#   scripts/edit-census.sh dump > edit.jsonl     # on a host that has the journal database (needs the postgres container)
 #   scripts/edit-census.sh run [edit.jsonl] [LO-HI]  # dump (or read the file) and print the census; LO-HI = one draw's run-key epoch range
-#
-#   scp scripts/edit-census.sh scripts/edit_census.py user@gate-host:/tmp/ \
-#     && ssh user@gate-host 'bash /tmp/edit-census.sh run'
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "${1:-run}" in
