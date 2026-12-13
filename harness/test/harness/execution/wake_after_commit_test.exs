@@ -203,9 +203,12 @@ defmodule Harness.Execution.WakeAfterCommitTest do
     assert {:ok, :succeeded} = Task.await(task, 30_000)
 
     # Every invocation is final and the run has a step to take: something must be there to take it.
+    # The waiting job was consumed above (as the worker does), so the shared invariant reads the
+    # rows exactly as they stand: a run with a step to take and no job is `:parked`.
     assert [:succeeded, :succeeded] == invocations(run) |> Enum.map(& &1.status)
     assert {:ok, %{id: run_id}} = Stepper.due(Run, run.id, actor: @owner)
     assert run_id == run.id
+    Harness.RunInvariants.assert!(run)
 
     assert [_woken] = step_jobs(run, "available"),
            "the run waits with every invocation final and no step job to wake it (a lost wake-up)"
@@ -278,7 +281,7 @@ defmodule Harness.Execution.WakeAfterCommitTest do
         actor: @owner
       )
 
-    run
+    Harness.RunInvariants.track(run)
   end
 
   defp invocations(run) do

@@ -412,7 +412,7 @@ defmodule Harness.Mission.MissionsTest do
         actor: @owner
       )
 
-    run
+    Harness.RunInvariants.track(run)
   end
 
   defp step(run), do: Stepper.step(Run, run.id, actor: @owner)

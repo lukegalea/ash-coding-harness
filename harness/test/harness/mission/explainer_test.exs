@@ -211,12 +211,13 @@ defmodule Harness.Mission.ExplainerTest do
     ScriptedModel.script!(["SYNTHETIC: done."])
 
     run =
-      Ash.create!(
-        Run,
+      Run
+      |> Ash.create!(
         %{agent: ctx.key, input: "SYNTHETIC: which module allocates ports?"},
         action: :start,
         actor: @owner
       )
+      |> Harness.RunInvariants.track()
 
     assert {:ok, %{mission: nil, approved_by: nil}} = Harness.Mission.Explainer.run_map(run.id)
 
@@ -297,7 +298,7 @@ defmodule Harness.Mission.ExplainerTest do
         actor: @owner
       )
 
-    run
+    Harness.RunInvariants.track(run)
   end
 
   defp step(run), do: Stepper.step(Run, run.id, actor: @owner)
