@@ -287,6 +287,32 @@ config :harness,
        :edit_policy,
        config_env() != :test and System.get_env("HARNESS_EDIT_POLICY") in ~w(1 true)
 
+# The S2 observation compiler's proposed answers (`Harness.Intent.Observation`,
+# appended by `Harness.AgentRuntime.prepare_messages/2`). The journal-replay
+# hit rate over the draw 4/draw 5 corpora (docs/design/intent-plane.md) put it in
+# the band that ships behind this flag.
+# Test ignores the variable: the suite stays hermetic, and tests that
+# exercise the wiring set the config explicitly.
+config :harness,
+       :observation_intent,
+       config_env() != :test and System.get_env("HARNESS_OBSERVATION_INTENT") in ~w(1 true)
+
+# The S3 induced coder-prompt block (`Harness.Induction.CoderPrompts`):
+# whether a recorded accepted clause set may enter the coder instructions
+# at the seed rotation (`:coder_clauses_set` names it — clauses + the
+# block version). Proposal-only: nothing enters the prompt without a
+# passed A/B and a person recording the set. Default OFF unless the A/B
+# verdict earns the default-ON flip; test ignores the
+# variables: the suite stays hermetic, and tests that exercise the wiring
+# set the config explicitly.
+config :harness,
+       :coder_clauses,
+       config_env() != :test and System.get_env("HARNESS_CODER_CLAUSES") in ~w(1 true)
+
+config :harness,
+       :success_patterns,
+       config_env() != :test and System.get_env("HARNESS_SUCCESS_PATTERNS") in ~w(1 true)
+
 # The command catalog: whether a seed rotation publishes the
 # intent-level `run` tool in place of raw `shell` (`Harness.Action.Catalog`
 # declares the verbs; `Harness.Action.Run` composes and executes). Default

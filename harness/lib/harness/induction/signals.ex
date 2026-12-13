@@ -38,7 +38,7 @@ defmodule Harness.Induction.Signals do
 
   use Ash.Signals
 
-  @spaces [:laws, :judge_prompts, :failure_clusters]
+  @spaces [:laws, :judge_prompts, :failure_clusters, :coder_prompts]
   @levels [:advisory_ordering, :held_out_measurement, :certified_calibration, :gated_release]
 
   @doc "The induction IRs a record can name."
