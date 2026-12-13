@@ -109,7 +109,7 @@ defmodule Harness.Mission.Checks do
       "kind" => kind,
       "command" => command,
       "exit" => exit,
-      "output" => out |> scrub() |> tail()
+      "output" => output(out)
     }
     |> then(fn c -> if counts, do: Map.put(c, "counts", counts), else: c end)
   end
@@ -400,6 +400,12 @@ defmodule Harness.Mission.Checks do
   rescue
     _ -> :error
   end
+
+  @doc false
+  # What a check's verdict keeps of its output: `scrub/1` (valid text), then the last
+  # `@output_bytes` of it. Public so a property can drive the composition the verdict uses.
+  @spec output(binary()) :: String.t()
+  def output(out) when is_binary(out), do: out |> scrub() |> tail()
 
   @doc false
   # Public for the tests and for the evaluator. Bytes from a child process are not always
