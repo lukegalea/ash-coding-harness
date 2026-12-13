@@ -1,24 +1,49 @@
 defmodule Harness.AI.GuardedReqLLM do
   @moduledoc """
-  A ReqLLM that journals every call it is asked to make.
+  A ReqLLM that journals every call it is asked to make, and does not wait
+  out a provider that stopped answering.
 
-  Every `stream_text/3` opens a `Harness.ModelCall` row (the caller and the
-  messages), then finalizes it when the stream is consumed: the accumulated
-  output text. The stream's per-call usage is not read here (the row's
-  usage, timings and finish reason come from req_llm's request stop event,
-  via `Harness.Telemetry.Writer`): the vendor's
-  ToolLoop fetches usage in its `:finalizing` state for the run's budget
-  accounting, and it awaits the same metadata handle this stream owns — so
-  the wrapper must keep that handle alive past the stream's natural
-  terminal (see observe/2). A call that never gets a stream, or a failing
-  `completion`, closes the row `:failed`. The stream passes through to the
-  caller unchanged; the ToolLoop never sees the journal.
+  Every `stream_text/3` attempt opens a `Harness.ModelCall` row (the caller,
+  the messages and the attempt number), drains the provider's stream, and
+  finalizes the row with the accumulated output text. The per-call usage,
+  timings and finish reason are not read here: they come from req_llm's
+  request stop event, via `Harness.Telemetry.Writer`, matched on the caller
+  and the attempt. The drained chunks go back to the caller as the response's
+  stream, so the vendor ToolLoop sees one finished stream and the response's
+  metadata handle (its `:finalizing` state awaits the run's usage there) is
+  the successful attempt's and still alive. A call that never gets a stream,
+  or a failing `completion`, closes the row `:failed`.
+
+  ## Stalls
+
+  Draining inside `stream_text/3` is what makes a stalled call retryable: the
+  caller has seen nothing of an attempt that fails, and a model call has no
+  effect outside itself (the tool calls it asks for run in a later step, from
+  the message the loop emits once a stream finished). A bench draw (draw 11)
+  lost ~4800 s of a 6653 s wall to 16 streams that stopped answering; the run
+  only moved on when the vendor's 300 s step lease expired (`claim_step`'s
+  `lease_for`, not a client timeout: `stream_idle_timeout` is 900 s, and no
+  completed call in the journal ran longer than 163 s). With
+  `config :harness, #{inspect(__MODULE__)}, stall_ms: ms` every attempt but the
+  last carries req_llm's `total_timeout: ms`; an attempt that hits a timeout
+  closes its row `:failed` with `stalled: true`, and the request is made
+  again, up to `attempts` times (default 3). The last attempt carries only
+  the call watchdog's limits (whole call, stream idle; see below), so a
+  legitimately slow call still finishes.
+  Mind the lease: `stall_ms * (attempts - 1)` is spent before the last
+  attempt starts, and the step's 300 s lease runs from its claim, so the
+  slowest call that must still finish has to fit in what remains.
+  Without `stall_ms` there is one attempt and nothing else changes.
+
+  `transport:` names the module whose `stream_text/3` makes the request
+  (default `ReqLLM`); it is the test seam.
   """
   require Logger
 
   alias Harness.ModelCall
 
   @owner Harness.Execution.Identity.owner_actor()
+  @default_attempts 3
 
   # A whole model call — retries included — dies at fifteen minutes; a stream
   # that stops making semantic progress dies at two. The idle watchdog counts
@@ -45,117 +70,121 @@ defmodule Harness.AI.GuardedReqLLM do
     # `:caller` is the harness' journaling metadata (stepper -> ToolLoop opts);
     # req_llm validates every key it receives and rejects unknowns, so it must
     # not be forwarded to the real ReqLLM.
-    case ReqLLM.stream_text(model, messages, req_opts(opts, caller)) do
+    attempt(model, label, messages, req_opts(opts, caller), caller, 1, policy())
+  end
+
+  defp attempt(model, label, messages, opts, caller, n, policy) do
+    last? = n >= policy.attempts
+
+    case policy.transport.stream_text(model, messages, attempt_opts(opts, n, policy, last?)) do
       {:ok, %ReqLLM.StreamResponse{} = response} ->
-        record = open_record(caller, label, messages)
-        {:ok, %{response | stream: observe(response, record)}}
+        record = open_record(caller, label, messages, n)
+
+        case drain(response) do
+          {:ok, chunks, content} ->
+            finalize_stream(record, content)
+            {:ok, %{response | stream: chunks}}
+
+          {:raised, error, stacktrace} ->
+            # The raw stream already unwound; closing stops its metadata handle.
+            ReqLLM.StreamResponse.close(response)
+            stalled? = stall?(error)
+            fail_attempt(record, error, stalled?)
+
+            if stalled? and not last? do
+              Logger.warning(
+                "Harness.AI.GuardedReqLLM: model stream stalled (#{caller}, attempt #{n} of " <>
+                  "#{policy.attempts}, limit #{policy.stall_ms} ms); asking again"
+              )
+
+              attempt(model, label, messages, opts, caller, n + 1, policy)
+            else
+              :erlang.raise(:error, error, stacktrace)
+            end
+        end
 
       {:error, reason} ->
-        fail_record(caller, label, messages, reason)
+        fail_record(caller, label, messages, reason, n)
         {:error, reason}
     end
   end
 
-  # Wraps the raw lazy stream with a plain `Stream.resource` that passes the
-  # reduce protocol through verbatim. `Stream.transform` cannot be used: the
-  # vendor's ToolLoop drives the stream with `Enumerable.reduce` and
-  # suspends the reducer with the chunk itself (a struct), and the transform
-  # layer mishandles resuming past the final chunk in that shape.
-  #
-  # Observation only: accumulated `:content` text and, on the terminal
-  # signal, a `:finalize` of the journal row (usage left to the writer). The
-  # terminal must not call `ReqLLM.StreamResponse.usage/1` either: the
-  # vendor ToolLoop fetches usage in its `:finalizing` state (the run's
-  # budget accounting) and awaits the same metadata handle, so the handle
-  # must still be alive when the ToolLoop gets there. That constrains the
-  # after-callback: it may only drive the raw stream to a terminal when the
-  # raw stream did not reach one itself (see observe/2).
-  #
-  # Failed streams raise from the raw stream instead of terminating, so the
-  # record is left `:streaming` on failure; the run itself records the
-  # failure, and P8 recovery reconciles such rows to `:failed`.
-  defp observe(%ReqLLM.StreamResponse{stream: raw} = _response, record) do
-    cont = fn command ->
-      Enumerable.reduce(raw, command, fn chunk, _acc -> {:suspend, chunk} end)
-    end
+  # The raw stream's own terminal runs inside the reduce, so a stream that
+  # reached its natural end is left to the ToolLoop's cleanup (the metadata
+  # handle must outlive it, see the moduledoc). Chunks are accumulated in
+  # reverse and the output text as iodata.
+  defp drain(%ReqLLM.StreamResponse{stream: raw}) do
+    {chunks, text} =
+      Enum.reduce(raw, {[], []}, fn chunk, {chunks, text} ->
+        text = if chunk.type == :content, do: [text, chunk.text || ""], else: text
+        {[chunk | chunks], text}
+      end)
 
-    Stream.resource(
-      fn -> %{cont: cont, content: "", record: record, terminal?: false} end,
-      fn state ->
-        step(state, state.cont.({:cont, nil}))
-      end,
-      fn state ->
-        # Drive the raw reduce to a terminal only when it did not terminate
-        # on its own (consumer halt or an error in flight). If it did
-        # terminate, the captured continuation holds pre-terminal state:
-        # re-driving it re-runs the raw after-callback with
-        # exhausted? == false and the failure ref already consumed, so the
-        # callback re-fires cancel.() and stops the metadata handle that
-        # the vendor ToolLoop's :finalizing is about to await, crashing the
-        # step with (EXIT) no process. On a natural terminal the
-        # StreamServer is already done; the ToolLoop's own cleanup closes
-        # the stream response when its enumeration ends.
-        if not state.terminal? do
-          state.cont.({:halt, nil})
-        end
+    {:ok, Enum.reverse(chunks), IO.iodata_to_binary(text)}
+  rescue
+    error -> {:raised, error, __STACKTRACE__}
+  end
 
-        :ok
+  # A provider that stopped answering: req_llm's own timeout errors, as the
+  # error itself or as the cause of a failed stream.
+  defp stall?(%ReqLLM.Error.API.Stream{cause: cause}), do: stall?(cause)
+  defp stall?(%ReqLLM.Error.API.Timeout{}), do: true
+  defp stall?(:timeout), do: true
+  defp stall?(_error), do: false
+
+  defp policy do
+    cfg = Application.get_env(:harness, __MODULE__, [])
+    stall_ms = Keyword.get(cfg, :stall_ms)
+
+    %{
+      stall_ms: stall_ms,
+      attempts: if(stall_ms, do: Keyword.get(cfg, :attempts, @default_attempts), else: 1),
+      transport: Keyword.get(cfg, :transport, ReqLLM)
+    }
+  end
+
+  defp attempt_opts(opts, n, policy, last?) do
+    opts =
+      case Keyword.fetch(opts, :telemetry) do
+        {:ok, telemetry} when is_list(telemetry) ->
+          case Keyword.fetch(telemetry, :extra_metadata) do
+            {:ok, extra} ->
+              Keyword.put(
+                opts,
+                :telemetry,
+                Keyword.put(telemetry, :extra_metadata, Map.put(extra, :attempt, n))
+              )
+
+            :error ->
+              opts
+          end
+
+        _ ->
+          opts
       end
+
+    if policy.stall_ms && not last?,
+      do: Keyword.put(opts, :total_timeout, policy.stall_ms),
+      else: opts
+  end
+
+  defp finalize_stream(nil, _content), do: :ok
+
+  defp finalize_stream(record, content) do
+    Ash.update(
+      record,
+      %{status: :completed, output: %{:output_text => content, :parts => :sealed}},
+      action: :finalize,
+      actor: @owner
     )
   end
 
-  defp step(state, {:suspended, chunk, cont}) do
-    content =
-      if chunk.type == :content,
-        do: state.content <> (chunk.text || ""),
-        else: state.content
+  defp fail_attempt(nil, _error, _stalled?), do: :ok
 
-    {[chunk], %{state | cont: cont, content: content}}
-  end
-
-  # Mirror the raw stream's terminal kinds so the consumer sees the same
-  # tuple shapes it would without the journal. Every terminal marks
-  # terminal? so the after-callback leaves the raw session alone (see
-  # observe/2).
-  defp step(state, {:halted, _acc}) do
-    state = %{state | terminal?: true}
-    finalize_stream(state)
-    {:halt, state}
-  end
-
-  defp step(state, {:done, _acc}) do
-    state = %{state | terminal?: true}
-    finalize_stream(state)
-    :done
-  end
-
-  defp step(state, {:halt, _acc}) do
-    state = %{state | terminal?: true}
-    finalize_stream(state)
-    {:halt, state}
-  end
-
-  defp step(state, other) do
-    Logger.error("Harness.AI.GuardedReqLLM: unexpected reduce result #{inspect(other)}")
-    # Treat as terminal: skipping the halt-drive keeps the metadata handle
-    # alive so the ToolLoop's :finalizing await cannot exit on a dead
-    # process.
-    state = %{state | terminal?: true}
-    finalize_stream(state)
-    {:halt, state}
-  end
-
-  defp finalize_stream(%{record: nil}) do
-    :ok
-  end
-
-  defp finalize_stream(state) do
+  defp fail_attempt(record, error, stalled?) do
     Ash.update(
-      state.record,
-      %{
-        status: :completed,
-        output: %{:output_text => state.content, :parts => :sealed}
-      },
+      record,
+      %{status: :failed, error: inspect(error), stalled: stalled?},
       action: :finalize,
       actor: @owner
     )
@@ -167,7 +196,7 @@ defmodule Harness.AI.GuardedReqLLM do
 
     case ReqLLM.generate_text(model, messages, req_opts(opts, caller)) do
       {:ok, response} ->
-        record = open_record(caller, label, messages)
+        record = open_record(caller, label, messages, 1)
 
         if record do
           Ash.update(
@@ -185,7 +214,7 @@ defmodule Harness.AI.GuardedReqLLM do
         {:ok, response}
 
       {:error, reason} ->
-        fail_record(caller, label, messages, reason)
+        fail_record(caller, label, messages, reason, 1)
         {:error, reason}
     end
   end
@@ -237,8 +266,10 @@ defmodule Harness.AI.GuardedReqLLM do
     end
   end
 
-  defp open_record(caller, label, messages) do
-    case Ash.create(ModelCall, %{caller: caller, model: label, input: messages},
+  defp open_record(caller, label, messages, attempt) do
+    case Ash.create(
+           ModelCall,
+           %{caller: caller, model: label, input: messages, attempt: attempt},
            action: :open,
            actor: @owner
          ) do
@@ -250,8 +281,8 @@ defmodule Harness.AI.GuardedReqLLM do
     end
   end
 
-  defp fail_record(caller, label, messages, reason) do
-    open_record(caller, label, messages)
+  defp fail_record(caller, label, messages, reason, attempt) do
+    open_record(caller, label, messages, attempt)
     |> Kernel.then(fn
       nil ->
         :ok

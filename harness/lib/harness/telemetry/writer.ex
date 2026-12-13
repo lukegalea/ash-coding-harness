@@ -165,9 +165,13 @@ defmodule Harness.Telemetry.Writer do
   defp apply_usage(caller, span) do
     actor = Harness.Execution.Identity.owner_actor()
 
+    # One row per attempt of a call (same caller): the stop event names its
+    # attempt, so a stalled attempt's error event cannot land on the retry.
+    attempt = span.attributes["harness.attempt"] || 1
+
     row =
       Harness.ModelCall
-      |> Ash.Query.filter(caller == ^caller and is_nil(finish_reason))
+      |> Ash.Query.filter(caller == ^caller and attempt == ^attempt and is_nil(finish_reason))
       |> Ash.Query.sort(started_at: :desc)
       |> Ash.Query.limit(1)
       |> Ash.read_one(actor: actor)

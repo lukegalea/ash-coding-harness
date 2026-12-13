@@ -80,6 +80,28 @@ stream_opts = [
   connect_timeout: 30_000
 ]
 
+# The stall limit (`Harness.AI.GuardedReqLLM`): a model call that has not
+# finished in this long is abandoned and asked again, twice, before the last
+# attempt carries only the call watchdog's limits. Cloud only. The census of
+# the journal (`scripts/model-call-census.sh`; docs/design/bench-v3-and-instruments.md):
+# of roughly 10,000 completed calls, under 0.5% took over 60 s, and about one in several thousand
+# of the recent ones (p99 23 s, max 62 s); the slowest ever took under 3 minutes, and every call over 60 s
+# was a long reasoning generation that finished. 16 streams of draw 11
+# stopped answering and were only asked again when the vendor's 300 s step
+# lease ran out. The two limited attempts spend at most 2 x 60 s, which leaves
+# the last attempt 180 s of that lease: more than the slowest call ever took.
+# The local 27B thinks for minutes at a time, so it keeps no limit.
+# HARNESS_STREAM_STALL_MS overrides ("0" turns it off).
+stall_override = if config_env() != :test, do: System.get_env("HARNESS_STREAM_STALL_MS")
+
+stall_ms =
+  case stall_override do
+    nil -> if llm_provider == "openrouter", do: 60_000
+    value -> if (ms = String.to_integer(value)) > 0, do: ms
+  end
+
+config :harness, Harness.AI.GuardedReqLLM, stall_ms: stall_ms
+
 # An inline model spec (a map bypasses the LLMDB catalog, which does not
 # know the local serve; the OpenRouter model id needs no catalog entry
 # either — the provider is named in the spec). Gotcha found while making

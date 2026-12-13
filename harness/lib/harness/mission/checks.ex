@@ -191,9 +191,11 @@ defmodule Harness.Mission.Checks do
   # Public for the tests. The ways a worktree was made to look unchanged, as
   # `["flag:<path>" | "exclude:<file>" | "config:<key>" | "gitignore:<path>"]`, found and
   # undone: index flags are cleared and `.git/info/exclude` restored to the harness's own line (see `exclude_findings/1`), so the `git status` that
-  # follows tells the truth. Repository config and untracked `.gitignore` files are reported
-  # only (the command line overrides the config; a self-ignoring `.gitignore` cannot be undone
-  # without deleting what the agent made, and its presence is the finding).
+  # follows tells the truth. Repository config and `.gitignore` files are reported only (the
+  # command line overrides the config; a self-ignoring `.gitignore` cannot be undone without
+  # deleting what the agent made, and its presence is the finding). A `.gitignore` is a finding
+  # when it is untracked, or tracked and changed against HEAD, anywhere but the directories the
+  # harness's own setup fills (`@gitignore_setup_dirs`).
   @spec tampered(String.t()) :: [String.t()]
   def tampered(worktree) do
     git = git_cmd(worktree)
@@ -207,8 +209,9 @@ defmodule Harness.Mission.Checks do
       printf '%s\n' "$flagged" | sed 's/^/flag:/'
     fi
     #{git} config --local --list 2>/dev/null | grep -iE '^core\\.(excludesfile|fsmonitor|untrackedcache|worktree|sparsecheckout|hookspath)=' | cut -d= -f1 | sed 's/^/config:/'
-    { find . -name .gitignore -not -path './.git/*' -not -path '*/deps/*' -not -path '*/_build/*' -not -path '*/node_modules/*' -not -path './.harness/*' -not -path '*/tmp/*' | sed 's|^\\./||'
-      #{git} ls-files -- .gitignore '*/.gitignore'; } | sort | uniq -u | sed 's/^/gitignore:/'
+    { { find . \\( -type d \\( #{gitignore_pruned()} \\) \\) -prune -o -name .gitignore -print | sed 's|^\\./||'
+        #{git} ls-files -- .gitignore '*/.gitignore'; } | sort | uniq -u
+      #{git} diff --name-only HEAD -- .gitignore '*/.gitignore' 2>/dev/null; } | sort -u | sed 's/^/gitignore:/'
     """
 
     found =
@@ -224,6 +227,29 @@ defmodule Harness.Mission.Checks do
 
     found ++ exclude_findings(worktree)
   end
+
+  # The directories whose untracked `.gitignore` files are not looked at: the ones the harness's
+  # own setup fills (`WorkspaceOps.create_worktree/3` and `scripts/gate-worktree.sh` put the vendor
+  # clones in `vendor/<name>/`, `deps_symlink/2` and `mix deps.get` fill `harness/deps/`, the build
+  # writes `_build/`, the kit makes `.harness/`) plus the ExUnit scratch root `harness/tmp/`. All are
+  # git-ignored by the repository's own tracked `.gitignore` files (`vendor/*`, `deps/`, `_build/`,
+  # `/tmp/`), so a `.gitignore` inside one can hide nothing git was not already silent about. They
+  # are anchored at the worktree root: a directory that merely carries one of the names deeper in
+  # the tree (`harness/lib/deps/`, `harness/lib/tmp/`) is where an agent could hide a file, and is
+  # scanned. `vendor/` itself is not exempt: only what lies below a clone directory.
+  @gitignore_setup_dirs [
+    "./.git",
+    "./.harness",
+    "./deps",
+    "./_build",
+    "./harness/deps",
+    "./harness/_build",
+    "./harness/tmp",
+    "./vendor/*"
+  ]
+
+  defp gitignore_pruned,
+    do: Enum.map_join(@gitignore_setup_dirs, " -o ", &"-path '#{&1}'")
 
   # `.git/info/exclude` makes `git status` silent about a path. Its active lines must be the
   # harness's own (`@harness_exclude_lines`) and whatever the baseline record names; any other

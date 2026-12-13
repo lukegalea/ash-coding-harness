@@ -68,6 +68,23 @@ defmodule Harness.ModelCall do
       allow_nil?(true)
     end
 
+    # Which try of one model call this row is (`Harness.AI.GuardedReqLLM` asks
+    # again when a stream stalls: one row per attempt, same caller), and
+    # whether the attempt was cut off because the provider stopped answering.
+    attribute :attempt, :integer do
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      default(1)
+    end
+
+    attribute :stalled, :boolean do
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      default(false)
+    end
+
     attribute :started_at, :utc_datetime_usec do
       public?(true)
       writable?(true)
@@ -144,13 +161,13 @@ defmodule Harness.ModelCall do
       description("Open a journal row for a call in flight.")
       # Params, not arguments: Ash 3.37 arguments have no attribute mapping,
       # so the caller's %{caller:, model:, input:} map must hit accept.
-      accept([:caller, :model, :input])
+      accept([:caller, :model, :input, :attempt])
     end
 
     update :finalize do
       description("Close a row when the stream is consumed or the call fails.")
       # Params, not arguments (see `open`).
-      accept([:status, :output, :usage, :error])
+      accept([:status, :output, :usage, :error, :stalled])
       change(set_attribute(:completed_at, &DateTime.utc_now/0))
     end
 

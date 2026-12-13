@@ -1,6 +1,6 @@
 defmodule Harness.Telemetry do
   @moduledoc """
-  The capture side of the telemetry spine (engine path §2.1, summary level).
+  The capture side of the telemetry spine (summary level).
 
   One handler is attached to what the stack already emits:
 
@@ -431,6 +431,8 @@ defmodule Harness.Telemetry do
       "harness.ttft_us" => ttft,
       "harness.request_id" => meta[:request_id],
       "harness.caller" => get_in(meta, [:extra_metadata, :caller]),
+      "harness.attempt" => get_in(meta, [:extra_metadata, :attempt]),
+      "harness.stalled" => if(stalled?(meta[:error]), do: true),
       "harness.model.fingerprint" => Harness.Model.Fingerprint.current(model_id)
     }
     |> Map.merge(registry_attributes(meta, usage))
@@ -438,7 +440,12 @@ defmodule Harness.Telemetry do
     |> Map.new()
   end
 
-  # What the model registry adds , only for a run started under a
+  # The attempt was cut off by a req_llm timeout (`Harness.AI.GuardedReqLLM`
+  # asks again): a provider that stopped answering, not a failed request.
+  defp stalled?(%ReqLLM.Error.API.Timeout{}), do: true
+  defp stalled?(_error), do: false
+
+  # What the model registry adds, only for a run started under a
   # registry key (HARNESS_MODEL_KEY): the key, the call's list-price cost in
   # micro-dollars, and for a cloud model who actually served it and the cloud
   # fingerprint (which replaces the local behavioural one, which is off for

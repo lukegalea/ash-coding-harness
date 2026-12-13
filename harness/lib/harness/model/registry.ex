@@ -1,6 +1,6 @@
 defmodule Harness.Model.Registry do
   @moduledoc """
-  What the engine knows about a model (engine path §6.4).
+  What the engine knows about a model.
 
   The catalogue is `llm_db` (already in the tree through req_llm): the public
   catalogue is maintained upstream, and `config :llm_db, custom:` overlays the
