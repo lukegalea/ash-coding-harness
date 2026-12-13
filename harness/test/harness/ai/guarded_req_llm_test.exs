@@ -9,7 +9,8 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
     * `{:fail, error}`: a stream that raises `error` after its first chunk;
     * `{:runaway, text}`: a finished stream whose reply stopped at the output cap (`finish_reason: :length`);
     * `{:slow, ms, text}`: a call that makes its request, takes `ms` to decode and then answers `text`;
-    * `{:tools, calls}` / `{:text, text}`: a finished stream (`{id, name, arguments}` calls).
+    * `{:tools, calls}` / `{:text, text}`: a finished stream (`{id, name, arguments}` calls);
+    * `{:reasoning, n, text}`: `n` five-byte thinking chunks, then the answer text.
   """
   use Agent
 
@@ -111,6 +112,10 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
       end,
       fn _ -> :ok end
     )
+  end
+
+  defp stream({:reasoning, n, text}, _opts) do
+    List.duplicate(ReqLLM.StreamChunk.thinking("word "), n) ++ [ReqLLM.StreamChunk.text(text)]
   end
 
   defp stream({:tools, calls}, _opts) do
@@ -345,6 +350,206 @@ defmodule Harness.AI.GuardedReqLLMTest do
     end
   end
 
+  describe "the reasoning cap" do
+    defp call_capped(caller, cap, model \\ %{id: "x/y", provider: :openrouter}),
+      do:
+        GuardedReqLLM.stream_text(model, [ReqLLM.Context.user("hi")],
+          caller: caller,
+          reasoning_cap: cap
+        )
+
+    test "reasoning under the cap is left alone; the row says which cap it ran under and what was estimated" do
+      Transport.script!([{:reasoning, 3, "answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call_capped(caller, 100)
+
+      assert [
+               %{type: :thinking},
+               %{type: :thinking},
+               %{type: :thinking},
+               %{type: :content, text: "answer"}
+             ] =
+               Enum.to_list(response.stream)
+
+      # three chunks of five bytes: max(3, ceil(15 / 4)) = 4
+      assert [
+               %{
+                 attempt: 1,
+                 status: :completed,
+                 reasoning_cap: 100,
+                 reasoning_est: 4,
+                 cap_hit: false
+               }
+             ] = rows(caller)
+
+      assert [opts] = Transport.calls()
+
+      # the cap is the harness's: it never reaches req_llm as an option, and no thinking switch was sent
+      refute Keyword.has_key?(opts, :reasoning_cap)
+      refute Keyword.has_key?(opts, :on_finch_request)
+    end
+
+    test "reasoning that reaches the cap is cut off and the same call is asked again with thinking off" do
+      Transport.script!([{:reasoning, 50, "never seen"}, {:reasoning, 0, "the answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call_capped(caller, 10)
+      # the caller sees only the retry's stream
+      assert [%{type: :content, text: "the answer"}] = Enum.to_list(response.stream)
+
+      assert [first, second] = Transport.calls()
+      refute Keyword.has_key?(first, :on_finch_request)
+      assert is_function(second[:on_finch_request], 1)
+
+      assert [one, two] = rows(caller)
+
+      assert {one.attempt, one.status, one.cap_hit, one.error, one.reasoning_cap} ==
+               {1, :failed, true, "reasoning_cap", 10}
+
+      # stopped at the first chunk that took the estimate to the cap: 8 chunks = 40 bytes = 10 tokens
+      assert one.reasoning_est == 10
+
+      assert {two.attempt, two.status, two.cap_hit, two.reasoning_cap, two.reasoning_est} ==
+               {2, :completed, false, nil, nil}
+
+      refute one.stalled
+    end
+
+    test "the thinking-off retry does not spend a stall attempt" do
+      Transport.script!([{:reasoning, 50, "x"}, :stall, :stall, {:text, "late answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      # stall_ms: 60 allows three attempts; the capped one is not counted, so two stalls still reach the answer
+      assert {:ok, response} = call_capped(caller, 10)
+      assert [%{type: :content, text: "late answer"}] = Enum.to_list(response.stream)
+
+      assert [
+               {1, :failed, true, false},
+               {2, :failed, false, true},
+               {3, :failed, false, true},
+               {4, :completed, false, false}
+             ] ==
+               rows(caller) |> Enum.map(&{&1.attempt, &1.status, &1.cap_hit, &1.stalled})
+    end
+
+    test "a provider with no way to switch thinking off is refused, not ignored" do
+      assert_raise ArgumentError, ~r/reasoning_cap_unsupported/, fn ->
+        call_capped(caller(), 10, %{id: "x/y", provider: :anthropic})
+      end
+    end
+
+    test "against a real req_llm request: the retry's body carries the switch, the first body does not" do
+      port = serve(["reasoning", "answer"], self())
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+      Application.put_env(:harness, GuardedReqLLM, stall_ms: 5_000)
+
+      assert {:ok, response} =
+               GuardedReqLLM.stream_text(
+                 %{id: "x/y", provider: :openai},
+                 [ReqLLM.Context.user("hi")],
+                 caller: caller,
+                 reasoning_cap: 10,
+                 base_url: "http://127.0.0.1:#{port}/v1",
+                 api_key: "k",
+                 max_tokens: 10,
+                 stream_idle_timeout: 900_000
+               )
+
+      assert [%{type: :content, text: "hi"} | _] = Enum.to_list(response.stream)
+      ReqLLM.StreamResponse.close(response)
+
+      assert_receive {:request, first}, 2_000
+      assert_receive {:request, second}, 2_000
+      assert body(first)["messages"] != nil
+      refute Map.has_key?(body(first), "chat_template_kwargs")
+      assert body(second)["chat_template_kwargs"] == %{"enable_thinking" => false}
+      # the rest of the body is the same request
+      assert Map.delete(body(second), "chat_template_kwargs") == body(first)
+      # and the body's length header matched what was sent (the server read it all: it answered)
+
+      assert [one, two] = rows(caller)
+      assert {one.status, one.cap_hit, one.reasoning_cap} == {:failed, true, 10}
+      assert {two.status, two.cap_hit} == {:completed, false}
+    end
+  end
+
+  describe "thinking off for every call" do
+    test "every attempt of a call carries the switch; the row records no cap" do
+      Transport.script!([{:reasoning, 2, "answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} =
+               GuardedReqLLM.stream_text(
+                 %{id: "x/y", provider: :openrouter},
+                 [ReqLLM.Context.user("hi")],
+                 caller: caller,
+                 thinking: :off
+               )
+
+      assert [_, _, %{type: :content, text: "answer"}] = Enum.to_list(response.stream)
+      assert [opts] = Transport.calls()
+      refute Keyword.has_key?(opts, :thinking)
+      assert is_function(opts[:on_finch_request], 1)
+
+      assert [
+               %{
+                 attempt: 1,
+                 status: :completed,
+                 reasoning_cap: nil,
+                 cap_hit: false,
+                 reasoning_est: nil
+               }
+             ] = rows(caller)
+    end
+
+    test "a provider with no switch is refused" do
+      assert_raise ArgumentError, ~r/reasoning_cap_unsupported/, fn ->
+        GuardedReqLLM.stream_text(%{id: "x/y", provider: :anthropic}, [ReqLLM.Context.user("hi")],
+          caller: caller(),
+          thinking: :off
+        )
+      end
+    end
+
+    for {provider, field, expected} <- [
+          {:openai, "chat_template_kwargs", %{"enable_thinking" => false}},
+          {:openrouter, "reasoning", %{"enabled" => false}}
+        ] do
+      test "the request body the harness sends on the #{provider} path carries #{field} #{inspect(expected)}" do
+        port = serve(["answer"], self())
+        caller = caller()
+        on_exit(fn -> delete_rows(caller) end)
+        Application.put_env(:harness, GuardedReqLLM, stall_ms: 5_000)
+
+        assert {:ok, response} =
+                 GuardedReqLLM.stream_text(
+                   %{id: "x/y", provider: unquote(provider)},
+                   [ReqLLM.Context.user("hi")],
+                   caller: caller,
+                   thinking: :off,
+                   base_url: "http://127.0.0.1:#{port}/v1",
+                   api_key: "k",
+                   max_tokens: 10,
+                   stream_idle_timeout: 900_000
+                 )
+
+        assert [%{type: :content, text: "hi"} | _] = Enum.to_list(response.stream)
+        ReqLLM.StreamResponse.close(response)
+        assert_receive {:request, request}, 2_000
+        body = body(request)
+        assert body[unquote(field)] == unquote(Macro.escape(expected))
+        assert body["stream"] == true
+        assert [%{"role" => "user"} | _] = body["messages"]
+      end
+    end
+  end
+
   describe "a run's step" do
     setup do
       key = "stall-test-#{System.unique_integer([:positive])}"
@@ -575,8 +780,9 @@ defmodule Harness.AI.GuardedReqLLMTest do
 
   # A one-process HTTP server: one scripted behaviour per connection. "silent" sends the headers of an event
   # stream and then nothing; "answer" sends a short completion; "trickle" reasons for 8 events, 150 ms
-  # apart, then answers "done".
-  defp serve(behaviours) do
+  # apart, then answers "done"; "reasoning" sends forty thinking deltas and no answer. `notify`, when given,
+  # is sent each request as `{:request, raw}`.
+  defp serve(behaviours, notify \\ nil) do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
 
@@ -584,7 +790,7 @@ defmodule Harness.AI.GuardedReqLLMTest do
       spawn_link(fn ->
         Enum.each(behaviours, fn behaviour ->
           {:ok, socket} = :gen_tcp.accept(listener)
-          spawn(fn -> converse(socket, behaviour) end)
+          spawn(fn -> converse(socket, behaviour, notify) end)
         end)
 
         Process.sleep(:infinity)
@@ -600,8 +806,9 @@ defmodule Harness.AI.GuardedReqLLMTest do
   end
 
   # The socket stays open (its acceptor owns it until the test ends): a silent connection must not close.
-  defp converse(socket, behaviour) do
-    read_request(socket, "")
+  defp converse(socket, behaviour, notify \\ nil) do
+    request = read_request(socket, "")
+    if notify, do: send(notify, {:request, request})
 
     :gen_tcp.send(
       socket,
@@ -609,6 +816,7 @@ defmodule Harness.AI.GuardedReqLLMTest do
     )
 
     if behaviour == "answer", do: send_answer(socket)
+    if behaviour == "reasoning", do: send_reasoning(socket, 40)
     if behaviour == "trickle", do: send_trickle(socket)
     Process.sleep(:infinity)
   end
@@ -622,8 +830,22 @@ defmodule Harness.AI.GuardedReqLLMTest do
          true <- byte_size(body) < String.to_integer(length) do
       read_request(socket, acc)
     else
-      _complete -> :ok
+      _complete -> acc
     end
+  end
+
+  defp body(request) do
+    [_head, json] = String.split(request, "\r\n\r\n", parts: 2)
+    Jason.decode!(json)
+  end
+
+  defp send_reasoning(socket, n) do
+    events =
+      for _ <- 1..n, into: "" do
+        ~s(data: {"id":"1","choices":[{"index":0,"delta":{"reasoning_content":"word "},"finish_reason":null}]}\n\n)
+      end
+
+    :gen_tcp.send(socket, Integer.to_string(byte_size(events), 16) <> "\r\n" <> events <> "\r\n")
   end
 
   defp send_trickle(socket) do

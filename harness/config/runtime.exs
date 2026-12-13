@@ -332,6 +332,23 @@ config :harness,
        :provenance_base,
        System.get_env("HARNESS_PROVENANCE_BASE", "http://harness.local")
 
+# The reasoning cap (`Harness.AI.ReasoningCap`): how many tokens a model may reason
+# in one call before the harness stops the stream and asks the call again with thinking off.
+# Per agent version. Default none (unchanged behaviour). HARNESS_REASONING_CAP=1200 caps every
+# agent version; "coder-bench-wall:1200,coder:900" names versions. A malformed value is an error
+# when a run starts, not a silent no-cap. Test ignores the variable (hermetic suite).
+config :harness,
+       :reasoning_cap,
+       if(config_env() != :test, do: System.get_env("HARNESS_REASONING_CAP"))
+
+# Reasoning switched off for every call (`Harness.AI.ReasoningCap.thinking_for_version/1`):
+# HARNESS_REASONING=off (every agent version) or "coder-bench-wall:off". On OpenRouter this sends
+# `reasoning: {enabled: false}`; on an OpenAI-compatible server `chat_template_kwargs:
+# {enable_thinking: false}`. Default unset: the model reasons as before. Test ignores the variable.
+config :harness,
+       :reasoning,
+       if(config_env() != :test, do: System.get_env("HARNESS_REASONING"))
+
 # The dynamic structured-edit steering note (`Harness.Loop.EditPolicy`,
 # appended by `Harness.AgentRuntime.prepare_messages/2`). Default OFF: a
 # three-arm fire (draw 2) found the nudge arm better than baseline on every

@@ -34,7 +34,12 @@ calls =
     :started_at,
     :completed_at,
     :duration_us,
-    :finish_reason
+    :finish_reason,
+    :usage,
+    :attempt,
+    :reasoning_cap,
+    :cap_hit,
+    :reasoning_est
   ])
   |> Ash.Query.sort(started_at: :asc)
   |> Ash.read!(actor: owner)
@@ -55,6 +60,11 @@ row = %{
   "stalls_over_120s" => stalls,
   "max_duration_ms" => max_ms
 }
+
+# The call-level readout of a reasoning-cap experiment, for every run, capped or not:
+# `Harness.Bench.CapCensus` (output and reasoning tokens per call, cap hits, retries,
+# estimator error).
+row = Map.merge(row, Harness.Bench.CapCensus.summarize(calls))
 
 json = Jason.encode!(row)
 if path, do: File.write!(path, json <> "\n", [:append])
