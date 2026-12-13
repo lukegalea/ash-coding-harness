@@ -256,7 +256,7 @@ defmodule Harness.Mission.Checks do
   # line is tampering. A harness line that is MISSING while `<worktree>/.harness/` exists is put
   # back without a finding: removing it hides nothing (it only makes `.harness/` show as a
   # change), `.harness/` can exist without the line for reasons that have nothing to do with the
-  # agent (a gate worktree reused, a suite run), and flagging it fails the footprint on a clean
+  # agent (a worktree reused, a suite run), and flagging it fails the footprint on a clean
   # run. The file is rewritten to what it should hold, comments kept, so the `git status` that
   # follows tells the truth and the next read finds it clean. Git's own rule for lines: a
   # comment only when `#` is the first character; trailing whitespace is not part of a pattern.

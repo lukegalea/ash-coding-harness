@@ -86,7 +86,7 @@ stream_opts = [
 # the journal (`scripts/model-call-census.sh`; docs/design/bench-v3-and-instruments.md):
 # of ~12,400 completed calls since 12-06, 47 took over 60 s (0.38%) and one of ~6,400 since 12-10
 # (p99 23 s, max 62 s); the slowest ever took 163 s, and every call over 60 s
-# was a long reasoning generation that finished. 16 streams of the ds130 draw
+# was a long reasoning generation that finished. 16 streams of the draw 11 draw
 # stopped answering and were only asked again when the vendor's 300 s step
 # lease ran out. The two limited attempts spend at most 2 x 60 s, which leaves
 # the last attempt 180 s of that lease: more than the slowest call ever took.
@@ -300,8 +300,8 @@ config :harness,
 
 # The dynamic structured-edit steering note (`Harness.Loop.EditPolicy`,
 # appended by `Harness.AgentRuntime.prepare_messages/2`). Default OFF: a
-# three-arm fire (ds81) found the nudge arm better than baseline on every
-# axis, and its confirmation fire (ds90, 22 fresh runs) did not reproduce
+# three-arm fire (draw 2) found the nudge arm better than baseline on every
+# axis, and its confirmation fire (draw 3, 22 fresh runs) did not reproduce
 # that win — nudge-noise. Opt in with HARNESS_EDIT_POLICY=1.
 # Test ignores the variable: the suite stays hermetic, and tests that exercise
 # the wiring set the config explicitly.
@@ -311,7 +311,7 @@ config :harness,
 
 # The S2 observation compiler's proposed answers (`Harness.Intent.Observation`,
 # appended by `Harness.AgentRuntime.prepare_messages/2`). The journal-replay
-# hit rate over the ds95/ds100 corpora (docs/design/intent-plane.md) put it in
+# hit rate over the draw 4/draw 5 corpora (docs/design/intent-plane.md) put it in
 # the band that ships behind this flag.
 # Test ignores the variable: the suite stays hermetic, and tests that
 # exercise the wiring set the config explicitly.

@@ -190,7 +190,7 @@ defmodule Harness.Induction.SuccessPatterns do
   @doc """
   The corpus-wide mechanism distribution the templates imply, weighted by
   each template's decided-call count — the sanity check: a mis-clustering
-  miner distorts it away from the live router distribution (ds100: text 74%,
+  miner distorts it away from the live router distribution (draw 5: text 74%,
   symbol 7%).
   """
   @spec aggregate_mechanisms([template()]) :: %{String.t() => float()}

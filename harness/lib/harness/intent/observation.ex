@@ -10,7 +10,7 @@ defmodule Harness.Intent.Observation do
   and the same compilation, every time, on every host. Purity is what makes
   the journal-replay measurement exact — a replay recomputes what the
   compiler WOULD have compiled from the inputs the run declared, so the S2
-  evidence bar (`scripts/observation-intent.sh`) needs no fire.
+  evidence bar (an observation-intent replay) needs no fire.
 
   The proposal path (`propose/1`, called from the pre-model seam
   `Harness.AgentRuntime.prepare_messages/2`) executes each compiled query
@@ -46,7 +46,7 @@ defmodule Harness.Intent.Observation do
 
   # A module reference: capitalized, dot-separated segments
   # (`Harness.Note`, `Harness.Daemons.Pool`, `AshAgent.Loop`). obs_v2 adds
-  # this vocabulary after the ds95/ds100 replay showed the corpora's
+  # this vocabulary after the draw 4/draw 5 replay showed the corpora's
   # tickets name their referents as modules, not paths — and Elixir's own
   # file-naming convention, applied to the DECLARED index, resolves the
   # last segment deterministically (unique candidate compiles; zero or

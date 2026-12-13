@@ -6,7 +6,7 @@ and `2026-12-10-intent-plane.md`.
 
 ## Stalled model streams (stall retry in `GuardedReqLLM`)
 
-In ds130, 16 model streams never finished and the run only moved on when the
+In draw 11, 16 model streams never finished and the run only moved on when the
 vendor's 300 s step lease expired (about 4,800 s of a 6,653 s wall). A census
 of the journal (`scripts/model-call-census.sh`, 12,486 `model_calls` rows,
 12-06 to 12-12; not `priv/bench/stall_census.exs`, which classifies one bench
@@ -23,7 +23,7 @@ since 12-10; two limited attempts spend 120 s and leave the last 180 s of
 the lease, more than the slowest call ever journaled) and none for the local
 model. The retry sits inside one `stream_text/3`, before the tool loop has a
 chunk, so a step is still journaled exactly once (tested against the real
-stepper: one step, three `model_calls` rows). Replay estimate on ds130: of
+stepper: one step, three `model_calls` rows). Replay estimate on draw 11: of
 4,817 s waited on stalls, 3,857 s would not have been. In the weak-model
 draws 42 calls hit the limit and were asked again (2.0%).
 

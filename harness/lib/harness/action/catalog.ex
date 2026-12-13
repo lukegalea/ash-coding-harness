@@ -353,7 +353,7 @@ defmodule Harness.Action.Catalog do
   The tool target a seed rotation publishes for shell work: the
   intent-level `run` when `:action_catalog` is on (the default since the
   confirming draw, `docs/design/intent-plane.md`; `HARNESS_ACTION_CATALOG=0` turns it off) or the raw `shell`. Read from the
-  application config only, never the process environment (the ds105
+  application config only, never the process environment (the draw 6
   lesson: a bench run legitimately populates the environment; the app's
   own config is the hermetic surface).
   """

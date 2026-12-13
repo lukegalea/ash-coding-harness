@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""edit_census.py — the apply_edit failure census (,
-). READ-ONLY, stdlib-only: no model call, no fire.
+"""edit_census.py — the apply_edit failure census. READ-ONLY, stdlib-only: no model call, no fire.
 
-    scripts/edit-census.sh dump > /tmp/edit.jsonl        # on the gate host (docker + postgres)
+    scripts/edit-census.sh dump > /tmp/edit.jsonl        # on a host that has the journal database (docker + postgres)
     python3 scripts/edit_census.py run /tmp/edit.jsonl   # anywhere
 
 `dump` writes one JSON object per journaled tool call of every run that made
