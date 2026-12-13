@@ -103,3 +103,47 @@ Recorded, deliberately not fixed:
   repository.
 - One migration file name carries an internal ticket id; it is not renamed
   because Ecto tracks migrations by file name.
+
+## Sync state (2026-12-13)
+
+This tree carries the private line's product code through the lanes below.
+The private line's `main` at the time was `7480996`.
+
+Carried, one pull request each, each gated (compile with zero non-vendor
+warnings, format check, `ash.codegen --check`, the domain-map check, the full
+suite) and each with a design note under `docs/design/`:
+
+| Lane | What it adds | Note |
+|---|---|---|
+| Parked runs | `WakeAfterCommit`, `SchedulerRescue`, `scripts/wake-census.sh` | `parked-runs.md` |
+| Step lease | host-set `claim_step` lease, `scripts/lease-census.*` | `step-lease.md` |
+| Per-model stall limit | `Harness.Model.Stall`, registry `stall_limit_ms` / `stall_idle_ms`, `scripts/stall-limit.sh` | `step-lease.md` |
+| Reasoning cap and thinking-off | `Harness.AI.ReasoningCap`, `HARNESS_REASONING_CAP`, `HARNESS_REASONING`, three `model_calls` columns | `reasoning-cap.md` |
+| Paired arms | arm variants and `AB_INTERLEAVE` in `scripts/bench-ab.sh`, `Harness.Bench.Pool.Pairs` | `paired-arms.md` |
+
+Not carried, on purpose:
+
+- **The invoice-reconciliation mission** (`Harness.Exemplar.*`, its migration and
+  snapshots): a second mission domain on the same engine, held until it is
+  decided whether this repository is the place for a business-domain exemplar.
+- **The finish-gate census** (`scripts/finish-census.*`): analysis of the private
+  line's own journals and tickets, with a documented negative result.
+- **Host-wired scripts** (fleet checks, container and dev-host wrappers, the
+  private bench-driver wrappers): private-canonical by the table above.
+- **Architecture history**: handoffs, tickets, reviews.
+
+Two things the next sync should not repeat:
+
+- **A path that merges cleanly can still be wrong.** A lookup of the local
+  model's registry entry by a private key would have fallen back silently to a
+  constant that equalled the registry's value, passing every existing test. The
+  port found it by reading, and the test now uses a registry whose local key and
+  idle limit differ from the defaults.
+- **Two sweeps, not one.** The domain-term sweep (`scripts/moat-check.sh`)
+  checks private domain terms only; it does not see hosts, addresses, model ids
+  of a private serve, internal ticket ids or journal prose. Those need their own
+  scan over the **whole diff** (added lines, plus the PR body), not over the
+  files one expects to be affected: one private model-id prefix reached `main`
+  that way and was removed by a follow-up. Run the domain-term sweep against the
+  pushed branch's remote ref, and a positive control (a scratch branch with a
+  planted private string) before trusting a zero.
