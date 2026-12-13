@@ -1,6 +1,6 @@
 [
  {
-  "id": "00 synthetic-case-0",
+  "id": "00 masked-case-0",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:dae67da4e16569a875626fbcd81c26b389173bf687059bf27cdd67e8e1dc5081",
@@ -14,7 +14,7 @@
   }
  },
  {
-  "id": "01 synthetic-case-1",
+  "id": "01 masked-case-1",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:8a83d94d44b74afe4f81305048bf6e5b3f5f5ba22a2947652fdcf5b83290fc8c",
@@ -30,7 +30,7 @@
   }
  },
  {
-  "id": "02 synthetic-case-2",
+  "id": "02 masked-case-2",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "mode": "replace",
@@ -45,7 +45,7 @@
   }
  },
  {
-  "id": "03 synthetic-case-3",
+  "id": "03 masked-case-3",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "digest": "sha256:4cfd63eccc4aae3388b8705807a407d510eca5e210da3d342679870a05ed8dd1",
@@ -57,7 +57,7 @@
   }
  },
  {
-  "id": "04 synthetic-case-4",
+  "id": "04 masked-case-4",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:9bc9a4f2ff5e3b2d7f968f44e1ef7e093056a22f363741faad57b73a005378f6",
@@ -71,7 +71,7 @@
   }
  },
  {
-  "id": "05 synthetic-case-5",
+  "id": "05 masked-case-5",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:505990fb6d35e8ad9a104c6e7492d732f5e033bc86fe0f8c6eb96ba3964c30b8",
@@ -86,7 +86,7 @@
   }
  },
  {
-  "id": "06 synthetic-case-6",
+  "id": "06 masked-case-6",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "content": "defp w54(w55, w56, w57) when w58(w56), do: w55\n\n  defp w54(w55, w59, w60) do\n    w61.w62.w63(w55, w64",
@@ -103,7 +103,7 @@
   }
  },
  {
-  "id": "07 synthetic-case-7",
+  "id": "07 masked-case-7",
   "old_error": "apply_edit_route: apply_edit takes exactly one selector; got",
   "args": {
    "content": "defmodule w41.w68 do\n  @w11 \"\"\"\n  w69 w9 w70 w71 w72 w73 and w74.\n  \"\"\"\n\n  w12 w61.w75,\n    w76: w41.w77,\n    ",
@@ -121,7 +121,7 @@
   }
  },
  {
-  "id": "08 synthetic-case-8",
+  "id": "08 masked-case-8",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:8b862b94412c99183f38cf5203e7597c58723112c83ebd788d934f0533ea3f58",
@@ -134,7 +134,7 @@
   }
  },
  {
-  "id": "09 synthetic-case-9",
+  "id": "09 masked-case-9",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:922d65b35c33616fbab3f1061ff9734bde7ff786433a0a86b62be07d7088d816",
@@ -151,7 +151,7 @@
   }
  },
  {
-  "id": "10 synthetic-case-10",
+  "id": "10 masked-case-10",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:8f2111b1143b1162a00e824fe7bb57930747b5a8f25dc8e7d51ffaf8e4d55382",
@@ -165,7 +165,7 @@
   }
  },
  {
-  "id": "11 synthetic-case-11",
+  "id": "11 masked-case-11",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:3787a03f495763cf62d08d24d9c6522870063445e94defaa327ffe7347825455",
@@ -179,7 +179,7 @@
   }
  },
  {
-  "id": "12 synthetic-case-12",
+  "id": "12 masked-case-12",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:eab82a99a70c0f61cbc2ef2ec80665145f7f85946aa9432c380bfdfa57f63441",
@@ -192,7 +192,7 @@
   }
  },
  {
-  "id": "13 synthetic-case-13",
+  "id": "13 masked-case-13",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:6cc0ee8b19fecb553906f8e29bd2241e573cfa2667ef55f7ad877d1efeb602f1",
@@ -206,7 +206,7 @@
   }
  },
  {
-  "id": "14 synthetic-case-14",
+  "id": "14 masked-case-14",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:d35bd4cba8f3fe931838a234e1a5107590609715812a27620e7125fddaab4083",
@@ -220,7 +220,7 @@
   }
  },
  {
-  "id": "15 synthetic-case-15",
+  "id": "15 masked-case-15",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "digest": "sha256:c00859e76198f9dcb796889b6aa76819fe985ed220f5e4a2ba42c82e8352f5fb",
@@ -234,7 +234,7 @@
   }
  },
  {
-  "id": "16 synthetic-case-16",
+  "id": "16 masked-case-16",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:fe71c54ba7a0fea3b502b35bdd6f49243183cdaf1058bdc3abc71a421b12396d",
@@ -248,7 +248,7 @@
   }
  },
  {
-  "id": "17 synthetic-case-17",
+  "id": "17 masked-case-17",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:47860669af441a1736781d130368503e133945d59e16874f0cec0d461429f6db",
@@ -262,7 +262,7 @@
   }
  },
  {
-  "id": "18 synthetic-case-18",
+  "id": "18 masked-case-18",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "digest": "sha256:a4b051b4b36c775202520039064c6c50aca0156b7705b4dcc816da9b1aec36ae",
@@ -275,7 +275,7 @@
   }
  },
  {
-  "id": "19 synthetic-case-19",
+  "id": "19 masked-case-19",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:83a237ff30532fa90360aad354b7b1db4bed26fb0ed7cf0ff0a85db4f5545637",
@@ -291,7 +291,7 @@
   }
  },
  {
-  "id": "20 synthetic-case-20",
+  "id": "20 masked-case-20",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "mode": "replace",
@@ -304,7 +304,7 @@
   }
  },
  {
-  "id": "21 synthetic-case-21",
+  "id": "21 masked-case-21",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:a2b0c5e8a7374133820a04220c8497d28a47f4cf574dd382b80e806e211f27d3",
@@ -317,7 +317,7 @@
   }
  },
  {
-  "id": "22 synthetic-case-22",
+  "id": "22 masked-case-22",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "digest": "sha256:a06a8224ff6541a524fca843a4833e6e602de5b3b424b92a65b35d1574475841",
@@ -330,7 +330,7 @@
   }
  },
  {
-  "id": "23 synthetic-case-23",
+  "id": "23 masked-case-23",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:f678be3ccaee67851fbb2b506dac5a251036edb2c4d23bbb1f18093471979d05",
@@ -344,7 +344,7 @@
   }
  },
  {
-  "id": "24 synthetic-case-24",
+  "id": "24 masked-case-24",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:d39ab889b8641715b6fab9f528bb4360fc92779632e503a69972fa195b9efa82",
@@ -362,7 +362,7 @@
   }
  },
  {
-  "id": "25 synthetic-case-25",
+  "id": "25 masked-case-25",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:df3f513e36ebc4a2aa31ccfcef415e2f988ad07c9a69da8c3d95355e62771f5d",
@@ -380,7 +380,7 @@
   }
  },
  {
-  "id": "26 synthetic-case-26",
+  "id": "26 masked-case-26",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:97e6c1c0549c388d59396c872ad2de38a13e6357b54b9f3eeb6888b09ef3a5bd",
@@ -393,7 +393,7 @@
   }
  },
  {
-  "id": "27 synthetic-case-27",
+  "id": "27 masked-case-27",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "path": "harness/test/w141.exs"
@@ -403,7 +403,7 @@
   }
  },
  {
-  "id": "28 synthetic-case-28",
+  "id": "28 masked-case-28",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:525468c6eb11b2ca3028d147ff4c1af47d32b1e9ff7853090857ce587b019c17",
@@ -417,7 +417,7 @@
   }
  },
  {
-  "id": "29 synthetic-case-29",
+  "id": "29 masked-case-29",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "digest": "sha256:ce694de19e5a4c3585785c40ff832a95e4a1ffdce25e713c58ba520e0fa95625",
@@ -431,7 +431,7 @@
   }
  },
  {
-  "id": "30 synthetic-case-30",
+  "id": "30 masked-case-30",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:aca1762eeb73c14cee6f470b284e16ff558a89c84fa679bb069e21649b8c4ac1",
@@ -445,7 +445,7 @@
   }
  },
  {
-  "id": "31 synthetic-case-31",
+  "id": "31 masked-case-31",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:c34170236c1d8fb18560f35d61e970da17e362cbf8b30337c32055f21f70946c",
@@ -459,7 +459,7 @@
   }
  },
  {
-  "id": "32 synthetic-case-32",
+  "id": "32 masked-case-32",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "content": "w173",
@@ -470,7 +470,7 @@
   }
  },
  {
-  "id": "33 synthetic-case-33",
+  "id": "33 masked-case-33",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:cc3e9b7b5c3f47d6769973a43d9dfcf62ed3b76e1ad2a43772843bd41c79d808",
@@ -485,7 +485,7 @@
   }
  },
  {
-  "id": "34 synthetic-case-34",
+  "id": "34 masked-case-34",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:4525f19ebdcf32fa678c0ddf7f2a00fb4c5443de16dccf8b0fc196c9933da35c",
@@ -500,7 +500,7 @@
   }
  },
  {
-  "id": "35 synthetic-case-35",
+  "id": "35 masked-case-35",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:e030ca945a75c8b8b7c83f1a3343f6f0940cfad1a9cc6a909c791499a00f6baa",
@@ -514,7 +514,7 @@
   }
  },
  {
-  "id": "36 synthetic-case-36",
+  "id": "36 masked-case-36",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:ede41797751dfd9a9cb3113a608741fc2ebf8c79ceee9ff1ad523ed6554b5af4",
@@ -527,7 +527,7 @@
   }
  },
  {
-  "id": "37 synthetic-case-37",
+  "id": "37 masked-case-37",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:b5e865edeb5676b736d5037c086881cc5f45868d4a642ac0cc2500b82241e80b",
@@ -540,7 +540,7 @@
   }
  },
  {
-  "id": "38 synthetic-case-38",
+  "id": "38 masked-case-38",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:5d52c29d419f20d2d48963508a215e655c3f747a6af714de2fd22ffcdd5bb65b",
@@ -554,7 +554,7 @@
   }
  },
  {
-  "id": "39 synthetic-case-39",
+  "id": "39 masked-case-39",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
    "digest": "sha256:a064939c72a8d2225ad2bc39ec515d0d458fa9f60c66ae482807194e2454f699",
@@ -567,7 +567,7 @@
   }
  },
  {
-  "id": "40 synthetic-case-40",
+  "id": "40 masked-case-40",
   "old_error": "missing_source: new source text is required unless mode is d",
   "args": {
    "digest": "sha256:4db8bd251dc52e07551745c53b2942765df905d60a50e332ebee928ebfdbb340",
@@ -584,7 +584,7 @@
   }
  },
  {
-  "id": "41 synthetic-case-41",
+  "id": "41 masked-case-41",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:b429ae8cb6f8e8c662ed50a9da9c9669537877fdabbc8008fdb49324043ca66a",
@@ -598,7 +598,7 @@
   }
  },
  {
-  "id": "42 synthetic-case-42",
+  "id": "42 masked-case-42",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:1af70ec3c6dbd34611a8e96649444ac00110aa1d0a2c2452abf76fa3e3217f63",
@@ -611,7 +611,7 @@
   }
  },
  {
-  "id": "43 synthetic-case-43",
+  "id": "43 masked-case-43",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:3f971e0c341fe041f85937b1bdd4e030b464a3630070fb5b3d72ba0057a6221c",
@@ -626,7 +626,7 @@
   }
  },
  {
-  "id": "44 synthetic-case-44",
+  "id": "44 masked-case-44",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:4799494f2bab245641a5b66fbccd1e0f4c329c15546723ba7b590b0d24f32b37",
@@ -641,7 +641,7 @@
   }
  },
  {
-  "id": "45 synthetic-case-45",
+  "id": "45 masked-case-45",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:51032d7b563b26da085bf16c937ecab4060cb9cd5ed29f593862b0b7689a8880",
@@ -656,7 +656,7 @@
   }
  },
  {
-  "id": "46 synthetic-case-46",
+  "id": "46 masked-case-46",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:658ae283c31f4c77f6f5533bb8e0bb097a456d21a58560cdaf117847f1165c4d",
@@ -671,7 +671,7 @@
   }
  },
  {
-  "id": "47 synthetic-case-47",
+  "id": "47 masked-case-47",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:3b1982fe4aa09d7a113c464c780615fc75303674b84db897a2f1e18822ad1405",
@@ -684,7 +684,7 @@
   }
  },
  {
-  "id": "48 synthetic-case-48",
+  "id": "48 masked-case-48",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:8693fa1408a4b4cc08d26f578dbc3032c28f1a22dd4bbc88c5c3f6363df62139",
@@ -699,7 +699,7 @@
   }
  },
  {
-  "id": "49 synthetic-case-49",
+  "id": "49 masked-case-49",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "digest": "sha256:a5f55519a71961fa883b4bf28fe25bff724740176381d972f0263b2dca74f5d0",

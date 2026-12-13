@@ -33,7 +33,7 @@ defmodule Harness.Edit.Route do
   mechanism is the harness's job, not the model's).
 
   Two intents the model states unambiguously under the wrong field name are
-  accepted rather than bounced (replay of the 12-10..12 journals: 7 of 558 calls): `old_text` with the replacement sent as
+  accepted rather than bounced (replay of the bench journals: 7 of 558 calls): `old_text` with the replacement sent as
   `new_source` or `content` (and no `new_text`), and `symbol` with the
   replacement sent as `new_text` (and no `new_source`). The replacement is
   the model's own text, never guessed; the result records the reading in
@@ -291,7 +291,7 @@ defmodule Harness.Edit.Route do
   that is the prefix of some of them (`Harness.Note/actions` over
   `Harness.Note/actions/record`) is a DSL *section*: sections are not
   editable symbols, their entities are — 8 of the 11 `symbol_not_found`
-  refusals of the 12-10..12 journals asked for a section.
+  refusals of the bench journals asked for a section.
   """
   @spec not_found_message(String.t(), [String.t()]) :: String.t()
   def not_found_message(symbol, suggestions) do
