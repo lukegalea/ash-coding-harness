@@ -185,7 +185,7 @@ omp_tools() { # <transcript> -> count of tool-bearing events, or na
 # --- per-arm -----------------------------------------------------------------
 
 run_arm() {
-  local arm=$1 wt="" HKEY="m1-ab-${MODEL_LABEL}-r${REP}-$1" daemon_pid="" hagent=""
+  local catflag=1 arm=$1 wt="" HKEY="m1-ab-${MODEL_LABEL}-r${REP}-$1" daemon_pid="" hagent=""
   # An `-fd` arm is its base arm with the front-door instruction prepended to the
   # prompt; everything else (tools, worktree setup, teardown) is the base arm's.
   local base=${1%-fd}
@@ -193,7 +193,7 @@ run_arm() {
   echo "== ARM $arm rep $REP tickets=${AB_TICKETS:-all}"
 
   case "$base" in
-    harness|harness-budget|harness-mission)
+    harness|harness-shell|harness-budget|harness-mission)
       local goal
       # Rep 3 (agreed): the two harness arms differ only in their limits,
       # both under the omp arms' 45-min wall cap (deadline 2700 s, seeds.ex):
@@ -201,7 +201,13 @@ run_arm() {
       #   harness-budget  coder-bench:      100 calls / 100 steps / 10 M tokens
       #   harness-mission the `harness` arm (coder-bench-wall) with each run
       #                   started under an approved mission (done-condition on, judge off)
-      case "$arm" in harness|harness-mission) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
+      case "$arm" in harness|harness-shell|harness-mission) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
+      # The command catalog is the default tool, so every arm pins it
+      # explicitly, at BOTH the seed step (which publishes the toolset and instructions)
+      # and the driver: `harness-shell` is the raw-shell baseline (catalog OFF), all
+      # others run it ON. Never leave it to the default, or a shell-vs-catalog comparison
+      # can silently compare catalog against catalog.
+      catflag=1; [ "$arm" = harness-shell ] && catflag=0
       if [ "$arm" = harness-mission ] && [ "${HARNESS_MISSION_JUDGE:-0}" != 0 ] && [ -n "${HARNESS_MISSION_JUDGE:-}" ]; then
         echo "REFUSE: harness-mission runs judge-off; HARNESS_MISSION_JUDGE is set"
         append_row "$arm" "-" refused false 0 0 0 na na "HARNESS_MISSION_JUDGE is set: the judge must be off"
@@ -219,7 +225,7 @@ run_arm() {
       (cd "$HARNESS" && HARNESS_MISSION_KEY="$HKEY" timeout 600 mix run priv/p3/teardown.exs \
         > "$SCRATCH/preclean-r$REP-$arm.log" 2>&1) || true
       (cd "$HARNESS" && \
-       HARNESS_MISSION_KEY="$HKEY" HARNESS_MISSION_GOAL="$goal" \
+       HARNESS_ACTION_CATALOG="$catflag" HARNESS_MISSION_KEY="$HKEY" HARNESS_MISSION_GOAL="$goal" \
        HARNESS_MISSION_BASE="${AB_MISSION_BASE:-main}" timeout 1800 mix run priv/p3/workspace_setup.exs > "$SCRATCH/setup-r$REP-$arm.log" 2>&1) \
        || { echo "env_blocked: workspace_setup failed"; append_row "$arm" "-" env_blocked false 0 0 0 na na "workspace_setup failed"; return 1; }
       # The worktree workspace_setup actually created (it takes the next
@@ -308,7 +314,7 @@ run_arm() {
       || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline failed"; continue; }
 
     case "$base" in
-      harness|harness-budget|harness-mission)
+      harness|harness-shell|harness-budget|harness-mission)
         # run_bench.exs names its TSV by the date at write time, which can
         # pass UTC midnight during a long rep: clear and read by glob.
         rm -f "$SCRATCH"/*-"${MODEL_LABEL}".tsv
@@ -321,7 +327,7 @@ run_arm() {
         mflag=""; [ "$arm" = harness-mission ] && mflag=1
         fx_before=$(fixture_tests "$wt")
         (cd "$wt/harness" && \
-         HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
+         HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
          HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$MODEL_LABEL" \
          HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
@@ -423,7 +429,7 @@ $prompt"
     contam_note=""
     if [ -x "$ROOT/scripts/bench-contamination.sh" ]; then
       case "$arm" in
-        harness|harness-budget|harness-mission)
+        harness|harness-shell|harness-budget|harness-mission)
           runkey=$(psql -X -At -d "${PGDATABASE:-harness_dev}" \
             -c "select run_key from runs where run_key like 'bench-$id-%' order by deadline_at desc nulls last limit 1" 2>/dev/null | head -1)
           if [ -n "$runkey" ]; then
@@ -445,7 +451,7 @@ $prompt"
   # the shared repository so `git worktree remove` and the workspace teardown find it)
   bench_attach "$wt"
   case "$base" in
-    harness|harness-budget|harness-mission)
+    harness|harness-shell|harness-budget|harness-mission)
       # From $HARNESS, not the worktree: a worktree whose deps link is gone
       # cannot `mix run`, so its teardown failed and the stale workspace was
       # reused by the next fire (A0b, 12-03).

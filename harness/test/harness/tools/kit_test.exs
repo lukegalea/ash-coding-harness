@@ -140,4 +140,139 @@ defmodule Harness.Tools.KitTest do
       assert File.read!(Path.join(root, "harness/lib/note.ex")) =~ ":low"
     end
   end
+
+  describe "apply_edit" do
+    test "routes an in-line replace through the text mechanism and tags it", %{root: root} do
+      assert {:ok, %{digest: digest}} =
+               InVm.execute(root, "read", %{"path" => "harness/lib/note.ex"})
+
+      assert {:ok, %{mechanism: "text", replacements: 1}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "digest" => digest,
+                 "old_text" => ":low",
+                 "new_text" => ":high"
+               })
+
+      assert File.read!(Path.join(root, "harness/lib/note.ex")) =~ ":high"
+    end
+
+    test "routes a JSON pointer through the json mechanism and tags it", %{root: root} do
+      File.write!(Path.join(root, "c.json"), Jason.encode!(%{"a" => 1}))
+      assert {:ok, %{digest: digest}} = InVm.execute(root, "read", %{"path" => "c.json"})
+
+      assert {:ok, %{mechanism: "json", operations: 1}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "c.json",
+                 "digest" => digest,
+                 "pointer" => "/b",
+                 "value" => "2"
+               })
+
+      assert %{"a" => 1, "b" => 2} = Jason.decode!(File.read!(Path.join(root, "c.json")))
+    end
+
+    test "a violated contract is a tool error that teaches the selector rule", %{root: root} do
+      assert {:error, {:apply_edit_route, message}} =
+               InVm.execute(root, "apply_edit", %{"path" => "harness/lib/note.ex"})
+
+      assert message =~ "exactly one selector"
+    end
+
+    test "a stale digest fails through the routed mechanism, not the router", %{root: root} do
+      assert {:error, reason} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "digest" => "stale",
+                 "old_text" => ":low",
+                 "new_text" => ":high"
+               })
+
+      refute match?({:apply_edit_route, _}, reason)
+    end
+
+    test "an empty new_text deletes the text", %{root: root} do
+      assert {:ok, %{digest: digest}} =
+               InVm.execute(root, "read", %{"path" => "harness/lib/note.ex"})
+
+      assert {:ok, %{mechanism: "text"}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "digest" => digest,
+                 "old_text" => ":low",
+                 "new_text" => ""
+               })
+
+      refute File.read!(Path.join(root, "harness/lib/note.ex")) =~ ":low"
+    end
+
+    test "old_text with the replacement under new_source applies and records the reading", %{
+      root: root
+    } do
+      assert {:ok, %{mechanism: "text", normalized: ["new_source read as new_text"]}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "old_text" => ":low",
+                 "new_source" => ":high"
+               })
+
+      assert File.read!(Path.join(root, "harness/lib/note.ex")) =~ ":high"
+    end
+
+    test "a stale digest is still refused and writes nothing; the refusal carries the fresh digest",
+         %{root: root} do
+      path = Path.join(root, "harness/lib/note.ex")
+
+      assert {:ok, %{digest: read_digest}} =
+               InVm.execute(root, "read", %{"path" => "harness/lib/note.ex"})
+
+      # the model's own earlier edit moves the file past its read
+      assert {:ok, %{digest: fresh}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "digest" => read_digest,
+                 "old_text" => ":low",
+                 "new_text" => ":mid"
+               })
+
+      before = File.read!(path)
+
+      assert {:error, {:stale_file, message}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "digest" => read_digest,
+                 "old_text" => ":mid",
+                 "new_text" => ":high"
+               })
+
+      assert File.read!(path) == before
+      assert message =~ fresh
+      assert message =~ "no read is needed"
+
+      # the retry the message invites succeeds without a read
+      assert {:ok, %{mechanism: "text"}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "digest" => fresh,
+                 "old_text" => ":mid",
+                 "new_text" => ":high"
+               })
+
+      assert File.read!(path) =~ ":high"
+    end
+
+    test "a wrong digest that was never the file's is refused the same way, with no promise", %{
+      root: root
+    } do
+      assert {:error, {:stale_file, message}} =
+               InVm.execute(root, "apply_edit", %{
+                 "path" => "harness/lib/note.ex",
+                 "digest" => "sha256:" <> String.duplicate("0", 64),
+                 "old_text" => ":gone",
+                 "new_text" => ":x"
+               })
+
+      assert message =~ "no longer matches"
+    end
+  end
 end

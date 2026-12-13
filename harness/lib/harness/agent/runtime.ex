@@ -19,6 +19,8 @@ defmodule Harness.AgentRuntime do
   """
   @behaviour AshAgent.Runtime
 
+  require Logger
+
   @profile "default"
   @context_window 262_144
 
@@ -63,6 +65,12 @@ defmodule Harness.AgentRuntime do
   # Compaction's log-only observation runs here too — the one point that sees
   # the exact conversation the model is about to get — flag-gated and
   # best-effort: a failure in the observer never changes the messages.
+  #
+  # The dynamic structured-edit steering note (default OFF: its confirmation
+  # fire did not reproduce the first win; HARNESS_EDIT_POLICY=1 turns it on): when
+  # `config :harness, :edit_policy` is set, a one-line structured-edit
+  # steering note (`Harness.Loop.EditPolicy`) is appended after the package's
+  # own steering, the same way the package appends its guard notes.
   @impl true
   def prepare_messages(run, messages) do
     # Compaction's writer (rollout stage three, `compaction: [writer: true]`):
@@ -76,7 +84,45 @@ defmodule Harness.AgentRuntime do
         Application.get_env(:harness, :loop, [])[:context_window] || @context_window,
       guards: [tools: @loop_tools, failed?: &Harness.Loop.ResultShape.failed?/2]
     )
+    |> add_edit_policy_note(messages, run)
   end
+
+  defp add_edit_policy_note({:ok, prepared}, messages, run) do
+    if Application.get_env(:harness, :edit_policy, false) do
+      case Harness.Loop.EditPolicy.note(messages) do
+        nil ->
+          {:ok, prepared}
+
+        note ->
+          # The note is ephemeral (one call, never recorded on the run), so the
+          # append leaves the only trace here: the bench's note-fire count reads
+          # these lines from the run log.
+          Logger.info("harness edit_policy: appended steering note: " <> note)
+
+          :telemetry.execute([:harness, :loop, :edit_policy], %{notes: 1}, %{})
+
+          # The intent record at the note's decision point
+          # (the deterministic rule decided to steer; default OFF).
+          Harness.Intent.Record.build(%{
+            run_id: run && run.id,
+            decision_point: "edit_policy.note",
+            mechanism: "edit_policy",
+            kind: "effect",
+            subject: "edit",
+            outcome: "ok"
+          })
+          |> Harness.Intent.Record.emit()
+
+          {:ok, prepared ++ [ReqLLM.Context.user("<steering>\n- " <> note <> "\n</steering>")]}
+      end
+    else
+      {:ok, prepared}
+    end
+  end
+
+  # A fail-fast from the package's guards is passed through unchanged: a run
+  # that stops before the model call gets no steering note.
+  defp add_edit_policy_note(fail, _messages, _run), do: fail
 
   defp observe_compaction(messages) do
     if Harness.Loop.Compaction.enabled?() do

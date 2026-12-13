@@ -38,7 +38,7 @@ defmodule Harness.ToolCall.Actions do
               {:error, {:workspace_unavailable, reason}}
 
             {:ok, path} ->
-              resolve_executor().execute(path, tool, args)
+              resolve_executor().execute(path, tool, run_args(tool, args, input))
           end
         end
       rescue
@@ -73,6 +73,11 @@ defmodule Harness.ToolCall.Actions do
     # when `argmap` raised (an earlier incident), so the journal takes the
     # raw vendor arguments (Jason encodes nil, maps and lists all).
     journal_id = journal(context, input, tool, input.arguments, result, exit, duration)
+
+    # The intent record at the mechanism-tag point — one row
+    # per apply_edit call, routed or fallen back (a route rejection is the
+    # one place a decision falls to the model explicitly today).
+    record_intent(input, tool, input.arguments, result)
 
     # Slice 3.2: a capped result names its journal row as a handle
     # (`tc:<id>`), which `handle_peek` / `handle_grep` read back in pieces.
@@ -312,6 +317,62 @@ defmodule Harness.ToolCall.Actions do
       nil
   end
 
+  # The intent record at the mechanism-tag point — one row
+  # per apply_edit call, routed or fallen back (a route rejection is the
+  # one place a decision falls to the model explicitly today). 
+  # one row per `run` call at `action.catalog` — decided or refused.
+  defp record_intent(input, "apply_edit", args, result) do
+    case run_id_of(input) do
+      nil ->
+        :ok
+
+      run_id ->
+        Harness.Intent.Record.from_tool_call(%{
+          "tool" => "apply_edit",
+          "run_id" => run_id,
+          "args" => encode(args),
+          "result" => result,
+          "seq" => nil
+        })
+        |> case do
+          nil -> :ok
+          record -> Harness.Intent.Record.emit(record)
+        end
+    end
+  end
+
+  defp record_intent(input, "run", args, result) do
+    Harness.Action.Run.record(run_id_of(input), args, result)
+  end
+
+  defp record_intent(_input, _tool, _args, _result), do: :ok
+
+  # The `run` verb resolves the mission write scope from the
+  # run's mission, which lives in the dispatch context, not the args. The
+  # injected key never reaches the journal (it takes the raw vendor
+  # arguments) and `Harness.Action.Run.run/3` pops it before validating.
+  defp run_args("run", args, input) do
+    case run_id_of(input) do
+      nil -> args
+      run_id -> Map.put(args, "__run_id", run_id)
+    end
+  end
+
+  # (DIGEST-CHAIN): an `apply_edit` call carries the governed
+  # invocation's key, `run:<run>:<step>:<tool call>`, so the kit knows which
+  # model turn made it and can tell a sibling of an edit it already applied
+  # (`Harness.Edit.Rebase`). Like `__run_id` it never reaches the journal:
+  # the journal takes the raw vendor arguments, and the kit pops the key
+  # before the router sees the call.
+  defp run_args("apply_edit", args, input) do
+    case input.context[:ash_agent] do
+      %{invocation_key: key} when is_binary(key) -> Map.put(args, "__call", key)
+      _ -> args
+    end
+  end
+
+  defp run_args(_tool, args, _input), do: args
+
   # The run a tool call belongs to (in-loop context, or via its invocation).
   defp run_id_of(input) do
     case input.context[:ash_agent] || %{} do
@@ -537,6 +598,14 @@ defmodule Harness.ToolCall.Actions.KitEdit do
     do: Harness.ToolCall.Actions.dispatch(input, opts, context, "edit")
 end
 
+defmodule Harness.ToolCall.Actions.KitApplyEdit do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "apply_edit")
+end
+
 defmodule Harness.ToolCall.Actions.KitWrite do
   use Ash.Resource.Actions.Implementation
 
@@ -551,6 +620,14 @@ defmodule Harness.ToolCall.Actions.KitShell do
   @impl true
   def run(input, opts, context),
     do: Harness.ToolCall.Actions.dispatch(input, opts, context, "shell")
+end
+
+defmodule Harness.ToolCall.Actions.KitRun do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "run")
 end
 
 defmodule Harness.ToolCall.Actions.KitTest do

@@ -72,8 +72,29 @@ defmodule Harness.Mission.DoneCondition do
   end
 
   @impl true
-  def self_check_prompt(_run, mission) do
-    Catalogue.self_check_prompt(mission.criteria || [], SelfCheck.clauses())
+  def self_check_prompt(run, mission) do
+    prompt = Catalogue.self_check_prompt(mission.criteria || [], SelfCheck.clauses())
+
+    # The intent record at the clause-application point — the
+    # deterministic renderer decides which instruction sentences the run
+    # checks its work against. Same line shape as the router's rows, so
+    # the join (`decision_point, run_id, seq`) holds. The run may be
+    # a struct, a bare map, or nil; only a real run id records.
+    run_id = run && (Map.get(run, :id) || Map.get(run, "id"))
+
+    if prompt && is_binary(run_id) do
+      Harness.Intent.Record.build(%{
+        run_id: run_id,
+        decision_point: "self_check.clause",
+        mechanism: "self_check_prompt",
+        kind: "observation",
+        subject: Enum.map_join(mission.criteria || [], ",", & &1["id"]),
+        outcome: "ok"
+      })
+      |> Harness.Intent.Record.emit()
+    end
+
+    prompt
   end
 
   @impl true
