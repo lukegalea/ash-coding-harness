@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host-side driver for the harness devcontainer. Runs on any docker host:
-# the win11 Docker Desktop box (via Git-Bash or WSL2) and the linux boxes.
+# a Windows Docker Desktop box (via Git-Bash or WSL2) and Linux boxes.
 #
 #   devc.sh up                 # build if needed, start postgres + app (detached)
 #   devc.sh down               # stop + remove containers (volumes kept)
