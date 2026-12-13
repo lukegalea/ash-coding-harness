@@ -80,27 +80,68 @@ stream_opts = [
   connect_timeout: 30_000
 ]
 
-# The stall limit (`Harness.AI.GuardedReqLLM`): a model call that has not
-# finished in this long is abandoned and asked again, twice, before the last
-# attempt carries only the call watchdog's limits. Cloud only. The census of
-# the journal (`scripts/model-call-census.sh`; docs/design/bench-v3-and-instruments.md):
-# of roughly 10,000 completed calls, under 0.5% took over 60 s, and about one in several thousand
-# of the recent ones (p99 23 s, max 62 s); the slowest ever took under 3 minutes, and every call over 60 s
-# was a long reasoning generation that finished. 16 streams of draw 11
-# stopped answering and were only asked again when the vendor's 300 s step
-# lease ran out. The two limited attempts spend at most 2 x 60 s, which leaves
-# the last attempt 180 s of that lease: more than the slowest call ever took.
-# The local 27B thinks for minutes at a time, so it keeps no limit.
-# HARNESS_STREAM_STALL_MS overrides ("0" turns it off).
+# The stall limit (`Harness.AI.GuardedReqLLM`): a model call that stalls is
+# abandoned and asked again, within the same step, before the last attempt runs
+# on the call's remaining budget. What the limit measures depends on the model:
+#
+#   * cloud (OpenRouter): 60 s of the WHOLE attempt, up to 3 attempts. The
+#     census of the journal (`scripts/model-call-census.sh`;
+#     docs/design/infrastructure-fixes.md): of roughly 10,000 completed calls,
+#     under 0.5% took over 60 s (p99 23 s, max 62 s of the recent ones); the
+#     slowest ever took under 3 minutes, and every call over 60 s was a long
+#     reasoning generation that finished. 16 streams of one draw stopped
+#     answering and were only asked again when the vendor's 300 s step lease ran
+#     out. Two limited attempts spend at most 2 x 60 s, which leaves the last
+#     attempt about 150 s of that lease.
+#   * the local 27B: 8 minutes of INACTIVITY (no content, thinking or tool-call
+#     chunk), up to 2 attempts. It thinks for minutes at a time (in one draw 13
+#     of 777 calls ran over 300 s, the longest 955 s), so a total limit would
+#     cut healthy calls; silence is the signal. The longest silence a healthy
+#     call has is its prefill: 17k uncached tokens took about 45 s, and a cold
+#     100k-token prompt would take about 265 s at the server's 377 tok/s.
+#
+# HARNESS_STREAM_STALL_MS overrides the limit's length ("0" turns it off). Not
+# read, and no model default applied, under MIX_ENV=test (the tests set their own).
+local_model? = llm_provider != "openrouter"
 stall_override = if config_env() != :test, do: System.get_env("HARNESS_STREAM_STALL_MS")
 
 stall_ms =
   case stall_override do
-    nil -> if llm_provider == "openrouter", do: 60_000
-    value -> if (ms = String.to_integer(value)) > 0, do: ms
+    nil ->
+      cond do
+        config_env() == :test -> nil
+        local_model? -> 480_000
+        true -> 60_000
+      end
+
+    value ->
+      if (ms = String.to_integer(value)) > 0, do: ms
   end
 
-config :harness, Harness.AI.GuardedReqLLM, stall_ms: stall_ms
+config :harness, Harness.AI.GuardedReqLLM,
+  stall_ms: stall_ms,
+  stall: if(local_model?, do: :idle, else: :total),
+  attempts: if(local_model?, do: 2, else: 3)
+
+# The step lease (`Harness.Execution.StepLease`): how long a claimed step may run
+# before the vendor's recover sweep claims it again, whether or not its model
+# call is still decoding. The vendor's 300 s is right for a cloud model (no call
+# in the journal ran past 163 s) and wrong for the local 27B, whose turns run to
+# about 16 minutes: in one draw, 8 steps were asked again at 300 s while the
+# first call was still streaming (12 extra calls, 4,659 s of duplicated decode).
+# 30 minutes covers the longest call that can finish: 32,768 output tokens at the
+# 27 tok/s the slowest turn decoded at is 20 minutes. The cost is that a worker
+# that dies mid-call (a BEAM restart) leaves its run unrecovered for the whole
+# lease instead of 5 minutes. HARNESS_STEP_LEASE_MS overrides it.
+lease_override = if config_env() != :test, do: System.get_env("HARNESS_STEP_LEASE_MS")
+
+step_lease_ms =
+  case lease_override do
+    nil -> if local_model? and config_env() != :test, do: 1_800_000, else: 300_000
+    value -> String.to_integer(value)
+  end
+
+config :harness, Harness.Execution.StepLease, ms: step_lease_ms
 
 # An inline model spec (a map bypasses the LLMDB catalog, which does not
 # know the local serve; the OpenRouter model id needs no catalog entry

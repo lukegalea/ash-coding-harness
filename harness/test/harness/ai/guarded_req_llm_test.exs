@@ -7,6 +7,8 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
       req_llm does (a `ReqLLM.Error.API.Stream` whose cause is a `Timeout`). A call that carries no
       limit fails at once with the vendor's idle timeout, so the test does not hang;
     * `{:fail, error}`: a stream that raises `error` after its first chunk;
+    * `{:runaway, text}`: a finished stream whose reply stopped at the output cap (`finish_reason: :length`);
+    * `{:slow, ms, text}`: a call that makes its request, takes `ms` to decode and then answers `text`;
     * `{:tools, calls}` / `{:text, text}`: a finished stream (`{id, name, arguments}` calls).
   """
   use Agent
@@ -53,22 +55,31 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
   end
 
   defp finish({:tools, _}), do: :tool_calls
+  defp finish({:runaway, _}), do: :length
   defp finish(_), do: :stop
 
   defp stream(:stall, opts) do
     Elixir.Stream.resource(
       fn -> :ok end,
       fn :ok ->
-        case Keyword.fetch(opts, :total_timeout) do
-          {:ok, limit} ->
-            # the call watchdog's own limit (15 minutes) is not waited out in a test
+        # a stream cut off by whichever limit its attempt carries (an idle limit a test can wait out is
+        # at most a second; the watchdog's default is two minutes); the step lease is not waited out
+        case {Keyword.fetch(opts, :stream_idle_timeout), Keyword.fetch(opts, :total_timeout)} do
+          {{:ok, idle}, _} when idle <= 1_000 ->
+            Process.sleep(min(idle, 1_000))
+
+            raise Stream,
+              reason: "stream failed",
+              cause: Timeout.exception(kind: :stream_idle, timeout: idle)
+
+          {_, {:ok, limit}} ->
             Process.sleep(min(limit, 1_000))
 
             raise Stream,
               reason: "stream failed",
               cause: Timeout.exception(kind: :total, timeout: limit)
 
-          :error ->
+          {_, :error} ->
             raise Stream,
               reason: "stream failed",
               cause: Timeout.exception(kind: :stream_idle, timeout: 900_000)
@@ -86,6 +97,21 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
   end
 
   defp stream({:text, text}, _opts), do: [ReqLLM.StreamChunk.text(text)]
+  defp stream({:runaway, text}, _opts), do: [ReqLLM.StreamChunk.text(text)]
+
+  defp stream({:slow, ms, text}, _opts) do
+    Elixir.Stream.resource(
+      fn ->
+        Process.sleep(ms)
+        [ReqLLM.StreamChunk.text(text)]
+      end,
+      fn
+        [] -> {:halt, []}
+        chunks -> {chunks, []}
+      end,
+      fn _ -> :ok end
+    )
+  end
 
   defp stream({:tools, calls}, _opts) do
     calls
@@ -112,12 +138,13 @@ defmodule Harness.AI.GuardedReqLLMTest do
   alias AshAgent.Run.Stepper
   alias Harness.AI.GuardedReqLLM
   alias Harness.AI.GuardedReqLLMTest.Transport
-  alias Harness.Execution.{AgentVersion, Identity, Run}
+  alias Harness.Execution.{AgentVersion, Identity, Run, StepLease}
   alias Harness.Repo
   alias Harness.Telemetry.Writer
 
   @owner Identity.owner_actor()
   @stall_ms 60
+  @lease_margin 30_000
 
   setup_all do
     {:ok, _} = Application.ensure_all_started(:harness)
@@ -132,7 +159,13 @@ defmodule Harness.AI.GuardedReqLLMTest do
 
   setup do
     guarded = Application.get_env(:harness, GuardedReqLLM, [])
-    on_exit(fn -> Application.put_env(:harness, GuardedReqLLM, guarded) end)
+    lease = Application.get_env(:harness, StepLease, [])
+
+    on_exit(fn ->
+      Application.put_env(:harness, GuardedReqLLM, guarded)
+      Application.put_env(:harness, StepLease, lease)
+    end)
+
     use_transport(stall_ms: @stall_ms)
     :ok
   end
@@ -178,7 +211,7 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert two.output.output_text == "the answer"
     end
 
-    test "attempts are bounded; the last carries no stall limit (only the call watchdog) and its failure is raised as before" do
+    test "attempts are bounded; the last carries no stall limit (only what is left of the step lease) and its failure is raised as before" do
       Transport.script!([:stall, :stall, :stall, {:text, "never asked"}])
       caller = caller()
       on_exit(fn -> delete_rows(caller) end)
@@ -188,8 +221,9 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert [one, two, three] = Transport.calls()
       assert one[:total_timeout] == @stall_ms
       assert two[:total_timeout] == @stall_ms
-      # the last attempt carries only the call watchdog, never the stall limit
-      assert three[:total_timeout] == 15 * 60 * 1_000
+      # the last attempt carries only what is left of the step's lease, never the stall limit
+      assert three[:total_timeout] > @stall_ms
+      assert three[:total_timeout] <= StepLease.ms() - @lease_margin
 
       assert [1, 2, 3] = rows(caller) |> Enum.map(& &1.attempt)
       assert Enum.all?(rows(caller), &(&1.status == :failed and &1.stalled))
@@ -208,7 +242,94 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert {row.status, row.stalled} == {:failed, false}
     end
 
-    test "without a stall limit there is one attempt, under the call watchdog only" do
+    test "an inactivity limit is carried as the idle timeout: the attempt is not cut at it by a total limit" do
+      use_transport(stall_ms: @stall_ms, stall: :idle, attempts: 2)
+      Transport.script!([:stall, {:text, "the answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :content, text: "the answer"}] = Enum.to_list(response.stream)
+
+      # attempt 1 is limited by silence (its total is what is left of the lease); the last attempt is not
+      assert [first, last] = Transport.calls()
+      assert first[:stream_idle_timeout] == @stall_ms
+      assert first[:total_timeout] > @stall_ms
+      assert first[:total_timeout] <= StepLease.ms() - @lease_margin
+      refute last[:stream_idle_timeout] == @stall_ms
+
+      assert [one, two] = rows(caller)
+
+      assert {one.status, one.stalled, two.status, two.stalled} ==
+               {:failed, true, :completed, false}
+
+      assert one.error =~ "stream_idle"
+    end
+
+    test "no attempt may run past the step's lease: every attempt is held to what is left of it" do
+      Application.put_env(:harness, StepLease, ms: 40_000)
+      Transport.script!([:stall, :stall, {:text, "the answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, _response} = call(caller)
+
+      assert [first, second, third] = Transport.calls()
+      limit = 40_000 - @lease_margin
+      assert first[:total_timeout] == @stall_ms
+      assert second[:total_timeout] == @stall_ms
+      assert third[:total_timeout] <= limit
+      assert third[:total_timeout] > limit - 5_000
+    end
+
+    test "a retry is not started when less than the minimum is left of the lease" do
+      Application.put_env(:harness, StepLease, ms: @lease_margin + 4_000)
+      Transport.script!([:stall, {:text, "never asked"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert_raise ReqLLM.Error.API.Stream, fn -> call(caller) end
+
+      assert [_only] = Transport.calls()
+      assert [row] = rows(caller)
+      assert {row.status, row.stalled} == {:failed, true}
+    end
+
+    test "a reply that stopped at the output cap is asked again; the last attempt's is kept as it is" do
+      Transport.script!([{:runaway, "first"}, {:text, "the answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :content, text: "the answer"}] = Enum.to_list(response.stream)
+
+      assert [one, two] = rows(caller)
+      assert {one.attempt, one.status, one.stalled} == {1, :failed, false}
+      assert one.error =~ "truncated"
+      assert {two.attempt, two.status, two.output.output_text} == {2, :completed, "the answer"}
+
+      Transport.script!([{:runaway, "a"}, {:runaway, "b"}, {:runaway, "c"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :content, text: "c"}] = Enum.to_list(response.stream)
+      assert length(Transport.calls()) == 3
+      assert [:failed, :failed, :completed] = rows(caller) |> Enum.map(& &1.status)
+    end
+
+    test "without a stall limit a reply that hit the output cap is returned, not asked again" do
+      use_transport([])
+      Transport.script!([{:runaway, "cut"}, {:text, "never asked"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :content, text: "cut"}] = Enum.to_list(response.stream)
+      assert [_only] = Transport.calls()
+    end
+
+    test "without a stall limit there is one attempt, under the step lease only" do
       use_transport([])
       Transport.script!([{:text, "plain"}])
       caller = caller()
@@ -217,7 +338,8 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert {:ok, _response} = call(caller)
 
       assert [only] = Transport.calls()
-      assert only[:total_timeout] == 15 * 60 * 1_000
+      assert only[:total_timeout] <= StepLease.ms() - @lease_margin
+      assert only[:total_timeout] > StepLease.ms() - @lease_margin - 5_000
       assert [row] = rows(caller)
       assert {row.attempt, row.status, row.stalled} == {1, :completed, false}
     end
@@ -261,6 +383,113 @@ defmodule Harness.AI.GuardedReqLLMTest do
                [{1, :failed, true}, {2, :failed, true}, {3, :completed, false}]
 
       assert [%{attempt: 1, status: :completed, stalled: false}] = rows("run:#{clean.id}:1")
+    end
+  end
+
+  describe "the step lease" do
+    setup do
+      key = "lease-test-#{System.unique_integer([:positive])}"
+      version = publish!(key)
+      on_exit(fn -> cleanup(version.id) end)
+      %{key: key}
+    end
+
+    test "a claim takes the lease the host configures, not the vendor's 300 s", %{key: key} do
+      Application.put_env(:harness, StepLease, ms: 1_800_000)
+      assert {:ok, claimed} = Stepper.claim(start!(key), actor: @owner)
+      assert claimed.status == :running
+      assert_in_delta DateTime.diff(claimed.lease_expires_at, DateTime.utc_now()), 1_800, 5
+
+      Application.delete_env(:harness, StepLease)
+      assert {:ok, claimed} = Stepper.claim(start!(key), actor: @owner)
+      assert_in_delta DateTime.diff(claimed.lease_expires_at, DateTime.utc_now()), 300, 5
+    end
+
+    test "a call that outlasts its lease is claimed again, and its answer is never journaled twice",
+         %{
+           key: key
+         } do
+      # the lease (scaled: 400 ms) runs out while the call (1.5 s) is still decoding
+      Application.put_env(:harness, StepLease, ms: 400)
+      Transport.script!([{:slow, 1_500, "SYNTHETIC: late"}, {:text, "SYNTHETIC: prompt"}])
+      run = start!(key)
+
+      first = Task.async(fn -> step(run) end)
+      await_status(run, :running)
+      Process.sleep(600)
+
+      assert {:ok, %{status: :queued}} =
+               Ash.update(reload(run), %{}, action: :recover, actor: @owner)
+
+      assert {:ok, :completed} = step(run)
+      assert {:ok, :superseded} = Task.await(first, 10_000)
+
+      assert length(Transport.calls()) == 2
+      assert step_count(run) == 1
+      assert inspect(reload(run).output) =~ "SYNTHETIC: prompt"
+    end
+
+    test "the same call inside a lease that covers it is not claimed again", %{key: key} do
+      Application.put_env(:harness, StepLease, ms: 600_000)
+      Transport.script!([{:slow, 1_500, "SYNTHETIC: late"}, {:text, "SYNTHETIC: never asked"}])
+      run = start!(key)
+
+      first = Task.async(fn -> step(run) end)
+      await_status(run, :running)
+      Process.sleep(600)
+
+      assert {:error, _not_expired} =
+               Ash.update(reload(run), %{}, action: :recover, actor: @owner)
+
+      assert {:ok, :completed} = Task.await(first, 10_000)
+      assert length(Transport.calls()) == 1
+      assert step_count(run) == 1
+      assert inspect(reload(run).output) =~ "SYNTHETIC: late"
+    end
+  end
+
+  describe "an inactivity limit (real req_llm, loopback socket)" do
+    # Both tests run with the local model's settings: silence is the limit, not the length of the call.
+    test "a stream that keeps reasoning past the limit is not cut off and not asked again" do
+      port = serve(["trickle", "answer"])
+      Application.put_env(:harness, GuardedReqLLM, stall_ms: 500, stall: :idle, attempts: 2)
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      started = System.monotonic_time(:millisecond)
+
+      assert {:ok, response} = idle_call(caller, port)
+
+      # 8 events, 150 ms apart: the call outlasts the 500 ms limit more than twice, and no gap reaches it
+      assert System.monotonic_time(:millisecond) - started >= 1_000
+      chunks = Enum.to_list(response.stream)
+      assert Enum.any?(chunks, &(&1.type == :thinking))
+      assert Enum.map_join(Enum.filter(chunks, &(&1.type == :content)), & &1.text) == "done"
+      ReqLLM.StreamResponse.close(response)
+
+      Writer.flush()
+      assert [only] = rows(caller)
+      assert {only.attempt, only.status, only.stalled} == {1, :completed, false}
+    end
+
+    test "a stream that has gone silent is cut off at the limit and asked again" do
+      port = serve(["silent", "answer"])
+      Application.put_env(:harness, GuardedReqLLM, stall_ms: 400, stall: :idle, attempts: 2)
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      started = System.monotonic_time(:millisecond)
+      assert {:ok, response} = idle_call(caller, port)
+
+      assert System.monotonic_time(:millisecond) - started >= 400
+      assert [%{type: :content, text: "hi"} | _] = Enum.to_list(response.stream)
+      ReqLLM.StreamResponse.close(response)
+
+      Writer.flush()
+      assert [one, two] = rows(caller)
+      assert {one.attempt, one.status, one.stalled} == {1, :failed, true}
+      assert one.error =~ "stream_idle"
+      assert {two.attempt, two.status, two.stalled} == {2, :completed, false}
     end
   end
 
@@ -332,8 +561,21 @@ defmodule Harness.AI.GuardedReqLLMTest do
     Ecto.Adapters.SQL.query!(Repo, "DELETE FROM model_calls WHERE caller = $1", [caller])
   end
 
+  defp idle_call(caller, port) do
+    GuardedReqLLM.stream_text(
+      %{id: "x/y", provider: :openrouter},
+      [ReqLLM.Context.user("hi")],
+      caller: caller,
+      base_url: "http://127.0.0.1:#{port}/v1",
+      api_key: "k",
+      max_tokens: 10,
+      stream_idle_timeout: 900_000
+    )
+  end
+
   # A one-process HTTP server: one scripted behaviour per connection. "silent" sends the headers of an event
-  # stream and then nothing; "answer" sends a short completion.
+  # stream and then nothing; "answer" sends a short completion; "trickle" reasons for 8 events, 150 ms
+  # apart, then answers "done".
   defp serve(behaviours) do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
@@ -367,6 +609,7 @@ defmodule Harness.AI.GuardedReqLLMTest do
     )
 
     if behaviour == "answer", do: send_answer(socket)
+    if behaviour == "trickle", do: send_trickle(socket)
     Process.sleep(:infinity)
   end
 
@@ -382,6 +625,33 @@ defmodule Harness.AI.GuardedReqLLMTest do
       _complete -> :ok
     end
   end
+
+  defp send_trickle(socket) do
+    for i <- 1..8 do
+      send_event(
+        socket,
+        ~s(data: {"id":"1","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"thinking #{i}"},"finish_reason":null}]}\n\n)
+      )
+
+      Process.sleep(150)
+    end
+
+    send_event(
+      socket,
+      ~s(data: {"id":"1","choices":[{"index":0,"delta":{"content":"done"},"finish_reason":null}]}\n\n) <>
+        ~s(data: {"id":"1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":9,"total_tokens":12}}\n\n) <>
+        "data: [DONE]\n\n"
+    )
+
+    :gen_tcp.send(socket, "0\r\n\r\n")
+  end
+
+  defp send_event(socket, events),
+    do:
+      :gen_tcp.send(
+        socket,
+        Integer.to_string(byte_size(events), 16) <> "\r\n" <> events <> "\r\n"
+      )
 
   defp send_answer(socket) do
     events =
@@ -439,6 +709,14 @@ defmodule Harness.AI.GuardedReqLLMTest do
   defp step(run), do: Stepper.step(Run, run.id, actor: @owner)
 
   defp reload(run), do: Ash.get!(Run, run.id, actor: @owner)
+
+  defp await_status(run, status, tries \\ 100) do
+    cond do
+      reload(run).status == status -> :ok
+      tries == 0 -> flunk("run never reached #{status}")
+      true -> Process.sleep(20) && await_status(run, status, tries - 1)
+    end
+  end
 
   defp step_count(run) do
     {:ok, %{rows: [[count]]}} =
