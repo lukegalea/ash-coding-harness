@@ -28,7 +28,7 @@
 #   bin/devc.sh exec bash scripts/coder-clauses.sh propose
 #
 # LIB defaults to /workspace/harness (the main checkout once S3 merges; a
-# gate worktree of the s3 branch until then).
+# checkout containing this change).
 set -euo pipefail
 
 CMD="${1:-propose}"
