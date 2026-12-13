@@ -333,7 +333,7 @@ defmodule Harness.Loop.Compaction do
   # -- the record ------------------------------------------------------------
 
   @doc "The record message carrying `text`, bound to `plan`'s span."
-  @spec summary_message(String.t(), plan()) :: map()
+  @spec summary_message(String.t(), plan()) :: ReqLLM.Message.t()
   def summary_message(text, plan) do
     body =
       Enum.join(
@@ -348,7 +348,9 @@ defmodule Harness.Loop.Compaction do
         "\n"
       )
 
-    %{role: :user, content: [ReqLLM.Message.ContentPart.text(body)]}
+    # A ReqLLM message, not a bare map: the stepper accepts only `%ReqLLM.Message{}` from
+    # `prepare_messages/2` and fails the run permanently on anything else.
+    ReqLLM.Context.user(body)
   end
 
   @doc """
