@@ -10,18 +10,41 @@
 # Arms: omp-wb, omp-plain, harness (a 45-minute wall cap, no binding call limit),
 # omp-wb-fd / omp-plain-fd (the omp arm with missions/m1-ash-bench/frontdoor.txt
 # prepended to every prompt: the front-door A/B, scored by bench-frontdoor.sh),
-# harness-budget (100-call limits), harness-mission (the `harness` arm with
+# harness-shell (the raw-shell baseline, command catalog off), harness-budget (100-call limits), harness-mission (the `harness` arm with
 # each run started under an approved mission, so the done-condition runs, judge off).
 #
 # Arms sequential, tickets sequential, ONE run at a time in the container
 # (shared harness_dev/harness_test, shared daemon port range). A failed
 # ticket is a ROW, not an abort; the driver refuses to start beside another
 # driver (H1 scan) and logs its env (secrets redacted) at start.
+#
+# ARM VARIANTS. An arm token is <arm>[~<variant>]: the base arm with extra
+# environment for that arm only, declared as AB_ENV_<variant>="KEY=VAL KEY=VAL" (the variant
+# is [a-z0-9]+; a variant declared empty is the unchanged arm, which is how an arm is
+# compared with itself). The environment reaches the arm's workspace setup, its canary and
+# its run (so HARNESS_ACTION_CATALOG, HARNESS_MODEL_KEY, HARNESS_REASONING_CAP, ... can
+# differ per arm), after the arm's own settings, so a variant may override them. The TSV arm
+# column carries the whole token, so `pool_draws.exs --base harness --test harness~cap`
+# reads it. Values never carry a secret: the cloud key stays in the container environment.
+#   AB_ENV_cap="HARNESS_REASONING_CAP=1500" bash scripts/bench-ab.sh draw1 harness,harness~cap
+#
+# INTERLEAVED PAIRS. AB_INTERLEAVE=1 with exactly two harness-family arm tokens runs EACH
+# TICKET UNDER BOTH ARMS ADJACENTLY (the first ticket A then B, the second B then A, ...), each
+# arm from its own fresh workspace reset per ticket, instead of arm after arm. Sequential arms
+# confound the arm effect with whatever the endpoint does between them (identical
+# sequential draws flip 40% of discriminating tickets; docs/design/clause-ab.md: a crossover
+# fire was voided by drift); adjacency inside a pair cancels it. A three-call canary
+# (priv/bench/canary.exs, the clause A/B driver's) runs under the arm's own environment before
+# EVERY run and aborts the fire when the endpoint cannot answer a short prompt, so a pair is
+# only written when both arms saw a healthy endpoint; a stall census (priv/bench/stall_census.exs)
+# is appended to acceptance/ab/census-<rep>.jsonl after every run. Rows gain two columns
+# (17 `pair` = <rep>.<ticket>, 18 `order` = 1 or 2, the arm's place in its pair); read them with
+# `pool_draws.exs --pairs` (Harness.Bench.Pool.pairs/4).
 set -uo pipefail
 
 # libpq client tools (createdb/dropdb/psql, here and in evaluate.exs) default
 # to the OS user, root in the container, which has no role. The image sets
-# DB_USER for the app's Ecto config only.
+# DB_USER for the app's Ecto config only (12-02 A0: "role root does not exist").
 export PGUSER="${PGUSER:-${DB_USER:-postgres}}"
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || echo /workspace)"
@@ -44,9 +67,57 @@ ARMS=${2:?arms required}
 HOST="${AB_HOST:-bench}"   # the host label in the rows
 mkdir -p "$TRACES" "$SCRATCH" "$WORKTREES"
 
+# --- arm tokens: <arm>[~<variant>] (see the header) -----------------------------------------
+arm_kind() { printf '%s' "${1%%~*}"; }
+arm_variant() { case "$1" in *~*) printf '%s' "${1#*~}" ;; esac; }
+arm_env() { # <token> -> the variant's "KEY=VAL ..." (empty for a plain arm or an empty variant)
+  local v name
+  v=$(arm_variant "$1"); [ -n "$v" ] || return 0
+  name="AB_ENV_$v"; printf '%s' "${!name-}"
+}
+# Per-arm context for the code below: ARM_ENV (the variant's environment) and ARM_LABEL (the model
+# label in the arm's rows; a variant may name another registry key with HARNESS_MODEL_KEY=...).
+arm_context() {
+  local kv
+  ARM_ENV=$(arm_env "$1"); ARM_LABEL=$MODEL_LABEL
+  for kv in $ARM_ENV; do case "$kv" in HARNESS_MODEL_KEY=*) ARM_LABEL=${kv#HARNESS_MODEL_KEY=} ;; esac; done
+}
+ARM_ENV=""; ARM_LABEL=$MODEL_LABEL
+PAIR_ID=""; PAIR_POS=""
+declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_BASE S_PRE   # per-arm workspace state (arm_prepare saves it)
+validate_arms() {
+  local tok v name val kv n=0
+  for tok in ${ARMS//,/ }; do
+    n=$((n + 1))
+    v=$(arm_variant "$tok")
+    [ -n "$v" ] || continue
+    [[ "$v" =~ ^[a-z0-9]+$ ]] || { echo "REFUSE: variant '$v' of '$tok' is not [a-z0-9]+"; exit 2; }
+    case "$(arm_kind "$tok")" in
+      harness|harness-shell|harness-budget|harness-mission) ;;
+      *) echo "REFUSE: arm variants exist for the harness arms only ('$tok')"; exit 2 ;;
+    esac
+    name="AB_ENV_$v"
+    [ -n "${!name+x}" ] || { echo "REFUSE: variant '$v' of '$tok' needs $name (empty is allowed: the unchanged arm)"; exit 2; }
+    val=${!name}
+    for kv in $val; do
+      [[ "$kv" =~ ^[A-Z][A-Z0-9_]*=[A-Za-z0-9_.:,/@+-]*$ ]] || { echo "REFUSE: $name entry '${kv%%=*}' is not KEY=VALUE of plain characters"; exit 2; }
+      case "${kv%%=*}" in
+        HARNESS_MODEL_KEY) ;;
+        *KEY|*TOKEN|*SECRET|*PASSWORD) echo "REFUSE: $name sets ${kv%%=*}: a variant carries no secret"; exit 2 ;;
+      esac
+    done
+  done
+  if [ "${AB_INTERLEAVE:-0}" = 1 ]; then
+    [ "$n" = 2 ] || { echo "REFUSE: AB_INTERLEAVE=1 needs exactly two arm tokens (got $n)"; exit 2; }
+    local a=${ARMS%%,*} b=${ARMS#*,}
+    [ "$a" != "$b" ] || { echo "REFUSE: the two arm tokens of an interleaved pair must differ (use a variant: harness,harness~rerun with AB_ENV_rerun=\"\")"; exit 2; }
+  fi
+}
+validate_arms
+
 # --- H1 gate -----------------------------------------------------------------
 # The plan's pattern, plus bench-ab itself (stricter locally).
-# The old one-liner always refused: grep's own
+# 12-02: the old one-liner always refused (both 12-01 A0 fires): grep's own
 # argv carries the pattern, and the pipeline's subshells are forks of this
 # script with an identical cmdline. Bracketed first letters keep grep from
 # matching itself; this script, its direct children (PPid == $$) and pids that
@@ -83,12 +154,17 @@ if [ ! -f "$TSV" ]; then
   # Rep 4 appends mission_verdict and repairs (columns 15, 16; `na` outside the
   # mission arm). Columns 1-14 keep their positions, so older readers work. A TSV
   # that already exists for the day keeps its 14-column header: read by position.
-  printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\n' > "$TSV"
+  # An interleaved fire writes columns 17-18 (pair, order) after those.
+  if [ "${AB_INTERLEAVE:-0}" = 1 ]; then
+    printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\tpair\torder\n' > "$TSV"
+  else
+    printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\n' > "$TSV"
+  fi
 fi
 
 ticket_prompt() {
   # POSIX classes only: the container's awk is mawk, which has no \\S (the
-  # once sent omp an EMPTY prompt because of it).
+  # 12-02 A0 sent omp an EMPTY prompt because of it).
   awk '/^prompt:/{f=1;next} f&&!/^[[:space:]]/{f=0} f&&/^[[:space:]]+[^[:space:]]/{sub(/^[[:space:]]+/,"");print}' "$1"
 }
 
@@ -109,7 +185,8 @@ parse_eval() { # <EVAL line> -> vars: EV_resolved EV_suite EV_detail
 append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> <suite> <detail> [<mission_verdict> <repairs>]
   local line
   line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
-    "$DATESTAMP" "$1" "$MODEL_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11:-na}" "${12:-na}")"
+    "$DATESTAMP" "$1" "$ARM_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11:-na}" "${12:-na}")"
+  [ -z "$PAIR_ID" ] || line="$line$(printf '\t%s\t%s' "$PAIR_ID" "$PAIR_POS")"
   printf '%s\n' "$line" >> "$TSV"
   printf 'ROW\t%s\n' "$line"
 }
@@ -159,7 +236,7 @@ reset_test_db() {
 }
 
 omp_usage() { # <transcript> -> "in/out" or na
-  # Schema verified against omp's --mode json: usage sits
+  # Schema verified against omp 19.4.0 --mode json (12-01 probe): usage sits
   # on assistant message_end events at .message.usage.{input,output}.
   local tr=$1 n in_o out_o
   n=$(jq -rs '[.[] | select(.type == "message_end" and (.message.usage != null))] | length' "$tr" 2>/dev/null || echo 0)
@@ -173,10 +250,10 @@ omp_usage() { # <transcript> -> "in/out" or na
 }
 
 omp_tools() { # <transcript> -> count of tool-bearing events, or na
-  # The probe verifies the tool event shape (probe had no tool calls; the plan's
+  # A0 verifies the tool event shape (probe had no tool calls; the plan's
   # guess is tool_execution*-type events — matched loosely here).
   local tr=$1 n
-  # One tool call = one tool_execution_start event (the loose
+  # One tool call = one tool_execution_start event (12-02 A0: the loose
   # "tool" match counted start+update+end, 142 for 27 calls).
   n=$(jq -rs '[.[] | select((.type // "") == "tool_execution_start")] | length' "$tr" 2>/dev/null || echo na)
   echo "${n:-na}"
@@ -184,13 +261,19 @@ omp_tools() { # <transcript> -> count of tool-bearing events, or na
 
 # --- per-arm -----------------------------------------------------------------
 
-run_arm() {
-  local catflag=1 arm=$1 wt="" HKEY="m1-ab-${MODEL_LABEL}-r${REP}-$1" daemon_pid="" hagent=""
+# An arm runs in three parts, so an interleaved pair can hold two arms' workspaces at once:
+# arm_prepare (workspace + state saved per arm), arm_tickets (the ticket loop, optionally one
+# ticket), arm_finish (teardown). run_arm is the sequential driver: all three, back to back.
+arm_prepare() {
+  local catflag=1 arm=$1 wt="" HKEY="" daemon_pid="" hagent=""
   # An `-fd` arm is its base arm with the front-door instruction prepended to the
   # prompt; everything else (tools, worktree setup, teardown) is the base arm's.
-  local base=${1%-fd}
+  local kind base
+  kind=$(arm_kind "$1"); base=${kind%-fd}
+  arm_context "$arm"
+  HKEY="m1-ab-${ARM_LABEL}-r${REP}-${arm//\~/-v-}"
 
-  echo "== ARM $arm rep $REP tickets=${AB_TICKETS:-all}"
+  echo "== ARM $arm rep $REP tickets=${AB_TICKETS:-all}${ARM_ENV:+ env: $ARM_ENV}"
 
   case "$base" in
     harness|harness-shell|harness-budget|harness-mission)
@@ -199,23 +282,23 @@ run_arm() {
       # both under the omp arms' 45-min wall cap (deadline 2700 s, seeds.ex):
       #   harness         coder-bench-wall: no call/step limit that binds, 100 M tokens
       #   harness-budget  coder-bench:      100 calls / 100 steps / 10 M tokens
-      #   harness-mission the `harness` arm (coder-bench-wall) with each run
+      #   harness-mission rep 4: the `harness` arm (coder-bench-wall) with each run
       #                   started under an approved mission (done-condition on, judge off)
-      case "$arm" in harness|harness-shell|harness-mission) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
+      case "$kind" in harness|harness-shell|harness-mission) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
       # The command catalog is the default tool, so every arm pins it
       # explicitly, at BOTH the seed step (which publishes the toolset and instructions)
       # and the driver: `harness-shell` is the raw-shell baseline (catalog OFF), all
       # others run it ON. Never leave it to the default, or a shell-vs-catalog comparison
       # can silently compare catalog against catalog.
-      catflag=1; [ "$arm" = harness-shell ] && catflag=0
-      if [ "$arm" = harness-mission ] && [ "${HARNESS_MISSION_JUDGE:-0}" != 0 ] && [ -n "${HARNESS_MISSION_JUDGE:-}" ]; then
+      catflag=1; [ "$kind" = harness-shell ] && catflag=0
+      if [ "$kind" = harness-mission ] && [ "${HARNESS_MISSION_JUDGE:-0}" != 0 ] && [ -n "${HARNESS_MISSION_JUDGE:-}" ]; then
         echo "REFUSE: harness-mission runs judge-off; HARNESS_MISSION_JUDGE is set"
         append_row "$arm" "-" refused false 0 0 0 na na "HARNESS_MISSION_JUDGE is set: the judge must be off"
         return 1
       fi
-      # goal.txt: reps 1-2 carried a stray tail ("tickets, kind: :test, spec:
-      # %{dir: tickets") from the retired contract.exs acceptance line; a
-      # fixed it, so the goal is the clean
+      # goal.txt: earlier fires carried a stray tail ("tickets, kind: :test, spec:
+      # %{dir: tickets") from the retired contract.exs acceptance line; it was
+      # fixed, so the goal is the clean
       # sentence the catalogue (Harness.Mission.Catalogue) also holds.
       goal=$(cat "$MISSION/goal.txt")
       # Every fire starts the harness arm from a fresh workspace off current
@@ -226,7 +309,7 @@ run_arm() {
         > "$SCRATCH/preclean-r$REP-$arm.log" 2>&1) || true
       (cd "$HARNESS" && \
        HARNESS_ACTION_CATALOG="$catflag" HARNESS_MISSION_KEY="$HKEY" HARNESS_MISSION_GOAL="$goal" \
-       HARNESS_MISSION_BASE="${AB_MISSION_BASE:-main}" timeout 1800 mix run priv/p3/workspace_setup.exs > "$SCRATCH/setup-r$REP-$arm.log" 2>&1) \
+       HARNESS_MISSION_BASE="${AB_MISSION_BASE:-main}" timeout 1800 env $ARM_ENV mix run priv/p3/workspace_setup.exs > "$SCRATCH/setup-r$REP-$arm.log" 2>&1) \
        || { echo "env_blocked: workspace_setup failed"; append_row "$arm" "-" env_blocked false 0 0 0 na na "workspace_setup failed"; return 1; }
       # The worktree workspace_setup actually created (it takes the next
       # free `<key>-<n>`): a leftover `<key>-1` from an aborted fire once made
@@ -280,16 +363,27 @@ run_arm() {
       ;;
   esac
 
-  # ticket list (AB_TICKETS filter)
-  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after refusal
   # The arm's worktree as created: every ticket resets to this commit, then gets its
   # fixture and the bench-hide baseline (scripts/bench-lib.sh).
-  PRE_SHA=$(git -C "$wt" rev-parse HEAD); BASE_SHA=$PRE_SHA
+  PRE_SHA=$(git -C "$wt" rev-parse HEAD)
+  S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA
+}
+
+arm_tickets() { # <arm> [<ticket id>: only that ticket]
+  local arm=$1 only=${2:-}
+  arm_context "$arm"
+  local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} hagent=${S_HAGENT[$arm]} catflag=${S_CATFLAG[$arm]} base=${S_BASE[$arm]}
+  local kind; kind=$(arm_kind "$arm")
+  PRE_SHA=${S_PRE[$arm]}; BASE_SHA=$PRE_SHA
+
+  # ticket list (AB_TICKETS filter)
+  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after refusal
   for tf in $all_tickets; do
     id="$(basename "$tf" .md)"
     if [ -n "${AB_TICKETS:-}" ]; then
       case ",$AB_TICKETS," in *",$id,"*) ;; *) continue ;; esac
     fi
+    [ -z "$only" ] || [ "$id" = "$only" ] || continue
 
     echo "-- ticket $id"
     reset_test_db
@@ -317,22 +411,22 @@ run_arm() {
       harness|harness-shell|harness-budget|harness-mission)
         # run_bench.exs names its TSV by the date at write time, which can
         # pass UTC midnight during a long rep: clear and read by glob.
-        rm -f "$SCRATCH"/*-"${MODEL_LABEL}".tsv
-        # run_bench.exs reads HARNESS_MISSION_KEY (the old
+        rm -f "$SCRATCH"/*-"${ARM_LABEL}".tsv
+        # run_bench.exs reads HARNESS_MISSION_KEY (A0b 12-03: the old
         # HARNESS_BENCH_MISSION_KEY was ignored, so it looked up m0-locator).
         # harness-mission: HARNESS_BENCH_MISSION=1 starts each run under the ticket's
         # approved mission; HARNESS_CATALOGUE_ROOT points the catalogue (and its check
         # scripts) at the pristine checkout, as the evaluator reads them, not at the
         # worktree the agent edits.
-        mflag=""; [ "$arm" = harness-mission ] && mflag=1
+        mflag=""; [ "$kind" = harness-mission ] && mflag=1
         fx_before=$(fixture_tests "$wt")
         (cd "$wt/harness" && \
          HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
-         HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$MODEL_LABEL" \
+         HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
          HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
-         timeout 3000 mix run priv/bench/run_bench.exs > "$SCRATCH/run-r$REP-$arm-$id.log" 2>&1)
-        bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${MODEL_LABEL}".tsv 2>/dev/null | tail -1)
+         timeout 3000 env $ARM_ENV mix run priv/bench/run_bench.exs > "$SCRATCH/run-r$REP-$arm-$id.log" 2>&1)
+        bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${ARM_LABEL}".tsv 2>/dev/null | tail -1)
         if [ -z "$bench_row" ]; then
           refusal=$(grep -m1 '^BENCH REFUSE' "$SCRATCH/run-r$REP-$arm-$id.log" 2>/dev/null)
           if [ -n "$refusal" ]; then
@@ -361,7 +455,7 @@ run_arm() {
         ;;
       omp-wb|omp-plain)
         local flags=() prompt rc start end tr
-        # omp exposes EXTENSION tools only when named in --tools (probe:
+        # omp exposes EXTENSION tools only when named in --tools (12-02 probe:
         # with -e alone the workbench loaded but its tools never reached the
         # model, so omp-wb ran as plain omp). Both omp arms share the same
         # built-in set; omp-wb adds exactly the workbench's four tools, so the
@@ -428,7 +522,7 @@ $prompt"
     # scripts/bench-contamination.sh explains the three verdicts.
     contam_note=""
     if [ -x "$ROOT/scripts/bench-contamination.sh" ]; then
-      case "$arm" in
+      case "$kind" in
         harness|harness-shell|harness-budget|harness-mission)
           runkey=$(psql -X -At -d "${PGDATABASE:-harness_dev}" \
             -c "select run_key from runs where run_key like 'bench-$id-%' order by deadline_at desc nulls last limit 1" 2>/dev/null | head -1)
@@ -446,6 +540,13 @@ $prompt"
     append_row "$arm" "$id" "$status" "$resolved" "$wall" "$steps" "$tools" "$tokens" "$suite" "$detail" "${mverdict:-na}" "${mrepairs:-na}"
     mverdict=""; mrepairs=""; fx_before=""
   done
+}
+
+arm_finish() { # <arm>
+  local arm=$1
+  [ -n "${S_WT[$arm]:-}" ] || return 0   # never prepared: nothing to tear down
+  arm_context "$arm"
+  local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} base=${S_BASE[$arm]}
 
   # teardown (the last ticket left the worktree as a standalone repository: reattach it to
   # the shared repository so `git worktree remove` and the workspace teardown find it)
@@ -473,7 +574,71 @@ $prompt"
   echo "== ARM $arm done"
 }
 
-for arm in ${ARMS//,/ }; do run_arm "$arm"; done
+run_arm() { arm_prepare "$1" || return 1; arm_tickets "$1"; arm_finish "$1"; }
+
+# --- the interleaved pairs (AB_INTERLEAVE=1; see the header) -------------------------------------
+# One ticket at a time under both arms, adjacently; the starting arm alternates by ticket (the
+# first ticket: A then B). Before every run the endpoint canary runs under THAT arm's
+# environment; a failing canary stops the fire (both workspaces are torn down, rows already
+# written stay: a half pair has one arm and Harness.Bench.Pool.pairs/4 drops it).
+ticket_ids() { # the tickets of this fire, in the drivers' order (AB_TICKETS filter)
+  local tf id
+  for tf in "$MISSION"/tickets/*.md; do
+    id="$(basename "$tf" .md)"
+    if [ -n "${AB_TICKETS:-}" ]; then
+      case ",$AB_TICKETS," in *",$id,"*) ;; *) continue ;; esac
+    fi
+    echo "$id"
+  done
+}
+
+pair_abort() { # <reason>: tear both workspaces down, then stop
+  echo "ABORT: $1"
+  echo "aborting: a pair must share one healthy endpoint (rows written so far stay in $TSV)"
+  for arm in ${ARMS//,/ }; do arm_finish "$arm"; done
+  exit 6
+}
+
+pair_canary() { # <arm> <ticket>
+  arm_context "$1"
+  (cd "$HARNESS" && timeout 240 env $ARM_ENV mix run priv/bench/canary.exs) > "$SCRATCH/canary-r$REP-$2-$1.log" 2>&1 \
+    || pair_abort "endpoint canary failed before $1 on $2 (see $SCRATCH/canary-r$REP-$2-$1.log)"
+}
+
+pair_census() { # <arm> <ticket> <started unix seconds>
+  (cd "$HARNESS" && HARNESS_BENCH_CENSUS_SINCE="$3" HARNESS_BENCH_CENSUS_TAG="$REP.$2.$1" \
+    HARNESS_BENCH_CENSUS_PATH="$AB/census-$REP.jsonl" timeout 300 mix run priv/bench/stall_census.exs) \
+    > "$SCRATCH/census-r$REP-$2-$1.log" 2>&1 || echo "stall census failed for $1 on $2 (see $SCRATCH/census-r$REP-$2-$1.log)"
+}
+
+run_pairs() {
+  local a=${ARMS%%,*} b=${ARMS#*,} index=0 id first second pos started arm
+  for arm in $a $b; do arm_prepare "$arm" || pair_abort "workspace for $arm"; done
+  for id in $(ticket_ids); do
+    index=$((index + 1))
+    if [ $((index % 2)) -eq 1 ]; then first=$a; second=$b; else first=$b; second=$a; fi
+    echo "== pair $REP.$id: $first then $second"
+    pos=0
+    for arm in $first $second; do
+      pos=$((pos + 1))
+      PAIR_ID="$REP.$id"; PAIR_POS=$pos
+      pair_canary "$arm" "$id"
+      started=$(date +%s)
+      arm_tickets "$arm" "$id"
+      pair_census "$arm" "$id" "$started"
+    done
+    PAIR_ID=""; PAIR_POS=""
+  done
+  for arm in $a $b; do arm_finish "$arm"; done
+  echo "== paired readout (Harness.Bench.Pool.pairs: exact adjacent pairs of this fire)"
+  (cd "$HARNESS" && mix run --no-start priv/bench/pool_draws.exs --pairs --base "$a" --test "$b" --draws "$REP" "$TSV") 2>&1 | tail -n 60
+}
+
+if [ "${AB_INTERLEAVE:-0}" = 1 ]; then
+  run_pairs
+else
+  for arm in ${ARMS//,/ }; do run_arm "$arm"; done
+fi
 
 rows=$(( $(wc -l < "$TSV") - 1 ))
 echo "BENCH DONE $rows rows -> $TSV"
