@@ -21,7 +21,7 @@ $PSQL -X <<'SQL'
 with done as (
   select model, duration_us / 1e6 as s
   from model_calls
-  where duration_us is not null and finish_reason is not null and finish_reason <> 'error' and model not like 'incoai%'
+  where duration_us is not null and finish_reason is not null and finish_reason <> 'error' and model not like 'local-coder%'
 ), cut as (
   select model, count(*) filter (where stalled) as cut_attempts, count(*) filter (where attempt = 1) as first_attempts
   from model_calls group by 1
