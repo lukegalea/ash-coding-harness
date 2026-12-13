@@ -347,6 +347,7 @@ defmodule Harness.Execution do
       domain: Harness.Domain,
       data_layer: AshPostgres.DataLayer,
       authorizers: [Ash.Policy.Authorizer],
+      notifiers: [Harness.Execution.WakeAfterCommit],
       extensions: [
         AshOban
       ],
@@ -369,6 +370,9 @@ defmodule Harness.Execution do
     # (on create too: a request refused as it is made is final at once and no
     # update follows). Without it the run waited for the minutely :step sweep:
     # 0-60 s idle per tool call, 37.5% untraced wall time on the s30 l1 run.
+    # This wake is inside the invocation's transaction and Oban drops it for a
+    # sibling's overlapping insert; `Harness.Execution.WakeAfterCommit` (notifier
+    # above) is the one that cannot be lost to a sibling.
     changes do
       change({AshAgent.Run.Changes.Wake, run: Harness.Execution.Run}, on: [:create, :update])
     end
