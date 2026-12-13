@@ -4,7 +4,8 @@ defmodule Harness.Bench.Pool do
 
   A *draw* is one fire of the bench: its rows carry the draw's label in the `rep` column of
   the TSV `scripts/bench-ab.sh` writes (16 columns, `acceptance/ab/*.tsv`; older files have
-  14, the last two read as nil). A *cell* is one (draw, ticket) pair; the two arms of a pair
+  14, the last two read as nil; an interleaved fire writes 18, `pair` and `order`, which
+  older files read as nil: see `Harness.Bench.Pool.Pairs` and `pairs/4`). A *cell* is one (draw, ticket) pair; the two arms of a pair
   ran on the same cells, so the comparison is paired. Pooling N draws of the same arm pair over
   T tickets gives N x T paired cells.
 
@@ -31,7 +32,7 @@ defmodule Harness.Bench.Pool do
 
   alias Harness.Bench.Stats
 
-  @columns ~w(date arm model host rep ticket status resolved wall_ms steps tool_calls tokens suite check_detail mission_verdict repairs)a
+  @columns ~w(date arm model host rep ticket status resolved wall_ms steps tool_calls tokens suite check_detail mission_verdict repairs pair order)a
 
   @type row :: %{required(atom()) => String.t() | nil}
 
@@ -52,6 +53,12 @@ defmodule Harness.Bench.Pool do
       @columns |> Enum.with_index() |> Map.new(fn {col, i} -> {col, Enum.at(fields, i)} end)
     end)
   end
+
+  @doc """
+  The exact-pair analysis of an interleaved fire's rows: see `Harness.Bench.Pool.Pairs`.
+  """
+  @spec pairs([row()], String.t(), String.t(), keyword()) :: map()
+  defdelegate pairs(rows, base, test, opts \\ []), to: Harness.Bench.Pool.Pairs, as: :analyze
 
   @doc """
   Pools the rows of arm `base` and arm `test`.
