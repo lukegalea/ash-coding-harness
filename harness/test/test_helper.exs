@@ -51,4 +51,10 @@ Code.require_file("support/engine_case.exs", __DIR__)
 # in a hidden worktree is the same suite, and it is green before the agent acts.
 bench_dir? = File.dir?(Path.expand("../missions/m1-ash-bench", __DIR__))
 
-ExUnit.start(exclude: [engine: true] ++ if(bench_dir?, do: [], else: [needs_bench_dir: true]))
+# Tags that are not part of the default run; each has a documented `mix test --only <tag>` and a script under
+# scripts/. `:nightly` is the property layer's deep and stateful half (docs/design/test-suite/properties.md,
+# `scripts/properties-nightly.sh`); `:engine` is the real-engine layer (docs/design/test-suite/engine.md,
+# `scripts/engine-tests.sh`).
+on_demand = [nightly: true, engine: true]
+
+ExUnit.start(exclude: on_demand ++ if(bench_dir?, do: [], else: [needs_bench_dir: true]))

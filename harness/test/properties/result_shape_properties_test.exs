@@ -1,0 +1,210 @@
+Code.require_file("../support/properties.exs", __DIR__)
+
+defmodule Harness.Loop.ResultShapeProperties do
+  @moduledoc """
+  `Harness.Loop.ResultShape` reads a tool message the way a live run's journal writes it (the loop guards read the bare envelope while the journal stores
+  `{"value": "<json string>"}`, and every passing test read as failing until `rerun_failing` killed a finished
+  run). The cases of `journaled_shape_test.exs` are hand-written; here the text is produced by the writers
+  themselves, for generated payloads:
+
+    * the dispatch envelope is what `Harness.ToolCall.Actions` returns (`{"ok": true, "result": ...}` /
+      `{"ok": false, "error": ...}`), capped by `Actions.cap_result/2` as the model sees it;
+    * the journal's wrapper is the invocation target's `%{"value" => AshAgent.Digest.canonical(result)}` (vendor
+      `ash_agent`, `Invocation.Target.summarize/1`) JSON-encoded by the stepper.
+
+  The properties: the envelope comes back whole from every shape the journal can store; `failed?/2` is a function
+  of the envelope and the tool, not of how it was wrapped; and no input, however damaged, raises.
+  """
+
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias Harness.Loop.ResultShape
+  alias Harness.ToolCall.Actions
+
+  defp plan(label, gate_runs), do: Harness.Properties.plan("ResultShape: " <> label, gate_runs)
+
+  # --- generators ---------------------------------------------------------------------------------------
+
+  defp json_text, do: StreamData.string(:printable, max_length: 20)
+
+  defp json_leaf do
+    StreamData.one_of([
+      StreamData.constant(nil),
+      StreamData.boolean(),
+      StreamData.integer(-1_000..1_000),
+      json_text(),
+      StreamData.member_of([
+        "\"",
+        "\\",
+        "{\"ok\":false}",
+        "{\"value\":\"x\"}",
+        "line\nbreak",
+        "└─ 😀"
+      ])
+    ])
+  end
+
+  defp json do
+    StreamData.tree(json_leaf(), fn child ->
+      StreamData.one_of([
+        StreamData.list_of(child, max_length: 4),
+        StreamData.map_of(json_text(), child, max_length: 4)
+      ])
+    end)
+  end
+
+  # What a test tool's result carries: counts that make it pass or fail.
+  defp test_result do
+    gen all exit_status <-
+              StreamData.one_of([
+                StreamData.constant(:none),
+                StreamData.integer(-1..3),
+                StreamData.member_of(["0", nil])
+              ]),
+            failed <-
+              StreamData.one_of([
+                StreamData.constant(:none),
+                StreamData.integer(-1..4),
+                StreamData.member_of(["3", nil])
+              ]),
+            extra <- StreamData.map_of(json_text(), json_leaf(), max_length: 3) do
+      extra
+      |> then(&if exit_status == :none, do: &1, else: Map.put(&1, "exit_status", exit_status))
+      |> then(&if failed == :none, do: &1, else: Map.put(&1, "failed", failed))
+    end
+  end
+
+  defp envelope do
+    StreamData.one_of([
+      StreamData.map(test_result(), &%{"ok" => true, "result" => &1}),
+      StreamData.map(json(), &%{"ok" => true, "result" => &1}),
+      StreamData.map(json(), &%{"ok" => false, "error" => &1})
+    ])
+  end
+
+  defp tool,
+    do:
+      StreamData.member_of([
+        "test",
+        "run_tests",
+        "mcp__srv__test",
+        "mcp__srv__run_tests",
+        "read",
+        "apply_edit",
+        "shell",
+        "tests",
+        "testing"
+      ])
+
+  # The text of a tool message in every form the journal and the model's view can hold.
+  defp shapes(envelope) do
+    result = Jason.encode!(envelope)
+
+    %{
+      # `Harness.ToolCall.Actions`' return value, as the model's view
+      bare: result,
+      # the invocation's stored result: `%{"value" => <the action's return value>}`
+      journaled:
+        Jason.encode!(%{"value" => AshAgent.Digest.canonical(Actions.cap_result(result))}),
+      # the same with the value kept as data rather than as the string
+      structured: Jason.encode!(%{"value" => envelope})
+    }
+  end
+
+  # The oracle, written from the moduledoc: a failed envelope fails for any tool; a test tool also fails on a
+  # non-zero integer exit status or a failure count above zero in its result.
+  defp failed?(_name, %{"ok" => false}), do: true
+
+  defp failed?(name, %{"result" => %{} = result}),
+    do: tool_name?(name) and (nonzero?(result["exit_status"]) or positive?(result["failed"]))
+
+  defp failed?(_name, _envelope), do: false
+
+  defp tool_name?(name),
+    do: name |> String.split("__") |> List.last() |> Kernel.in(["test", "run_tests"])
+
+  defp nonzero?(n), do: is_integer(n) and n != 0
+  defp positive?(n), do: is_integer(n) and n > 0
+
+  # --- the properties --------------------------------------------------------------------------------------
+
+  property "the envelope comes back whole from every shape the journal stores" do
+    {seed, runs} = plan("body", 300)
+
+    check all envelope <- envelope(), initial_seed: seed, max_runs: runs do
+      for {shape, text} <- shapes(envelope) do
+        assert ResultShape.body(text) == envelope, "shape #{shape}: #{String.slice(text, 0, 200)}"
+      end
+    end
+  end
+
+  property "failed?/2 depends on the envelope and the tool, never on the wrapper" do
+    {seed, runs} = plan("failed?", 500)
+
+    check all envelope <- envelope(), name <- tool(), initial_seed: seed, max_runs: runs do
+      expected = failed?(name, envelope)
+
+      for {shape, text} <- shapes(envelope) do
+        assert ResultShape.failed?(name, text) == expected,
+               "shape #{shape}, tool #{name}, envelope #{inspect(envelope, limit: 8)}"
+      end
+    end
+  end
+
+  property "an envelope capped by the model's view is read without raising, and a read one is whole" do
+    {seed, runs} = plan("capped", 60)
+
+    check all size <- StreamData.integer(31_000..40_000),
+              ok? <- StreamData.boolean(),
+              name <- tool(),
+              initial_seed: seed,
+              max_runs: runs do
+      payload = String.duplicate("x", size)
+
+      envelope =
+        if ok?,
+          do: %{"ok" => true, "result" => %{"out" => payload, "failed" => 2}},
+          else: %{"ok" => false, "error" => payload}
+
+      capped = Actions.cap_result(Jason.encode!(envelope))
+
+      for text <- [capped, Jason.encode!(%{"value" => capped})] do
+        body = ResultShape.body(text)
+        assert is_nil(body) or body == envelope
+        assert is_boolean(ResultShape.failed?(name, text))
+      end
+    end
+  end
+
+  property "no text, however damaged, raises: a map or nil, never failed for what cannot be read" do
+    {seed, runs} = plan("totality", 500)
+
+    check all text <-
+                StreamData.one_of([
+                  StreamData.binary(max_length: 60),
+                  StreamData.string(:printable, max_length: 60),
+                  StreamData.map(json(), &Jason.encode!/1),
+                  StreamData.map(json(), &Jason.encode!(%{"value" => &1})),
+                  StreamData.map(json(), &Jason.encode!(%{"value" => Jason.encode!(&1)})),
+                  StreamData.map(envelope(), fn e ->
+                    binary_part(Jason.encode!(e), 0, div(byte_size(Jason.encode!(e)), 2))
+                  end)
+                ]),
+              name <- tool(),
+              initial_seed: seed,
+              max_runs: runs do
+      body = ResultShape.body(text)
+      assert is_nil(body) or is_map(body)
+      assert is_boolean(ResultShape.failed?(name, text))
+
+      # text that holds no envelope is not failed
+      if is_nil(body), do: refute(ResultShape.failed?(name, text))
+    end
+
+    for other <- [nil, 1, :x, [], %{}, {:a}] do
+      assert ResultShape.body(other) == nil
+      refute ResultShape.failed?("test", other)
+    end
+  end
+end

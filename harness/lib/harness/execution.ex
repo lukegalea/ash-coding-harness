@@ -248,6 +248,12 @@ defmodule Harness.Execution do
         change(set_attribute(:error_code, "deadline_exceeded"))
         change(set_attribute(:blocked_on, nil))
         change(set_attribute(:lease_expires_at, nil))
+        # A run that ends without finishing cancels the tool calls that have not started
+        # (`AshAgent.Run.Changes.CancelInvocations`, as `request_cancel` and a failed `record_step` do):
+        # without it the reaped run's `ready` invocations stay open, and their `:execute` jobs
+        # would still run the tool, writing into the workspace of a run that has already failed
+        # (found by `test/properties/run_machine_test.exs`).
+        change(AshAgent.Run.Changes.CancelInvocations)
       end
     end
 

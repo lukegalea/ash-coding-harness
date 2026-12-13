@@ -116,7 +116,11 @@ defmodule Harness.MixProject do
       # `ash_agent.serve` needs a real HTTP surface: plug + bandit.
       # (Phoenix's bandit is optional, so it never materialized on its own.)
       {:plug, "~> 1.16"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      # Property tests (test/properties). Already in mix.lock (1.4.0): ash requires it in every
+      # environment, so it is declared here without an :only restriction (a restriction diverges from
+      # ash's own requirement and mix refuses the dependency set).
+      {:stream_data, "~> 1.0"}
     ]
   end
 end
