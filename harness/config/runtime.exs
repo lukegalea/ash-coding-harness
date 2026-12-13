@@ -275,3 +275,25 @@ config :harness, Harness.Repo,
 config :harness,
        :provenance_base,
        System.get_env("HARNESS_PROVENANCE_BASE", "http://harness.local")
+
+# The dynamic structured-edit steering note (`Harness.Loop.EditPolicy`,
+# appended by `Harness.AgentRuntime.prepare_messages/2`). Default OFF: a
+# three-arm fire (ds81) found the nudge arm better than baseline on every
+# axis, and its confirmation fire (ds90, 22 fresh runs) did not reproduce
+# that win — nudge-noise. Opt in with HARNESS_EDIT_POLICY=1.
+# Test ignores the variable: the suite stays hermetic, and tests that exercise
+# the wiring set the config explicitly.
+config :harness,
+       :edit_policy,
+       config_env() != :test and System.get_env("HARNESS_EDIT_POLICY") in ~w(1 true)
+
+# The command catalog: whether a seed rotation publishes the
+# intent-level `run` tool in place of raw `shell` (`Harness.Action.Catalog`
+# declares the verbs; `Harness.Action.Run` composes and executes). Default
+# ON since the confirming draw (the rule stated before it was met on all 11 cells);
+# HARNESS_ACTION_CATALOG=0 (or false) keeps the raw `shell` tool. Test
+# ignores the variable and is always off: the suite stays hermetic, and
+# tests that exercise the wiring set the config explicitly.
+config :harness,
+       :action_catalog,
+       config_env() != :test and System.get_env("HARNESS_ACTION_CATALOG") not in ~w(0 false)

@@ -1,0 +1,170 @@
+# The intent plane — designs and sequence
+
+The model emits intents; the harness resolves them at the highest
+deterministic point possible; what no rule resolves falls to LLM discretion
+and is journaled as the corpus ash_induction induces from. Evidence base:
+two steering draws (ds71/ds81 and their confirmation ds90) — steering in any
+form does not move tool choice; only deterministic routing does (results
+below).
+
+## Sequence
+S1 Intent record — first-class journal unit written by every resolver and
+   every discretion fallback; left-shift-ratio query. V0: plain struct +
+   spans/telemetry + journal replay; no new induction Space yet.
+S2 Observation intents — referent extractors over declared inputs (ticket
+   text, goal, worktree index) compile to exactly one kit query each;
+   answers proposed as capped provenance-stamped pre-model notes, never
+   enforced. Journal-replay hit-rate measured before code.
+S3 Induced coder prompts — the judge_prompts Space reused with a
+   coder-clause vocabulary; a clause reaches main only after bench
+   evidence over N tickets (self_check_clauses is the seed).
+S4 Success-pattern laws — templates mined from completed missions
+   (goal → check → edit pattern → envelope), scored by resolve-speed deltas.
+
+Stance: proposals, never enforcement; stale-digest guards are the only
+hard gates; each slice is single-lane implementable and bench-measurable.
+Per-slice contracts live in the slice docs (`2026-12-11-intent-record.md`,
+`2026-12-11-command-catalog.md`). Gating: the first apply_edit draw (ds95,
+below) landed before S1.
+
+### The command catalog rides the plane (2026-12-11)
+
+The command catalog landed (verdicts for it are in the results below) and lands on this plane in full: the census's verb
+set is declared (args, effect class, exit semantics, idempotency, policy
+lane), the model declares `{verb, params}`, the pure composer builds the
+invocation, ShellGuard still fences it, execution keeps the kit shell's
+discipline, and the decision writes ONE Intent-surface row —
+`action.catalog`, a tool-call point like `apply_edit.route` (mechanism =
+the verb, subject = the composed command; a refused declaration records
+`:error`, the teaching metric's input). Policy became types on the same
+terms: force-push is unrepresentable in `git.push`'s
+shape (no force field, refspec grammar admits a branch name only) and the
+reserved lane routes to the person gate; destructive git ops are
+effect-class verbs the mission's write scope gates. Raw `shell` stays the
+journaled discretion fallback — the census's gap metric — and the
+replay census (186/314 = 59.2% of ds95/ds100/ds106 shell calls
+declarable, 11 of 91 malformed heads legalized) is the method
+once more: the kernel's next proposal (migrate verbs, a scoped find/rm,
+an env-carrying mix form) is already sitting in the recorded failure
+history, admission only by measurement. The catalog's draws and verdict are in the results below.
+
+---
+
+## Results: the bench draws behind the verdicts
+
+Every draw below is the 11-ticket set (f5–f9, h1–h6) unless stated, DeepSeek
+v4.1 flash through OpenRouter, judge off, a 45-minute wall cap per ticket,
+one draw per arm. A one-ticket swing is inside rerun noise: the per-ticket
+instrument flips 4 of 10 cells between two draws of the same arm
+(`bench-v3-and-instruments.md`), so each verdict below was written as a rule
+before the rows were read and is reported with its draw's caveat. Draw ids
+(`dsNN`) name the run-key windows `Harness.Bench.CallLevel.Corpora` replays.
+
+### Steering does not move tool choice (ds71, ds81, ds90)
+
+Static prompt steering produced no structured-edit use in 897 edit/write
+calls; a dynamic one-line steering note (`Harness.Loop.EditPolicy`) looked
+strongly better in ds81 (10/11 vs 8/11 resolved, -44% wall, -26% calls, -39%
+tokens) and did not reproduce in its confirmation ds90 (9/11 vs 10/11, +19%
+wall): the note's win was noise, and the flag defaults OFF
+(`HARNESS_EDIT_POLICY=1` opts in). Forcing the structured edit tools made
+edits worse per call (ds81: edit error rate 11.8% -> 51.5%).
+
+### The intent-level edit: `apply_edit` vs the four-tool zoo (ds95, ds100)
+
+One model-facing edit tool; `Harness.Edit.Route.pick/1` chooses the mechanism
+(symbol / heading / pointer / text) from the one selector the model names.
+
+| Draw | Arm | Resolved | Wall | Steps | Calls | Tokens |
+|---|---|---|---|---|---|---|
+| ds95 | four-tool zoo | 9/11 | 2422 s | 439 | 570 | 19.5 M |
+| ds95 | apply_edit | 9/11 | 2043 s | 374 | 497 | 19.4 M |
+| ds100 | apply_edit (default) | 9/11 | 1713 s | 307 | 435 | 11.4 M |
+| ds100 | four-tool zoo | 8/11 | 1842 s | 343 | 468 | 13.9 M |
+
+Equal-or-better resolution at lower cost in both draws (ds95: -16% wall, -12%
+calls, -15% steps; ds100: -7% wall, -7% calls, -10% steps, -18% tokens). The
+router's distribution over the journals: ds95 73 calls, 60 text (82%), 7
+symbol (9%), 6 contract violations that came back as teaching errors and were
+each followed by a correct call; ds100 54 calls, 40 text (74%), 4 symbol
+(7%), 10 errored (19%). `apply_edit` is the default coder edit tool.
+
+### The command catalog (ds115, ds121, the local-model draw)
+
+Replay census, no model call (`scripts/catalog-census.sh` over ds95, ds100
+and ds106; 314 journaled shell calls): the catalog can declare 186 (59.2%);
+with the `mix.migrate` and `fs.rm` verbs added, 205 (65.3%; 70.0% of the 293
+calls that are not a bare `cd`). 91 of the 314 were refused by the shell
+fence; the catalog legalises 11 of them as typed verbs.
+
+The rule, written before the rows: ship `run` default-ON iff the catalog
+arm's resolution is equal-or-better AND no cost axis (wall, calls, tokens)
+rises past the +/-10% band AND at least one ticket improves wall or calls.
+
+| Draw | Arm | Resolved | Wall | Calls | Tokens |
+|---|---|---|---|---|---|
+| ds115 (9 comparable cells) | shell | 7/9 | 1667 s | 396 | 10.8 M |
+| ds115 | catalog | 6/9 | 1209 s (-27%) | 314 (-21%) | 7.7 M (-29%) |
+| ds121 (11 cells) | shell | 9/11 | 1523 s | 431 | 10.61 M |
+| ds121 | catalog | **10/11** | 1391 s (-9%) | 362 (-16%) | 7.75 M (-27%) |
+
+ds115's resolution clause failed (6 < 7; the catalog lacked the `mix.migrate`
+verb one ticket needed), so it stayed behind a flag; after the gap verbs were
+added and two flaky tests were fixed at the root (the intent-record counter's
+owner process; a per-VM unique key), ds121 passed all three clauses and the
+catalog became the default (`HARNESS_ACTION_CATALOG=0` keeps raw `shell`).
+
+On the local 27B model (the local-model draw; the rule was again written first:
+resolution >= shell and no cost axis worse than +10%):
+
+| Arm | Resolved | Wall | Steps | Calls | Tokens |
+|---|---|---|---|---|---|
+| catalog ON | 5/11 | 17,782 s | 343 | 544 | 17.97 M |
+| catalog OFF (raw shell) | 5/11 | 18,869 s | 421 | 619 | 21.71 M |
+
+A tie on resolution with a cost edge (-6% wall, -12% calls, -17% tokens): the
+catalog does no harm to the local model and is cheaper; it does not raise its
+resolution rate. The raw shell was refused on 44 of 104 calls (42%), the
+catalog on 9 of 64 (14%), every refusal followed by a correct retry, and
+the left-shift ratio (below) rose from 0.0668 to 0.2100.
+
+### The left-shift ratio, standing numbers
+
+`scripts/intent-ratio.sh` over the existing journals: ds81 0.000 (392 calls),
+ds95 0.145 (482), ds100 0.114 (420); on the local-model draw 0.2100 (113 of
+538) with the catalog on and 0.0668 (41 of 614) with it off.
+
+### Why `apply_edit` failed 17% of the time, and the fix (ds130)
+
+A replay census of 558 `apply_edit` calls (96 failed, 17.2%) found the
+failures were mostly plumbing, not the model: 20 explicit deletions
+(`new_text: ""`) were destroyed by the string cast (an empty string became
+`nil`, then "needs new_text"), 4 were a replacement sent under another field
+name, and 16 of 21 stale-digest refusals were sibling edits of one file
+in one model turn. The cast now keeps `""`, the router accepts the two
+unambiguous renamed-replacement shapes and records them in `normalized`,
+and the teaching errors name the missing selector; the stale refusal still
+refuses, now carrying the file's fresh digest. 26% of the failures (4.5% of
+all calls) are proven fixed by replay (`test/fixtures/apply_edit_replay.json`
+holds the 50 real route-level rejections). One draw (ds130): 9/11 resolved,
+the `old_text`-without-`new_text` class at 0 of 51 calls (it was 40 of
+558), one explicit deletion applied live; the overall failure rate was
+11/51 = 21.6%, not lower, because the remaining failures were mostly the
+stale sibling cluster.
+
+### Sibling edits of one file: a path lock and a rebase rule (dsdc1)
+
+The calls of one model turn run concurrently, so the digest guard leaked
+(2 groups of the replayed journals reported two `ok` results from one input
+digest: a lost update). `Harness.Edit.PathLedger` serialises the read-check-
+write of one file per workspace and records each applied edit;
+`Harness.Edit.Rebase.decide/5` applies a stale call to the file as it
+stands, under the same lock, only if its digest is the `before` of an edit
+this run applied to this path in this same step and nothing else touched the
+file since; every other stale call is refused as before, and the result of a
+rebased call names the siblings it followed (`rebased_over`). Replay of the
+15 real sibling groups (45 calls, 26 stale refusals): all 45 apply. Draw
+dsdc1: 9/11 resolved, 0 of 28 `apply_edit` calls refused as stale (ds130:
+7 of 51), 0 lost updates (the journals before: 2 groups); the rebase itself
+fired 0 times because the model sent no sibling edits in that draw, so the
+live rate of the new path is untested.

@@ -22,6 +22,17 @@ defmodule Harness.Loop.RuntimeLoopTest do
   @ok ~s({"ok":true})
   @green ~s({"ok":true,"result":{"exit_status":0}})
 
+  # ReqLLM message content: a plain string or a list of text parts.
+  defp text_of(%{content: content}) when is_binary(content), do: content
+
+  defp text_of(%{content: parts}) when is_list(parts) do
+    Enum.map_join(parts, "", fn
+      %{text: t} when is_binary(t) -> t
+      t when is_binary(t) -> t
+      _ -> ""
+    end)
+  end
+
   test "a clean history passes through" do
     msgs = [%{role: :user, content: "go"}] ++ history([{"read", %{"path" => "a"}, @ok}])
     assert {:ok, ^msgs} = Harness.AgentRuntime.prepare_messages(nil, msgs)
@@ -96,6 +107,73 @@ defmodule Harness.Loop.RuntimeLoopTest do
       assert {:ok, []} = Harness.AgentRuntime.prepare_messages(nil, [])
       msgs = [%{role: :system, content: "rules"}, %{role: :user, content: "go"}]
       assert {:ok, ^msgs} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+    end
+  end
+
+  # The dynamic structured-edit note, gated by config
+  # :harness, :edit_policy (runtime.exs reads HARNESS_EDIT_POLICY, defaulting
+  # the policy on outside test; test ignores the variable — these tests set
+  # the config explicitly).
+  describe "the edit-policy note (config :harness, :edit_policy)" do
+    setup do
+      previous = Application.get_env(:harness, :edit_policy, false)
+      Application.put_env(:harness, :edit_policy, true)
+      on_exit(fn -> Application.put_env(:harness, :edit_policy, previous) end)
+      :ok
+    end
+
+    defp big_edit_step do
+      {"edit",
+       %{
+         "path" => "lib/harness/note.ex",
+         "old_text" => "def a do\n  1\n  2\n  3\nend",
+         "new_text" => "def a do\n  1\n  2\nend"
+       }, @ok}
+    end
+
+    test "a big plain .ex edit appends a steering note message after the history" do
+      msgs = history([big_edit_step()])
+      assert {:ok, prepared} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+
+      # The package's guards may have appended their own note (an unverified
+      # edit steers); ours is the one naming the file and the line count.
+      assert [note] =
+               Enum.filter(
+                 prepared -- msgs,
+                 &(text_of(&1) =~ "edit on lib/harness/note.ex rewrote")
+               )
+
+      assert %{role: :user} = note
+      assert text_of(note) =~ "<steering>"
+      assert text_of(note) =~ "edit_symbol"
+    end
+
+    test "no qualifying edit appends nothing of ours (the package's guards may still steer)" do
+      msgs =
+        history([
+          {"edit", %{"path" => "lib/a.ex", "old_text" => "x = 1", "new_text" => "x = 2"}, @ok}
+        ])
+
+      assert {:ok, prepared} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+      refute Enum.any?(prepared -- msgs, &(text_of(&1) =~ "rewrote"))
+    end
+
+    test "flag off: nothing beyond the package's own steering is appended" do
+      Application.put_env(:harness, :edit_policy, false)
+      msgs = history([big_edit_step()])
+      assert {:ok, off} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+
+      Application.put_env(:harness, :edit_policy, true)
+      assert {:ok, on} = Harness.AgentRuntime.prepare_messages(nil, msgs)
+      assert [%{role: :user} = ours] = on -- off
+      assert text_of(ours) =~ "edit on lib/harness/note.ex rewrote 5 lines"
+    end
+
+    test "a package fail-fast still fails with the note machinery on" do
+      msgs = history(List.duplicate({"read", %{"path" => "a"}, @ok}, 5))
+
+      assert {:fail, :permanent, "loop_repeat", _} =
+               Harness.AgentRuntime.prepare_messages(nil, msgs)
     end
   end
 end

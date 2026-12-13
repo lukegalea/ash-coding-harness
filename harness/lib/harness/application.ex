@@ -28,16 +28,19 @@ defmodule Harness.Application do
     # repo handle.
     children = [
       Harness.Repo,
-      # The telemetry spine (engine path §2.1): the batching span writer
+      # The telemetry spine: the batching span writer
       # starts right after the Repo, before anything that emits; the
       # handlers are attached below once the tree is up.
       Harness.Telemetry.Writer,
-      # The behavioural fingerprint of the configured models (§6.4); off in
+      # The behavioural fingerprint of the configured models; off in
       # tests and when the provider is not the local serve.
       Harness.Model.Fingerprint,
       # Per-run loop state for the pre-model seam (slice 3.2): guard verdicts
       # and project rules, read at the step boundary.
       Harness.Loop.Verdicts,
+      # Per-path edit serialization and the run's applied-edit records
+      # : sibling edits of one file run one at a time.
+      Harness.Edit.PathLedger,
       {Finch, name: Harness.Finch},
       # One domain holds all the harness resources (Harness.Domain); the
       # queues are configured directly above.

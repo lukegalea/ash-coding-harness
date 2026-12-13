@@ -1,0 +1,377 @@
+[
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "change(fn changeset, _context -> Harness.Note.History.revise(changeset) end)",
+    "old_text": "change({Harness.Note.History, :revise})",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "change(fn changeset, _context -> Harness.Note.History.restore(changeset) end)",
+    "old_text": "change({Harness.Note.History, :restore})",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/lib/harness/note.ex",
+  "run": "bench-f11-note-revisions-1797058793",
+  "step": 39
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "test \"revision_count counts the note's revisions\", %{note: note} do\n    assert revision_count(note) == 0\n\n    assert {:ok, _} = revise(note, \"second\")\n    assert {:ok, _} = revise(Ash.get!(Note, note.id, actor: @owner), \"third\")\n\n    assert revision_count(note) == 2\n  end",
+    "old_text": "test \"revision_count counts the note's revisions\", %{note: note} do\n    assert Ash.get!(Note, note.id, actor: @owner).revision_count == 0\n\n    assert {:ok, _} = revise(note, \"second\")\n    assert {:ok, _} = revise(Ash.get!(Note, note.id, actor: @owner), \"third\")\n\n    assert Ash.get!(Note, note.id, actor: @owner).revision_count == 2\n  end",
+    "outcome": "ok"
+   },
+   {
+    "census": false,
+    "new_text": "on_exit(fn ->\n      id = Ecto.UUID.dump!(note.id)\n      Repo.query!(\"DELETE FROM note_revisions WHERE note_id = $1\", [id])\n      Repo.query!(\"DELETE FROM notes WHERE id = $1\", [id])\n    end)",
+    "old_text": "on_exit(fn ->\n      Repo.query!(\"DELETE FROM note_revisions WHERE note_id = $1::uuid\", [note.id])\n      Repo.query!(\"DELETE FROM notes WHERE id = $1::uuid\", [note.id])\n    end)",
+    "outcome": "stale"
+   }
+  ],
+  "path": "harness/test/harness/note_revision_test.exs",
+  "run": "bench-f11-note-revisions-1797058793",
+  "step": 69
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "assert Exception.message(error) =~ \"max_notes\"\n\n    refute quota(id, [])",
+    "old_text": "assert Exception.message(error) =~ \"max_notes\"\n    assert %NoteQuota{} == nil |> then(fn _ -> quota(id, []) end) |> then(&%NoteQuota{}) |> then(fn _ -> nil end) == nil\n\n    refute quota(id, [])",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "assert %NoteQuota{used: 2, remaining: 0} = quota(id, [:used, :remaining])\n  end",
+    "old_text": "assert %NoteQuota{used: 2, remaining: 0} = quota(id, [:used, :remaining])\n\n    assert {:ok, %NoteQuota{max_notes: 0 + 0}} = set_quota(id, 1) |> then(fn {:ok, q} -> {:ok, q} end)\n  end",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/test/harness/note_quota_test.exs",
+  "run": "bench-f13-note-quota-1797059314",
+  "step": 58
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "\"UPDATE notes SET pinned = true WHERE id::text = ANY($1)\",",
+    "old_text": "\"UPDATE notes SET pinned = true WHERE id = ANY($1::uuid[])\",",
+    "outcome": "ok"
+   },
+   {
+    "census": false,
+    "new_text": "Ecto.Adapters.SQL.query!(Harness.Repo, \"DELETE FROM notes WHERE id::text = $1\", [note.id])",
+    "old_text": "Ecto.Adapters.SQL.query!(Harness.Repo, \"DELETE FROM notes WHERE id = $1::uuid\", [note.id])",
+    "outcome": "stale"
+   }
+  ],
+  "path": "harness/test/harness/note_test.exs",
+  "run": "bench-f5-note-pin-1797051273",
+  "step": 60
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "attribute :key, :string do\n      public? true\n      writable? true\n      allow_nil? true\n    end\n\n    attribute :recorded_at, :utc_datetime do",
+    "old_text": "attribute :recorded_at, :utc_datetime do",
+    "outcome": "ok"
+   },
+   {
+    "census": true,
+    "new_text": "identities do\n    # (run_id, key) is unique in the database. Postgres treats a NULL in a\n    # unique index as distinct (NULLS DISTINCT, the default), so a note with\n    # no key, or with no run_id, never collides with another one; `:upsert`\n    # relies on the same index for its ON CONFLICT clause.\n    identity :unique_run_key, [:run_id, :key]\n  end\n\n  actions do\n    defaults [:read]\n\n    create :record do\n      description \"Record a note.\"\n      # Params, not arguments: Ash 3.37 arguments have no attribute mapping,\n      # so the caller's %{text:, run_id:, key:} map must hit accept.\n      accept [:text, :run_id, :key]\n      change Harness.Note.CheckUniqueKey\n    end\n\n    create :upsert do\n      description \"Record a note, or update the text of the note with the same run and key.\"\n      accept [:text, :run_id, :key]\n      # Same run and key: update only `text` (id and recorded_at are kept).\n      # A nil run_id or key never conflicts, so the row is created.\n      upsert? true\n      upsert_identity :unique_run_key\n      upsert_fields [:text]\n    end\n  end\n\n  effects do\n    action :record, kind: :edit, destructive?: false, open_world?: false\n    action :upsert, kind: :edit, destructive?: false, open_world?: false\n  end",
+    "old_text": "actions do\n    defaults [:read]\n\n    create :record do\n      description \"Record a note.\"\n      # Params, not arguments: Ash 3.37 arguments have no attribute mapping,\n      # so the caller's %{text:, run_id:} map must hit accept.\n      accept [:text, :run_id]\n    end\n  end\n\n  effects do\n    action :record, kind: :edit, destructive?: false, open_world?: false\n  end",
+    "outcome": "stale"
+   }
+  ],
+  "path": "harness/lib/harness/note.ex",
+  "run": "bench-f6-note-upsert-1796949537",
+  "step": 31
+ },
+ {
+  "calls": [
+   {
+    "census": true,
+    "new_text": "assert {:error, %Postgrex.Error{postgres: %{code: :unique_violation}}} =\n               Ecto.Adapters.SQL.query(\n                 Harness.Repo,\n                 \"INSERT INTO notes (text, run_id, key) VALUES ($1, $2, $3)\",\n                 [\"two\", Ecto.UUID.dump!(run_id), key]\n               )",
+    "old_text": "assert {:error, %Postgrex.Error{postgres: %{code: :unique_violation}}} =\n               Ecto.Adapters.SQL.query(\n                 Harness.Repo,\n                 \"INSERT INTO notes (text, run_id, key) VALUES ($1, $2::uuid, $3)\",\n                 [\"two\", run_id, key]\n               )",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "defp purge(run_id, token) do\n    Ecto.Adapters.SQL.query!(\n      Harness.Repo,\n      \"DELETE FROM notes WHERE run_id::text = $1 OR key LIKE $2\",\n      [run_id, token <> \"%\"]\n    )\n  end",
+    "old_text": "defp purge(run_id, token) do\n    Ecto.Adapters.SQL.query!(\n      Harness.Repo,\n      \"DELETE FROM notes WHERE run_id = $1::uuid OR key LIKE $2\",\n      [run_id, token <> \"%\"]\n    )\n  end",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/test/harness/note_test.exs",
+  "run": "bench-f6-note-upsert-1796949537",
+  "step": 91
+ },
+ {
+  "calls": [
+   {
+    "census": true,
+    "new_text": "test \"notes with no run never conflict\" do",
+    "old_text": "test \"notes with no run never conflict\", %{none: _}",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "test \"a duplicate key in the same run is an invalid error\", %{a: run} do",
+    "old_text": "test \"a duplicate key in the same run is an invalid error\", %{a: run}",
+    "outcome": "ok"
+   },
+   {
+    "census": true,
+    "new_text": "test \"raw inserts with NULL keys are distinct\", %{a: run} do",
+    "old_text": "test \"raw inserts with NULL keys are distinct\", %{a: run, none: _}",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "test \"accepts a key\", %{a: run} do",
+    "old_text": "test \"accepts a key\", %{a: run}",
+    "outcome": "ok"
+   },
+   {
+    "census": false,
+    "new_text": "test \"updates only the text of an existing note\", %{a: run} do",
+    "old_text": "test \"updates only the text of an existing note\", %{a: run}",
+    "outcome": "ok"
+   },
+   {
+    "census": false,
+    "new_text": "test \"keyless upserts insert rather than update\", %{a: run} do",
+    "old_text": "test \"keyless upserts insert rather than update\", %{a: run, none: _}",
+    "outcome": "ok"
+   },
+   {
+    "census": false,
+    "new_text": "test \"raw inserts cannot share (run_id, key)\", %{a: run} do",
+    "old_text": "test \"raw inserts cannot share (run_id, key)\", %{a: run}",
+    "outcome": "ok"
+   },
+   {
+    "census": true,
+    "new_text": "test \"non-owners may not\", %{a: run} do",
+    "old_text": "test \"non-owners may not\", %{a: run}",
+    "outcome": "stale"
+   },
+   {
+    "census": true,
+    "new_text": "test \"keyless notes in one run never conflict\", %{a: run} do",
+    "old_text": "test \"keyless notes in one run never conflict\", %{a: run}",
+    "outcome": "stale"
+   },
+   {
+    "census": true,
+    "new_text": "test \"creates the note when the key is free\", %{a: run} do",
+    "old_text": "test \"creates the note when the key is free\", %{a: run}",
+    "outcome": "stale"
+   },
+   {
+    "census": true,
+    "new_text": "defp raise_or_skip(message), do: raise(message)",
+    "old_text": "defp raise_or_skip(message) do\n    if System.get_env(\"HARNESS_REQUIRE_DB\") in [\"1\", \"true\"] do\n      flunk(message)\n    else\n      {:skip, message}\n    end\n  end",
+    "outcome": "stale"
+   },
+   {
+    "census": true,
+    "new_text": "test \"a key in another run is a separate note\", %{a: run_a, b: run_b} do",
+    "old_text": "test \"a key in another run is a separate note\", %{a: run_a, b: run_b}",
+    "outcome": "stale"
+   },
+   {
+    "census": true,
+    "new_text": "test \"the same key in another run is fine\", %{a: run_a, b: run_b} do",
+    "old_text": "test \"the same key in another run is fine\", %{a: run_a, b: run_b}",
+    "outcome": "stale"
+   }
+  ],
+  "path": "harness/test/harness/note_test.exs",
+  "run": "bench-f6-note-upsert-1797044364",
+  "step": 54
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "assert {:ok, notes} = run(Note, :record_many, %{texts: [\"no run\"], run_id: nil}, @owner)\n    assert [%Note{text: \"no run\", run_id: nil}] = notes",
+    "old_text": "assert {:ok, notes} = Ash.run_action(Note, :record_many, %{texts: [\"no run\"]}, actor: @owner)\n    assert [%Note{text: \"no run\", run_id: nil}] = notes",
+    "outcome": "ok"
+   },
+   {
+    "census": true,
+    "new_text": "assert {:error, %Ash.Error.Invalid{}} = run(Note, :record_many, %{}, @owner)",
+    "old_text": "assert {:error, %Ash.Error.Invalid{}} =\n             Ash.run_action(Note, :record_many, %{}, actor: @owner)",
+    "outcome": "stale"
+   },
+   {
+    "census": true,
+    "new_text": "assert {:ok, notes} = run(Note, :record_many, %{texts: texts, run_id: run_id}, @owner)\n    assert Enum.map(notes, & &1.text) == texts\n    assert Enum.all?(notes, &(&1.run_id == run_id))\n\n    stored = notes_for(run_id)\n    assert Enum.sort(Enum.map(stored, & &1.text)) == Enum.sort(texts)\n    assert Enum.sort(Enum.map(stored, & &1.id)) == Enum.sort(Enum.map(notes, & &1.id))",
+    "old_text": "assert {:ok, notes} = Ash.run_action(Note, :record_many, %{texts: texts, run_id: run_id}, actor: @owner)\n    assert Enum.map(notes, & &1.text) == texts\n    assert Enum.all?(notes, &(&1.run_id == run_id))\n\n    stored = notes_for(run_id)\n    assert Enum.map(stored, & &1.text) == texts\n    assert Enum.map(stored, & &1.id) |> Enum.sort() == Enum.map(notes, & &1.id) |> Enum.sort()",
+    "outcome": "stale"
+   }
+  ],
+  "path": "harness/test/harness/note_test.exs",
+  "run": "bench-f7-note-bulk-1796944363",
+  "step": 46
+ },
+ {
+  "calls": [
+   {
+    "census": true,
+    "new_text": "assert {:error, %Ash.Error.Invalid{}} = run(Note, :record_many, %{}, @owner)",
+    "old_text": "assert {:error, %Ash.Error.Invalid{}} =\n             Ash.run_action(Note, :record_many, %{}, actor: @owner)",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "assert {:ok, notes} = run(Note, :record_many, %{texts: texts, run_id: run_id}, @owner)\n    assert Enum.map(notes, & &1.text) == texts\n    assert Enum.all?(notes, &(&1.run_id == run_id))\n\n    stored = notes_for(run_id)\n    assert Enum.sort(Enum.map(stored, & &1.text)) == Enum.sort(texts)\n    assert Enum.sort(Enum.map(stored, & &1.id)) == Enum.sort(Enum.map(notes, & &1.id))",
+    "old_text": "assert {:ok, notes} = Ash.run_action(Note, :record_many, %{texts: texts, run_id: run_id}, actor: @owner)\n    assert Enum.map(notes, & &1.text) == texts\n    assert Enum.all?(notes, &(&1.run_id == run_id))\n\n    stored = notes_for(run_id)\n    assert Enum.map(stored, & &1.text) == texts\n    assert Enum.map(stored, & &1.id) |> Enum.sort() == Enum.map(notes, & &1.id) |> Enum.sort()",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/test/harness/note_test.exs",
+  "run": "bench-f7-note-bulk-1796944363",
+  "step": 52
+ },
+ {
+  "calls": [
+   {
+    "census": true,
+    "new_text": "# Reading is denied outright (not merely filtered): the policy has no\n    # filter-able condition for a non-owner.\n    assert {:error, %Ash.Error.Forbidden{}} = Ash.read(NoteReply, actor: @stranger)",
+    "old_text": "assert {:ok, []} = Ash.read(NoteReply, actor: @stranger)",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "[~U[2020-01-01 00:00:00Z], Ecto.UUID.dump!(first.id)]",
+    "old_text": "[~U[2020-01-01 00:00:00Z], first.id]",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/test/harness/note_reply_test.exs",
+  "run": "bench-f9-note-replies-1796950214",
+  "step": 51
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "assert note_id.type == Ash.Type.UUID",
+    "old_text": "assert note_id.type == :uuid",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "assert {:ok, %{rows: [[\"notes\"]]}} =",
+    "old_text": "assert {:ok, %{rows: [{\"notes\"}]}} =",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "assert inserted_at.type == Ash.Type.UtcDatetimeUsec",
+    "old_text": "assert inserted_at.type == :utc_datetime_usec",
+    "outcome": "ok"
+   },
+   {
+    "census": false,
+    "new_text": "reply = reply!(note, \"mine\")\n\n    assert Enum.any?(Ash.read!(NoteReply, actor: @owner), &(&1.id == reply.id))",
+    "old_text": "assert [] == Ash.read!(NoteReply, actor: @owner)",
+    "outcome": "stale"
+   }
+  ],
+  "path": "harness/test/harness/note_reply_test.exs",
+  "run": "bench-f9-note-replies-1797057314",
+  "step": 48
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "assert note_id.type == Ash.Type.UUID",
+    "old_text": "assert note_id.type == :uuid",
+    "outcome": "ok"
+   },
+   {
+    "census": false,
+    "new_text": "assert {:ok, %{rows: [[\"notes\"]]}} =",
+    "old_text": "assert {:ok, %{rows: [{\"notes\"}]}} =",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "reply = reply!(note, \"mine\")\n\n    assert Enum.any?(Ash.read!(NoteReply, actor: @owner), &(&1.id == reply.id))",
+    "old_text": "assert [] == Ash.read!(NoteReply, actor: @owner)",
+    "outcome": "stale"
+   }
+  ],
+  "path": "harness/test/harness/note_reply_test.exs",
+  "run": "bench-f9-note-replies-1797057314",
+  "step": 53
+ },
+ {
+  "calls": [
+   {
+    "census": false,
+    "new_text": "reply = reply!(note, \"mine\")\n\n    assert Enum.any?(Ash.read!(NoteReply, actor: @owner), &(&1.id == reply.id))",
+    "old_text": "assert [] == Ash.read!(NoteReply, actor: @owner)",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "assert {:ok, %{rows: [[\"notes\"]]}} =",
+    "old_text": "assert {:ok, %{rows: [{\"notes\"}]}} =",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/test/harness/note_reply_test.exs",
+  "run": "bench-f9-note-replies-1797057314",
+  "step": 57
+ },
+ {
+  "calls": [
+   {
+    "census": true,
+    "new_text": "{records, failures} = Enum.map_reduce(candidates, 0, &insert_candidate(&1, run, actor, &2))\n                records = Enum.concat(records)",
+    "old_text": "{records, failures} =\n                  Enum.map_reduce(candidates, 0, &insert_candidate(&1, run, actor, &2))\n\n                records = Enum.concat(records)",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "evidence: raw[\"evidence\"] |> trim() |> then(fn nil -> nil; v -> String.slice(v, 0, 160) end)",
+    "old_text": "evidence:\n            raw[\"evidence\"]\n            |> trim()\n            |> then(fn\n              nil -> nil\n              v -> String.slice(v, 0, 160)\n            end)",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/lib/harness/memory/extractor.ex",
+  "run": "bench-h2-exit-code-1796945625",
+  "step": 34
+ },
+ {
+  "calls": [
+   {
+    "census": true,
+    "new_text": "not File.dir?(path) ->\n        {:error, {:workspace_missing, path}, %{state | entries: Map.delete(state.entries, path)}}",
+    "old_text": "not File.dir?(path) ->\n        {:error, {:workspace_missing, path}, Map.delete(state.entries, path)}",
+    "outcome": "stale"
+   },
+   {
+    "census": false,
+    "new_text": "# A vanished workspace: drop any stale entry for it (without killing\n        # a daemon that may not be its own) and record nothing \u2014 the next\n        # call fails the same way, instantly.\n        {:error, reason, state} ->\n          {:reply, {:error, reason}, state}",
+    "old_text": "{:error, reason, state} ->\n          {:reply, {:error, reason}, state}",
+    "outcome": "ok"
+   }
+  ],
+  "path": "harness/lib/harness/daemons/pool.ex",
+  "run": "bench-h4-ghost-workspace-1797008899",
+  "step": 58
+ }
+]

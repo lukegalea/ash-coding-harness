@@ -339,6 +339,64 @@ defmodule Harness.ToolCall do
       run(Harness.ToolCall.Actions.KitEdit)
     end
 
+    # The intent-level edit: one model-facing edit tool
+    # whose mechanism the harness routes deterministically through
+    # `Harness.Edit.Route`. It replaces `edit`, `edit_symbol`,
+    # `edit_section` and `edit_json` in the DEFAULT coder toolset since
+    # the first draw's verdict (a second draw confirmed it); the four
+    # explicit tools stay defined for the bench's zoo-retained arm until
+    # a cleanup drops them.
+
+    action :kit_apply_edit, :string do
+      description("""
+      Edit a file by intent: name `path` and EXACTLY ONE selector, and the
+      harness applies it with the right mechanism — you never pick between
+      edit tools.
+      - `symbol` (Elixir, by name path as read's outline shows it, e.g.
+        "Harness.Note.priority/0", "Harness.Note@moduledoc",
+        "Harness.Note/actions/create"): replace it with `new_source` (whole
+        definition, any indentation), insert beside it, or delete it. The
+        file is formatted and compiled; an edit that breaks compilation is
+        reverted.
+      - `heading` (Markdown, heading path like "Setup > Postgres"): replace
+        the section's body (`content`), append/prepend to it, insert a new
+        section after it, or delete it.
+      - `pointer` (JSON, pointer like "/a/0", "/-" appends to an array):
+        set it to `value` (a JSON-encoded value — a number, bool, string,
+        array or object), or delete it with mode "delete". Key order and
+        indentation are kept.
+      - `old_text` + `new_text` (any file): replace an exact snippet; send
+        BOTH (new_text is never null; "" deletes old_text); `old_text` must
+        occur exactly once (or pass replace_all); indentation differences
+        are tolerated.
+      Pass the file's `digest` to guard against a stale view: the one from
+      your last read, or — once you have edited or written the file — the
+      `digest` in that edit's result (every edit returns the new one).
+      Edits to one file in the same turn invalidate each other's digest:
+      send them one at a time, or as one call with a larger old_text.
+      The result shows the changed lines and a diff: do not re-read the
+      file to confirm. For an Elixir codemod across files use `rewrite`,
+      and to create a file use `write`.
+      """)
+
+      transaction?(false)
+      argument(:path, :string, allow_nil?: false)
+      argument(:digest, :string)
+      argument(:symbol, :string)
+      argument(:new_source, :string)
+      argument(:heading, :string)
+      argument(:content, :string)
+      argument(:mode, :string)
+      argument(:pointer, :string)
+      argument(:value, :string)
+      argument(:old_text, :string)
+      # `allow_empty?`: the Ash string cast turns "" into nil, and "" is the
+      # documented way to delete.
+      argument(:new_text, :string, constraints: [allow_empty?: true])
+      argument(:replace_all, :boolean)
+      run(Harness.ToolCall.Actions.KitApplyEdit)
+    end
+
     action :kit_write, :string do
       description(
         "Create a file (directories included), or overwrite one you have read (pass its digest)."
@@ -363,6 +421,29 @@ defmodule Harness.ToolCall do
       argument(:command, :string, allow_nil?: false)
       argument(:timeout, :integer)
       run(Harness.ToolCall.Actions.KitShell)
+    end
+
+    # The ONE intent-level shell tool. The model declares
+    # {verb, params} — the catalog (`Harness.Action.Catalog`) validates
+    # against the typed verb declarations, the mission scope gates the
+    # effect classes, the pure composer builds the invocation, and it
+    # executes through the same shell path `shell` uses. A refused
+    # declaration is a teaching error that names the allowed values.
+    action :kit_run, :string do
+      description("""
+      Run a catalog verb by declaration — {verb, params}, never a string. Verbs:
+      git.status/diff/log/clean/commit, mix.format/ash.codegen/test/eval/migrate, fs.ls/grep/rm.
+      Paths are workspace-root-relative (under harness/ for the mix verbs). The catalog
+      composes the command and runs it through the same shell path as `shell`; a refused
+      declaration tells you the allowed values. git.push is declared but reserved: the
+      mission scope gates it to a person, and its shape has no force field.
+      """)
+
+      transaction?(false)
+      argument(:verb, :string, allow_nil?: false)
+      argument(:params, :map)
+      argument(:timeout, :integer)
+      run(Harness.ToolCall.Actions.KitRun)
     end
 
     action :kit_test, :string do
@@ -537,8 +618,12 @@ defmodule Harness.ToolCall do
     action(:kit_grep, kind: :search, idempotent?: true, open_world?: true)
     action(:kit_glob, kind: :search, idempotent?: true, open_world?: true)
     action(:kit_edit, kind: :edit, destructive?: false, open_world?: true)
+    action(:kit_apply_edit, kind: :edit, destructive?: false, open_world?: true)
     action(:kit_write, kind: :edit, destructive?: false, open_world?: true)
     action(:kit_shell, kind: :execute, read_only?: false, open_world?: true)
+    # The catalog's declaration carries the effect class per verb;
+    # the tool executes shell-shaped commands, so it rides kit_shell's lane.
+    action(:kit_run, kind: :execute, read_only?: false, open_world?: true)
     action(:kit_test, kind: :execute, read_only?: false, open_world?: true)
     action(:kit_diagnostics, kind: :execute, read_only?: false, open_world?: true)
     action(:kit_edit_symbol, kind: :edit, destructive?: false, open_world?: true)
@@ -774,6 +859,75 @@ defmodule Harness.ToolCall do
       end
     end
 
+    tool :apply_edit, :kit_apply_edit do
+      argument :path, :string do
+        description("The file to edit.")
+        allow_nil?(false)
+      end
+
+      argument :digest, :string do
+        description(
+          "The file's current digest: from your last read of it, or from the result of your last edit or write of it (each returns the new digest). Do not send two edits to one file in the same turn: the first changes the digest."
+        )
+      end
+
+      argument :symbol, :string do
+        description(
+          "Selector (Elixir): the name path, e.g. \"Harness.Note.priority/0\", \"Harness.Note@moduledoc\", \"Harness.Note/actions/create\"."
+        )
+      end
+
+      argument :new_source, :string do
+        description(
+          "With symbol only: the symbol's new source (whole definition, all clauses, any indentation). Omit for delete. For an old_text edit send new_text."
+        )
+      end
+
+      argument :heading, :string do
+        description(
+          "Selector (Markdown): the heading path, e.g. \"Guide > Setup\", or a heading unique in the file."
+        )
+      end
+
+      argument :content, :string do
+        description("With heading only: the Markdown to place. Omit for delete.")
+      end
+
+      argument :mode, :string do
+        description(
+          "With symbol: replace (default), insert_before, insert_after or delete. With heading: replace (the body, default), append, prepend, insert_after or delete. With pointer: set (default) or delete."
+        )
+      end
+
+      argument :pointer, :string do
+        description(
+          "Selector (JSON): the JSON pointer, e.g. \"/a/0\"; \"/-\" appends to an array."
+        )
+      end
+
+      argument :value, :string do
+        description(
+          "With pointer: the value to set, JSON-encoded — a number, boolean, string, array or object (e.g. \"42\", \"true\", \"{\\\"a\\\":1}\")."
+        )
+      end
+
+      argument :old_text, :string do
+        description(
+          "Selector (any file): the exact text to replace (copy it from read, without the line-number prefix); must occur exactly once unless replace_all. Always send new_text with it."
+        )
+      end
+
+      argument :new_text, :string do
+        description(
+          "With old_text: REQUIRED, never null — the replacement text; the empty string \"\" deletes old_text."
+        )
+      end
+
+      argument :replace_all, :boolean do
+        description("With old_text: replace every occurrence.")
+      end
+    end
+
     tool :write, :kit_write do
       argument :path, :string do
         description("The file to create or overwrite.")
@@ -794,6 +948,30 @@ defmodule Harness.ToolCall do
       argument :command, :string do
         description("One command, e.g. \"mix compile\", \"git diff\", \"cd harness\".")
         allow_nil?(false)
+      end
+
+      argument :timeout, :integer do
+        description("Optional: seconds (default 600).")
+      end
+    end
+
+    tool :run, :kit_run do
+      argument :verb, :string do
+        description(
+          "The catalog verb: \"git.status\", \"git.diff\", \"git.log\", \"git.clean\", " <>
+            "\"git.commit\", \"mix.format\", \"mix.codegen\", \"mix.test\", \"mix.eval\", " <>
+            "\"mix.migrate\", \"fs.ls\", \"fs.grep\", \"fs.rm\"."
+        )
+
+        allow_nil?(false)
+      end
+
+      argument :params, :map do
+        description(
+          ~S(The verb's arguments as an object, e.g. {"paths": ["harness/lib/harness/note.ex"]} — ) <>
+            "workspace-root-relative paths; the verb's refusal names its allowed values when a " <>
+            "declaration is off-shape."
+        )
       end
 
       argument :timeout, :integer do
