@@ -54,7 +54,8 @@ bench_dir? = File.dir?(Path.expand("../missions/m1-ash-bench", __DIR__))
 # Tags that are not part of the default run; each has a documented `mix test --only <tag>` and a script under
 # scripts/. `:nightly` is the property layer's deep and stateful half (docs/design/test-suite/properties.md,
 # `scripts/properties-nightly.sh`); `:engine` is the real-engine layer (docs/design/test-suite/engine.md,
-# `scripts/engine-tests.sh`).
-on_demand = [nightly: true, engine: true]
+# `scripts/engine-tests.sh`). `:chaos` starts child BEAMs and kills them (docs/design/test-suite/chaos.md): minutes,
+# `scripts/chaos.sh`.
+on_demand = [nightly: true, engine: true, chaos: true]
 
 ExUnit.start(exclude: on_demand ++ if(bench_dir?, do: [], else: [needs_bench_dir: true]))

@@ -475,6 +475,60 @@ defmodule Harness.Contracts.AshAgentTest do
     published
   end
 
+  describe "an `executing` row is taken over after its lease expired only when its tool is repeatable" do
+    # This is what stands between `Oban.Lifeline` and a live tool call run twice (docs/design/test-suite/chaos.md): a rescued
+    # `Worker.Execute` job runs the `:execute` action again, whose claim takes over an `executing` row only
+    # when its lease has expired AND its effects snapshot says the tool may be repeated (idempotent, or
+    # not open-world). The tools that can run for tens of minutes (`shell`, `run`, `test`, `diagnostics`)
+    # are open-world and not idempotent, so a rescue of a live one cannot start it again; the ones that
+    # are repeated (`glob`, `read`, `grep`) take milliseconds. Pure: no database.
+    alias AshAgent.Effects.Effect
+    alias AshAgent.Invocation.Changes.Claim
+    alias AshAgent.Invocation.Target
+
+    defp expired_row(tool, attrs \\ %{}) do
+      {:ok, target} = Target.resolve("Harness.ToolCall.#{tool}")
+
+      struct(
+        Invocation,
+        Map.merge(
+          %{
+            mode: :live,
+            status: :executing,
+            lease_expires_at: DateTime.add(DateTime.utc_now(), -1, :second),
+            attempt_count: 1,
+            effects: Effect.to_map(target.effect)
+          },
+          attrs
+        )
+      )
+    end
+
+    test "idempotent reads and searches are taken over" do
+      for tool <- ~w(kit_glob kit_read kit_grep) do
+        assert Claim.claimable?(expired_row(tool), DateTime.utc_now()),
+               "#{tool}: an expired lease was not taken over"
+      end
+    end
+
+    test "the long tools are not: shell, run, test and diagnostics are never run again behind a live first call" do
+      for tool <- ~w(kit_shell kit_run kit_test kit_diagnostics) do
+        refute Claim.claimable?(expired_row(tool), DateTime.utc_now()),
+               "#{tool}: a row whose lease expired is now taken over; Lifeline's rescue of a live #{tool} call would run it twice " <>
+                 "(re-derive `rescue_after`, docs/design/test-suite/chaos.md)"
+      end
+    end
+
+    test "a row whose lease has not expired is taken over by nobody, repeatable or not" do
+      for tool <- ~w(kit_glob kit_shell) do
+        live =
+          expired_row(tool, %{lease_expires_at: DateTime.add(DateTime.utc_now(), 300, :second)})
+
+        refute Claim.claimable?(live, DateTime.utc_now()), "#{tool}: a live lease was taken over"
+      end
+    end
+  end
+
   defp cleanup(version_id, workspace_id) do
     id = Ecto.UUID.dump!(version_id)
 

@@ -1,13 +1,5 @@
 import Config
 
-config :harness, Oban,
-  engine: Oban.Engines.Basic,
-  notifier: Oban.Notifiers.Postgres,
-  queues: [default: 10],
-  lifeline: [rescue_after: {2, :hours}],
-  pruner: [max_age: {1, :day}],
-  repo: Harness.Repo
-
 # Mix tasks that operate on repositories (ash_postgres.create/migrate,
 # oban.install, ecto.rollback) resolve repos through this config. Without it
 # they silently no-op on a multi-repo-looking app — the 2026-11-14
@@ -110,7 +102,21 @@ config :harness, :oban,
     # A trigger's scheduler job is unique while `executing`, so one orphaned by a
     # hard BEAM stop (the bench's one-shot scripts end with System.halt/1) switches
     # that sweep off for every later BEAM on the database.
-    {Harness.Oban.SchedulerRescue, domains: [Harness.Domain]}
+    {Harness.Oban.SchedulerRescue, domains: [Harness.Domain]},
+    # A job a hard BEAM stop left `executing` is unique over its record (AshOban's workers are
+    # `unique: [period: :infinity, states: :incomplete]`), so the `:execute` sweep can never enqueue a
+    # tool call's job again and the run parks until its deadline (docs/design/test-suite/chaos.md).
+    # Lifeline puts such a job back to `available` (or `discarded` once its attempts are spent) when it
+    # has been `executing` for `rescue_after`. It judges by time alone, never by whether the job's
+    # process is alive, so `rescue_after` MUST exceed the longest legitimate job: 3600 s against a
+    # ceiling of 1810 s (a shell tool at the kit's 1800 s cap plus `timeout -k 10`) and a step lease of
+    # at most 1800 s. `ProdObanConfigTest` derives the ceiling from the tools and fails when this stops
+    # holding; the derivation and the residual risk are in docs/design/test-suite/chaos.md.
+    {Oban.Lifeline, rescue_after: {1, :hour}},
+    # `oban_jobs` takes about 6,000 rows a day from the four minutely sweeps alone. 7 days keeps a
+    # failed (`discarded`) job readable for a post-mortem; the censuses under scripts/ read `completed`
+    # sweep rows and need a draw's whole window, which is hours.
+    {Oban.Pruner, max_age: {7, :days}}
   ],
   queues: [
     default: 4,

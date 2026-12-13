@@ -42,6 +42,19 @@ defmodule Harness.Contracts.ObanEngineTest do
     def perform(_job), do: :ok
   end
 
+  defmodule LifelineWorker do
+    @moduledoc false
+    # Unique like every AshOban worker (`period: :infinity, states: :incomplete`), with the Execute trigger's
+    # `max_attempts(3)`.
+    use Oban.Worker,
+      queue: :default,
+      max_attempts: 3,
+      unique: [period: :infinity, states: :incomplete]
+
+    @impl Oban.Worker
+    def perform(_job), do: :ok
+  end
+
   setup_all do
     {:ok, _} = Application.ensure_all_started(:harness)
     :ok
@@ -135,5 +148,87 @@ defmodule Harness.Contracts.ObanEngineTest do
     assert second.conflict?
     assert second.id == first.id
     assert [_] = rows(token)
+  end
+
+  describe "Oban.Lifeline (a job orphaned by a BEAM kill)" do
+    # `Oban.Lifeline` is this one call on a timer: the engine's `rescue_jobs/3`, a single UPDATE that reads
+    # `state`, `attempted_at`, `attempt` and `max_attempts` of the row and nothing about any process. The
+    # queryable scopes it to this module's rows (the real plugin passes `Oban.Job`).
+    defp lifeline_rows(token),
+      do:
+        from(j in Oban.Job,
+          where:
+            j.worker == ^Oban.Worker.to_string(LifelineWorker) and
+              fragment("?->>'token' = ?", j.args, ^token)
+        )
+
+    defp orphan(token, attempt, executing_for_s) do
+      {:ok, job} =
+        Oban.Engine.insert_job(conf(:real), LifelineWorker.new(%{"token" => token}), [])
+
+      at = DateTime.add(DateTime.utc_now(), -executing_for_s, :second)
+
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
+        set: [state: "executing", attempt: attempt, attempted_at: at]
+      )
+
+      job
+    end
+
+    defp rescue!(token, rescue_after_s) do
+      {:ok, rescued} =
+        Oban.Engine.rescue_jobs(conf(:real), lifeline_rows(token),
+          rescue_after: :timer.seconds(rescue_after_s)
+        )
+
+      Enum.map(rescued, &{&1.id, &1.state})
+    end
+
+    defp state(id), do: Repo.one(from(j in Oban.Job, where: j.id == ^id, select: j.state))
+
+    setup %{token: token} do
+      on_exit(fn -> Repo.delete_all(lifeline_rows(token)) end)
+    end
+
+    test "an `executing` row older than rescue_after goes back to `available`, by its age alone",
+         %{token: token} do
+      job = orphan(token, 1, 3_700)
+
+      assert rescue!(token, 3_600) == [{job.id, "available"}]
+      assert state(job.id) == "available"
+    end
+
+    test "a row still inside the window is left alone", %{token: token} do
+      job = orphan(token, 1, 3_500)
+
+      assert rescue!(token, 3_600) == []
+      assert state(job.id) == "executing"
+    end
+
+    test "a row on its last attempt is `discarded`, not retried", %{token: token} do
+      job = orphan(token, 3, 7_200)
+
+      assert rescue!(token, 3_600) == [{job.id, "discarded"}]
+    end
+
+    test "an orphan blocks the unique re-insert; a discarded one stops blocking it", %{
+      token: token
+    } do
+      job = orphan(token, 3, 7_200)
+
+      assert {:ok, blocked} =
+               Oban.Engine.insert_job(conf(:real), LifelineWorker.new(%{"token" => token}), [])
+
+      assert blocked.conflict?
+      assert blocked.id == job.id
+
+      assert rescue!(token, 3_600) == [{job.id, "discarded"}]
+
+      assert {:ok, fresh} =
+               Oban.Engine.insert_job(conf(:real), LifelineWorker.new(%{"token" => token}), [])
+
+      refute fresh.conflict?
+      assert fresh.id != job.id
+    end
   end
 end

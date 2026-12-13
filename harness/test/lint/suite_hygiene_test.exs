@@ -418,15 +418,6 @@ defmodule Harness.Lint.SuiteHygieneTest do
 
   @root Path.expand("../..", __DIR__)
 
-  # Keys known to be inert today, each with why it is allowed to stay and what ends the allowance.
-  # The test below fails when an entry stops being inert (the entry is then dead weight and must go).
-  @known_inert %{
-    Oban =>
-      "config.exs sets queues/lifeline/pruner for a key nothing reads: Oban boots from `config :harness, :oban` " <>
-        "(application.ex). Finding of the hygiene lint, not yet decided: wire a pruner/lifeline into " <>
-        ":oban or delete the dead block."
-  }
-
   defp scan(source), do: SuiteScan.scan_test_source(source, "seeded.exs")
   defp rules(source), do: source |> scan() |> Enum.map(& &1.rule) |> Enum.uniq()
 
@@ -625,19 +616,15 @@ defmodule Harness.Lint.SuiteHygieneTest do
       assert MapSet.member?(reads, :oban),
              "the read scan did not see application.ex's `Application.get_env(:harness, :oban)`"
 
+      # No allowance list: the one inert key the lint ever found (`config :harness, Oban`, a dead
+      # lifeline/pruner block) is wired into `:oban`, so any inert key is a failure.
       inert = SuiteScan.inert_keys(keys, reads)
-      unexpected = Enum.reject(inert, fn {key, _} -> Map.has_key?(@known_inert, key) end)
 
-      assert unexpected == [],
+      assert inert == [],
              "config keys nothing in lib/ reads (an inert key looks like configuration and does nothing):\n" <>
-               Enum.map_join(unexpected, "\n", fn {key, {file, line}} ->
+               Enum.map_join(inert, "\n", fn {key, {file, line}} ->
                  "  #{inspect(key)} (#{file}:#{line})"
                end)
-
-      stale = for {key, _why} <- @known_inert, key not in Enum.map(inert, &elem(&1, 0)), do: key
-
-      assert stale == [],
-             "@known_inert lists keys that are no longer inert (read, or gone): remove them from the list: #{inspect(stale)}"
     end
   end
 
