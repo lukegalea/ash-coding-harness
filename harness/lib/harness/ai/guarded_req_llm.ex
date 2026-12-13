@@ -74,7 +74,7 @@ defmodule Harness.AI.GuardedReqLLM do
   # (claiming the step, rebuilding the conversation and holding the budget
   # happen between the claim and the first request). A retry needs at least
   # `@min_attempt_ms` left to start.
-  @lease_margin_ms 30_000
+  @lease_margin_ms Harness.Model.Stall.lease_margin_ms()
   @min_attempt_ms 5_000
 
   # A stream that stops making semantic progress dies at two minutes (when the

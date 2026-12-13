@@ -58,6 +58,31 @@ thinks for minutes at a time must never be cut while it is still producing. The
 longest silence a healthy call has is its prefill (about 45 s for 17k uncached
 tokens). Cloud models keep a 60 s limit on the whole attempt, up to three.
 
+## The stall limit is per model
+
+A single 60 s limit is right for one model and wrong for another, so the
+registry entry names it (`config/models.exs`) and `Harness.Model.Stall` turns
+the selection, the registry and the environment into one policy:
+
+- Cloud entries may carry `stall_limit_ms`, the whole-attempt limit, derived
+  from the model's own journal by `scripts/stall-limit.sh`:
+  `max(60 s, ceil10s(p99.9 of its completed call durations))`, so no more than
+  about 0.1% of its healthy calls outrun it. A model with fewer than 1,000
+  completed calls has no stable p99.9 and keeps 60 s (no field). If the journal
+  shows the model's calls being cut at its current limit (more than 0.1% of
+  first attempts) the p99.9 is censored and understated, so the longest call
+  seen to complete is used instead. A larger limit costs `limit - 60 s` more,
+  once per genuinely dead stream.
+- The local entry may carry `stall_idle_ms`, the inactivity limit, found by the
+  entry being local rather than by its key.
+- The cloud step lease follows from the limit: room for every attempt,
+  `(attempts + 1) * limit + 30 s`, never under 300 s.
+- `HARNESS_STREAM_STALL_MS` and `HARNESS_STEP_LEASE_MS` override both.
+
+Values derived on 2026-12-13: `deepseek-v41-flash` 13,074 completed calls, p99.9
+83.8 s, limit 90 s; `qwen38-27b` 2,089 calls with 42 cut at 60 s (censored),
+longest 137.5 s, limit 140 s; the four entries with no journal rows keep 60 s.
+
 ## An instrument defect found on the way
 
 `Telemetry.Writer.apply_usage` picks the row to finalize by caller and attempt

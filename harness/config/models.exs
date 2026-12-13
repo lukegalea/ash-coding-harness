@@ -13,6 +13,26 @@
 # `Harness.Model.Select`). Cloud use requires explicit approval
 # for bench and model-comparison runs on OpenRouter.
 #
+# `stall_limit_ms:` (optional, cloud entries): the whole-attempt limit after which
+# `Harness.AI.GuardedReqLLM` abandons a model call and asks again. Derived per model
+# from the journal, `scripts/stall-limit.sh`:
+#
+#   stall_limit_ms = max(60 s, ceil10s(p99.9 of the model's completed call durations))
+#
+# so no more than ~0.1% of the model's healthy calls outrun it. A model with fewer
+# than 1,000 completed calls has no stable p99.9 and keeps the 60 s default (no
+# field). If the journal shows the model's calls being cut at its current limit
+# (more than 0.1% of first attempts), its p99.9 is censored and understated; then
+# the longest call seen to complete is used instead (the calls that ran on the last
+# attempt are the only uncut sample of the tail). The cost of a larger limit is paid
+# by a genuinely dead stream: `limit - 60 s` more, once per stall. The step lease
+# follows from it (`Harness.Model.Stall.step_lease_ms/3`: room for every attempt).
+# `HARNESS_STREAM_STALL_MS` overrides any entry ("0" = no limit). Values, 2026-12-13:
+#   deepseek-v41-flash  13,074 calls, p99.9 83.8 s            -> 90 s
+#   qwen38-27b           2,089 calls, 42 cut at 60 s (censored), longest 137.5 s -> 140 s
+#   sonnet-5-5, qwen38-2400b, weak-qwen35-9b, weak-qwen35-122b: no journal rows -> 60 s
+# `stall_idle_ms:` (local entries): the inactivity limit the local model gets instead.
+#
 # The two OpenRouter entries (ids and list prices checked against OpenRouter's
 # public model list):
 #   * "sonnet-5-5": a frontier coding model. $2 in / $10 out / $0.10 cached per
@@ -30,7 +50,10 @@
     base_url_env: "HARNESS_LOCAL_URL",
     base_url_default: "http://localhost:8080/v1",
     api_key_env: "HARNESS_API_KEY",
-    api_key_default: "local"
+    api_key_default: "local",
+    # 8 minutes without a content, thinking or tool-call chunk: the longest healthy
+    # silence is a prefill, ~45 s for 17k uncached tokens, ~265 s for a cold 100k prompt.
+    stall_idle_ms: 480_000
   },
   "sonnet-5-5" => %{
     cloud?: true,
@@ -56,7 +79,8 @@
     llm_db: {:openrouter, "deepseek/deepseek-v4.1-flash-1017"},
     api_key_env: "OPENROUTER_API_KEY",
     provider_order: nil,
-    price: %{input: 0.02, cached_input: 0.001, output: 0.20}
+    price: %{input: 0.02, cached_input: 0.001, output: 0.20},
+    stall_limit_ms: 90_000
   },
   "qwen38-2400b" => %{
     cloud?: true,
@@ -92,7 +116,8 @@
     llm_db: {:openrouter, "qwen/qwen3.8-27b"},
     api_key_env: "OPENROUTER_API_KEY",
     provider_order: ["Near AI", "Chutes"],
-    price: %{input: 0.06, cached_input: 0.018, output: 1.35}
+    price: %{input: 0.06, cached_input: 0.018, output: 1.35},
+    stall_limit_ms: 140_000
   },
   "weak-qwen35-9b" => %{
     cloud?: true,
