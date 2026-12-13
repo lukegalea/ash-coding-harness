@@ -1,0 +1,931 @@
+[
+ {
+  "verb": "mix.codegen",
+  "params": {
+   "args": [
+    "ash.codegen",
+    "add_pinned_to_notes"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.codegen takes no \"args\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.ash.codegen",
+  "params": {
+   "args": "[\"add_note_key\", \"--yes\"]"
+  },
+  "pass": false,
+  "error": "run_contract: unknown verb \"mix.ash.codegen\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.test",
+  "params": {
+   "args": [
+    "test/harness/note_test.exs"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.test takes no \"args\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {},
+  "pass": false,
+  "error": "run_contract: mix.eval needs \"code\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.format",
+  "params": {
+   "paths": [
+    "lib/harness/note.ex",
+    "test/harness/note_test.exs"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.format's \"paths\": \"lib/harness/note.ex\": mix verbs run in the workspace's harness/ app",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "paths": [
+    "harness/mix.lock"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep needs \"pattern\"",
+  "count": 1
+ },
+ {
+  "verb": "git.log",
+  "params": {
+   "limit": 15
+  },
+  "pass": true,
+  "error": "run_contract: git.log takes no \"limit\"",
+  "count": 2
+ },
+ {
+  "verb": "noop",
+  "params": {
+   ".sh": ""
+  },
+  "pass": false,
+  "error": "run_contract: unknown verb \"noop\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.format",
+  "params": {
+   "check": true,
+   "paths": [
+    "lib/harness/note.ex",
+    "lib/harness/note_reply.ex",
+    "lib/harness/domain.ex",
+    "test/harness/note_reply_test.exs",
+    "priv/repo/migrations/20261211220634_note_replies.exs"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.format's \"paths\": \"lib/harness/note.ex\": mix verbs run in the workspace's harness/ app",
+  "count": 1
+ },
+ {
+  "verb": "git.status",
+  "params": {
+   "staged": false
+  },
+  "pass": false,
+  "error": "run_contract: git.status takes no \"staged\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "cmd": "rm -f harness/test/tmp_pool_single_conn_test.exs"
+  },
+  "pass": false,
+  "error": "run_contract: fs.ls takes no \"cmd\"",
+  "count": 1
+ },
+ {
+  "verb": "git.log",
+  "params": {
+   "limit": 8,
+   "path": "harness/lib/harness/bench/suite.ex"
+  },
+  "pass": true,
+  "error": "run_contract: git.log takes no \"limit\"",
+  "count": 1
+ },
+ {
+  "verb": "git.status",
+  "params": {
+   "paths": [
+    "harness/lib/harness/daemons/pool.ex",
+    "harness/test/harness/daemons/pool_test.exs"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: git.status takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "git.log",
+  "params": {
+   "limit": 8
+  },
+  "pass": true,
+  "error": "run_contract: git.log takes no \"limit\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "code": "require Ash.Query\nHarness.Execution.Step |> Ash.Query.new() …",
+   "env": "dev"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "git.log",
+  "params": {
+   "count": 15,
+   "path": "harness/lib/harness/bench/suite.ex"
+  },
+  "pass": true,
+  "error": "run_contract: git.log takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "path": "harness/lib/harness/bench",
+   "pattern": "*.ex"
+  },
+  "pass": false,
+  "error": "run_contract: fs.ls takes no \"pattern\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "paths": [
+    "harness"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "vendor/ash_agent/lib",
+   "pattern": "defmodule AshAgent.Loop.Guards"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.codegen",
+  "params": {
+   "args": [
+    "ash.codegen",
+    "add_note_pinned"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.codegen takes no \"args\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "path": "harness/priv/repo",
+   "timeout": 60,
+   "verb": "fs.ls"
+  },
+  "pass": false,
+  "error": "run_contract: fs.ls takes no \"timeout\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "harness/config"
+   ]
+  },
+  "pass": true,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "git.log",
+  "params": {
+   "args": [
+    "--oneline",
+    "-12",
+    "--",
+    "harness/test"
+   ],
+   "verb": "git.log"
+  },
+  "pass": false,
+  "error": "run_contract: git.log takes no \"args\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "code": "alias Harness.Note\nNote |> Ash.read!(actor: %{id: \"owner\", t…",
+   "env": "test"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "harness/priv/repo/migrations"
+   ]
+  },
+  "pass": true,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.codegen",
+  "params": {},
+  "pass": false,
+  "error": "run_contract: mix.codegen needs \"name\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.format",
+  "params": {
+   "paths": [
+    "harness/lib/harness/tools/test_report.ex",
+    "harness/test/harness/tools/test_report_test.exs"
+   ],
+   "write": true
+  },
+  "pass": false,
+  "error": "run_contract: mix.format takes no \"write\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.test",
+  "params": {
+   "env": {
+    "HARNESS_CLOUD_APPROVED": "openrouter",
+    "HARNESS_MODEL_KEY": "deepseek-v41-flash",
+    "OPENROUTER_API_KEY": "sk-test-not-real"
+   },
+   "target": "test/harness/model/registry_test.exs"
+  },
+  "pass": false,
+  "error": "run_contract: mix.test takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "."
+   ]
+  },
+  "pass": true,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "git.status",
+  "params": {
+   "paths": [
+    "harness/lib/harness/action/catalog.ex"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: git.status takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "git.diff",
+  "params": {
+   "mode": "stat"
+  },
+  "pass": false,
+  "error": "run_contract: git.diff takes no \"mode\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "code": "alias Harness.Note\nrun_id = Ash.UUID.generate()\nnote = Ash.c…",
+   "env": "test"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "vendor"
+   ]
+  },
+  "pass": true,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.migrate",
+  "params": {
+   "env": "test",
+   "paths": [
+    "harness"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.migrate takes no \"paths\"",
+  "count": 2
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "harness/lib/harness"
+   ]
+  },
+  "pass": true,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.compile",
+  "params": {
+   "env": "test"
+  },
+  "pass": false,
+  "error": "run_contract: unknown verb \"mix.compile\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "glob": "*.ex",
+   "path": "harness/lib",
+   "pattern": "Harness.Note"
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"glob\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.codegen",
+  "params": {
+   "paths": [
+    "harness"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.codegen takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/priv/repo/migrations",
+   "pattern": "notes"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "after_context": 70,
+   "line_numbers": true,
+   "paths": [
+    "harness/deps/ash_postgres/lib/data_layer.ex"
+   ],
+   "pattern": "@custom_indexes = %Spark",
+   "recursive": false
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep's \"after_context\" must be an integer between 1 and 50 (got 70)",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "after_context": 40,
+   "before_context": 40,
+   "line_numbers": true,
+   "paths": [
+    "harness/deps/ash_postgres/lib/data_layer.ex"
+   ],
+   "pattern": "Ecto.ConstraintError.exception",
+   "recursive": false
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"before_context\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "after_context": 120,
+   "line_numbers": true,
+   "paths": [
+    "harness/deps/ash_postgres/lib/custom_index.ex"
+   ],
+   "pattern": "^defmodule",
+   "recursive": false
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep's \"after_context\" must be an integer between 1 and 50 (got 120)",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "after_context": 35,
+   "before_context": 0,
+   "line_numbers": true,
+   "paths": [
+    "harness/deps/ash_postgres/lib/data_layer.ex"
+   ],
+   "pattern": "on_conflict =",
+   "recursive": false
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"before_context\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "after_context": 60,
+   "line_numbers": true,
+   "paths": [
+    "harness/test/harness/memory/search_test.exs"
+   ],
+   "pattern": "defmodule",
+   "recursive": false
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep's \"after_context\" must be an integer between 1 and 50 (got 60)",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "file": "tmp_gen_migration.exs"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"file\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "limit": 5,
+   "paths": [
+    "harness/deps/ash/lib"
+   ],
+   "pattern": "def to_ash_error"
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"limit\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "pattern": "field_policies.ex"
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep needs \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.rm",
+  "params": {
+   "path": "harness/probe_aggregates.exs"
+  },
+  "pass": false,
+  "error": "run_contract: fs.rm takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/deps/ash/lib",
+   "pattern": "defmacro (count|sum|avg|max|min)"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "harness/deps/ash"
+   ]
+  },
+  "pass": true,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "expr": "rows = [\n  %{\"tool\" => \"apply_edit\", \"args\" => Jason.encode!…"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"expr\"",
+  "count": 1
+ },
+ {
+  "verb": "git.status",
+  "params": {
+   "paths": [
+    "harness"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: git.status takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "env": "test",
+   "path": "harness/tmp_verify_coder_prompts.exs"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "expr": "wrapped_zero = Jason.encode!(%{\"value\" => Jason.encode!(%{\"o…"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"expr\"",
+  "count": 1
+ },
+ {
+  "verb": "git.status",
+  "params": {
+   "paths": [
+    "harness/lib/harness/bench/suite.ex",
+    "harness/test/harness/bench/suite_test.exs"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: git.status takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "expr": "pid = spawn(fn -> Harness.Intent.Record.from_tool_call(%{\"to…"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"expr\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/deps/ash/lib/ash/policy/authorizer.ex",
+   "pattern": "actor"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/deps/ash/lib/ash/resource/dsl/relationships",
+   "pattern": "define_foreign_key"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/deps/ash_postgres/lib/ash_postgres/dsl/postgres.ex",
+   "pattern": "unique"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "glob": "ash.ex",
+   "path": "harness/deps/ash/lib",
+   "pattern": "def all\\("
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"glob\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "code": "IO.inspect(Enum.sort(Ash.__info__(:functions) |> Enum.filter…",
+   "env": "test"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "line_numbers": true,
+   "path": [
+    "harness/deps/ash/lib/ash/query/query.ex"
+   ],
+   "pattern": "defmacro filter|def for_read|defmacro for_read"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.ash.codegen",
+  "params": {},
+  "pass": false,
+  "error": "run_contract: unknown verb \"mix.ash.codegen\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.codegen",
+  "params": {
+   "resource": "note_quota"
+  },
+  "pass": false,
+  "error": "run_contract: mix.codegen takes no \"resource\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "glob": "*.ex",
+   "path": "harness/deps/ash/lib",
+   "pattern": "define_foreign_key"
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"glob\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/deps/ash/lib",
+   "paths": [
+    "harness/deps/ash/lib"
+   ],
+   "pattern": "define_foreign_key",
+   "recursive": true
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "line_numbers": true,
+   "paths": [
+    "harness/deps/ash/lib"
+   ],
+   "pattern": "relationships",
+   "recursive": false
+  },
+  "pass": false,
+  "error": "run_contract: fs.ls takes no \"line_numbers\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.test",
+  "params": {
+   "paths": [
+    "harness/test/harness/note_reply_test.exs"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.test takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.test",
+  "params": {
+   "path": "test/harness/tools/zz_setup_fixture_test.exs"
+  },
+  "pass": false,
+  "error": "run_contract: mix.test takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "env": "test",
+   "expr": "warn = \"\\n    warning: unused variable \\\"x\\\"\\n    │\\n 12 │  …"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "test/harness/tools/test_report_test.exs",
+   "pattern": "create/1"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "test/harness/tools/test_report_test.exs",
+   "pattern": "x = 1"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "harness/_build/test/lib/harness/ebin"
+   ]
+  },
+  "pass": true,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/lib/harness/bench/suite.ex",
+   "pattern": "@header"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "code": "out = \"     warning: variable \\\"x\\\" is unused\\n     │\\n  73 …",
+   "cwd": "harness"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"cwd\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.test",
+  "params": {
+   "paths": [
+    "harness/test/harness/intent/intent_record_test.exs"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.test takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "expr": "pid = spawn(fn -> Harness.Intent.Record.build(%{run_id: \"pro…"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"expr\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "harness/lib/harness",
+    "harness/test/harness"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.codegen",
+  "params": {
+   "paths": [
+    "harness/lib/harness/note.ex"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.codegen takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/deps/ash/lib/ash/resource",
+   "pattern": "def check|defoptions|:and|count\\b"
+  },
+  "pass": true,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.grep",
+  "params": {
+   "path": "harness/mix.lock"
+  },
+  "pass": false,
+  "error": "run_contract: fs.grep takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "code": "dashed = Ecto.UUID.generate()\nrun_id = Ecto.UUID.dump!(dashe…",
+   "env": "test"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ },
+ {
+  "verb": "git.log",
+  "params": {
+   "path": "harness/lib/harness/bench/suite.ex"
+  },
+  "pass": true,
+  "error": "run_contract: git.log takes no \"path\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "file": "scratch/probe.exs"
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"file\"",
+  "count": 1
+ },
+ {
+  "verb": "fs.ls",
+  "params": {
+   "paths": [
+    "harness/scratch",
+    "harness/test/scratch"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: fs.ls takes no \"paths\"",
+  "count": 1
+ },
+ {
+  "verb": "mix.eval",
+  "params": {
+   "code": "path = \"/nonexistent/harness-worktree-#{:erlang.unique_integ…",
+   "env": "test",
+   "paths": [
+    "harness"
+   ]
+  },
+  "pass": false,
+  "error": "run_contract: mix.eval takes no \"env\"",
+  "count": 1
+ }
+]

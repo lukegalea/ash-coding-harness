@@ -25,3 +25,4 @@ Designs that have a built mechanism, with the evidence that decided it.
 | [2026-12-11-intent-record](2026-12-11-intent-record.md) | one journal unit for every resolver and discretion fallback | built (S1); standing left-shift ratio |
 | [2026-12-11-command-catalog](2026-12-11-command-catalog.md) | shell takes raw strings through a post-hoc fence | built; default on after the confirming draw |
 | [infrastructure-fixes](infrastructure-fixes.md) | stalled model streams, a tamper check that read a vendor `.gitignore` as hiding, invisible `setup_all` failures | fixed; measurements in the doc |
+| [bench-v3-and-instruments](bench-v3-and-instruments.md) | one draw on eleven tickets is one ticket per effect | built: 25 tickets, repeat-draw pooling, a weak-model tier, call-level instruments |

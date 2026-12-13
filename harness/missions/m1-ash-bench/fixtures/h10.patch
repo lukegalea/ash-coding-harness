@@ -1,0 +1,144 @@
+diff --git c/harness/lib/harness/induction/success_patterns.ex i/harness/lib/harness/induction/success_patterns.ex
+index c6aec8e..7f5c61e 100644
+--- c/harness/lib/harness/induction/success_patterns.ex
++++ i/harness/lib/harness/induction/success_patterns.ex
+@@ -159,11 +159,9 @@ defmodule Harness.Induction.SuccessPatterns do
+   end
+ 
+   # The typical edit/mechanism distribution: proportions over the cluster's
+-  # EVERY apply_edit call — the decided tags (`text`, `symbol`, ...), plus
+-  # `rejected` (the route declined or the call errored). That denominator is
+-  # what keeps the templates comparable to the live router bands (text
+-  # 74-82%, symbol ~7% are shares of ALL calls). Proportions are rounded to
+-  # three decimals; `mechanism_calls` keeps the count they came from.
++  # DECIDED apply_edit routes (the journaled mechanism tag; a rejected route
++  # decided nothing and carries no tag). Proportions are rounded to three
++  # decimals; `mechanism_calls` keeps the count they came from.
+   defp mechanism_distribution(cluster) do
+     counts =
+       cluster
+diff --git c/harness/lib/harness/induction/success_patterns/facts.ex i/harness/lib/harness/induction/success_patterns/facts.ex
+index 78d837f..72c9357 100644
+--- c/harness/lib/harness/induction/success_patterns/facts.ex
++++ i/harness/lib/harness/induction/success_patterns/facts.ex
+@@ -16,53 +16,27 @@ defmodule Harness.Induction.SuccessPatterns.Facts do
+ 
+   @type facts :: %{mechanisms: %{String.t() => non_neg_integer()}, files: [String.t()]}
+ 
+-  @doc """
+-  The apply_edit facts of one run's journaled tool_calls rows. The
+-  mechanism counts cover EVERY apply_edit call: an ok route's tag counts
+-  under the mechanism (`text`, `symbol`, ...); a call the route rejected or
+-  that errored (the contract violations that come back as tool errors —
+-  ds100: 10 of 54 calls, 19%) counts as `rejected`, as does an
+-  `apply_edit_route:` discretion fallback (the model re-decided). That
+-  denominator is what makes the templates' distributions comparable to the
+-  live router bands (text 74-82%, symbol ~7% are shares of ALL calls, not
+-  of the decided ones). Files: the paths the OK routes edited.
+-  """
++  @doc "The apply_edit facts of one run's journaled tool_calls rows."
+   @spec of([map()]) :: facts()
+   def of(rows) when is_list(rows) do
+-    records =
+-      rows
+-      |> Enum.map(&Record.from_tool_call/1)
+-      |> Enum.reject(&is_nil/1)
++    rows
++    |> Enum.map(&Record.from_tool_call/1)
++    |> Enum.reject(&is_nil/1)
++    |> Enum.filter(&(&1.decision_point == "apply_edit.route" and &1.outcome == :ok))
++    |> Enum.reduce(%{mechanisms: %{}, files: []}, fn r, acc ->
++      acc =
++        if is_binary(r.mechanism) and r.mechanism != "" do
++          Map.update!(acc, :mechanisms, fn m -> Map.update(m, r.mechanism, 1, &(&1 + 1)) end)
++        else
++          acc
++        end
+ 
+-    mechanisms =
+-      records
+-      |> Enum.map(&mechanism_tag/1)
+-      |> Enum.reject(&is_nil/1)
+-      |> Enum.frequencies()
+-
+-    files =
+-      records
+-      |> Enum.filter(&(&1.decision_point == "apply_edit.route" and &1.outcome == :ok))
+-      |> Enum.map(& &1.subject)
+-      |> Enum.filter(&is_binary/1)
+-      |> Enum.reject(&(&1 == ""))
+-      |> Enum.uniq()
+-
+-    %{mechanisms: mechanisms, files: files}
++      if is_binary(r.subject) and r.subject != "" do
++        Map.update!(acc, :files, fn f -> if r.subject in f, do: f, else: [r.subject | f] end)
++      else
++        acc
++      end
++    end)
++    |> Map.update!(:files, &Enum.reverse/1)
+   end
+-
+-  # The denominator is every apply_edit call: a decided route's tag, an ok
+-  # route without a tag (`unset`), and a call the route declined or that
+-  # errored (`rejected` — the contract violations that come back as tool
+-  # errors, and the `apply_edit_route:` fallbacks the model re-decided).
+-  defp mechanism_tag(%Record{decision_point: "apply_edit.route", outcome: :ok, mechanism: m}) do
+-    if is_binary(m) and m != "", do: m, else: "unset"
+-  end
+-
+-  defp mechanism_tag(%Record{decision_point: point, mechanism: nil})
+-       when point in ["apply_edit.route", "discretion.fallback"] do
+-    "rejected"
+-  end
+-
+-  defp mechanism_tag(_record), do: nil
+ end
+diff --git i/harness/test/harness/induction/success_patterns_test.exs w/harness/test/harness/induction/success_patterns_test.exs
+index d7c4093..51ea6c4 100644
+--- i/harness/test/harness/induction/success_patterns_test.exs
++++ w/harness/test/harness/induction/success_patterns_test.exs
+@@ -264,43 +264,6 @@ defmodule Harness.Induction.SuccessPatternsTest do
+   # ------------------------------------------------------------------
+ 
+   describe "Facts.of/1" do
+-    test "projects apply_edit routes: mechanisms and touched files" do
+-      rows = [
+-        %{
+-          "tool" => "apply_edit",
+-          "args" => %{"path" => "harness/lib/harness/note.ex"},
+-          "result" => %{"ok" => true, "result" => %{"mechanism" => "text"}}
+-        },
+-        %{
+-          "tool" => "apply_edit",
+-          "args" => %{"path" => "harness/priv/repo/migrations/x.exs"},
+-          "result" => %{"ok" => true, "result" => %{"mechanism" => "symbol"}}
+-        },
+-        # a route rejection fell to the model (discretion fallback)
+-        %{
+-          "tool" => "apply_edit",
+-          "args" => %{"path" => "harness/lib/harness/note.ex"},
+-          "result" => %{"ok" => false, "error" => "apply_edit_route: no selector matched"}
+-        },
+-        # a contract violation came back as a plain tool error
+-        %{
+-          "tool" => "apply_edit",
+-          "args" => %{"path" => "harness/lib/harness/note.ex"},
+-          "result" => %{"ok" => false, "error" => "stale digest"}
+-        },
+-        # other tools are not edit decisions
+-        %{"tool" => "kit_grep", "args" => %{}, "result" => %{"ok" => true}}
+-      ]
+-
+-      facts = Facts.of(rows)
+-
+-      assert facts.mechanisms == %{"text" => 1, "symbol" => 1, "rejected" => 2}
+-      assert facts.files == ["harness/lib/harness/note.ex", "harness/priv/repo/migrations/x.exs"]
+-
+-      assert SuccessPatterns.goal_shape(%{check_kind: :script, files: facts.files}) ==
+-               "script:lib+migration"
+-    end
+-
+     test "empty journal -> empty facts, goal shape 'none'" do
+       assert Facts.of([]) == %{mechanisms: %{}, files: []}
+       assert SuccessPatterns.goal_shape(%{check_kind: :suite, files: []}) == "suite:none"
