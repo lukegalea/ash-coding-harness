@@ -1,11 +1,13 @@
 defmodule Harness.Edit.RouteReplayTest do
   @moduledoc """
-  The real failing `apply_edit` calls of the 12-10..12 journals (the 50 route-level rejections of 558 calls) replayed through the router.
+  Masked recordings of 50 failing `apply_edit` calls (route-level rejections) replayed through the router.
 
   `test/fixtures/apply_edit_replay.json` holds each call's arguments as the
   router sees them after the action's cast (strings trimmed, an empty
   `new_text` kept, nils dropped; file contents capped at 140 chars — the
-  router never reads them) and the outcome the contract calls for:
+  router never reads them) and the outcome the contract calls for. The
+  recordings are masked: identifiers and text are replaced by neutral
+  tokens, while the shape, the error class and the order are kept:
 
     * the model asked to delete (`new_text` empty) — it must route, not be
       rejected (the cast used to turn "" into nil);
