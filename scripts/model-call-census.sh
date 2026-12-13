@@ -9,9 +9,7 @@
 #   scripts/model-call-census.sh dump                 # model_calls joined to runs and chat spans -> JSONL on stdout
 #   scripts/model-call-census.sh run [dump.jsonl] [--limit-ms N]   # dump (or read dump.jsonl) and print the census
 #
-# On the gate host:
-#   scp scripts/model-call-census.sh scripts/model_call_census.py user@gate-host:/tmp/ \
-#     && ssh user@gate-host 'bash /tmp/model-call-census.sh run'
+# On the journal host:
 #
 # PSQL overrides the psql invocation (default: the dev postgres container).
 set -euo pipefail

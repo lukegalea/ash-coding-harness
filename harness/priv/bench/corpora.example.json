@@ -1,0 +1,11 @@
+{
+  "corpora": [
+    {"id": "example-base", "draw": "A", "arm": "harness-shell", "host": "gate", "agent_key": "coder-bench-wall",
+     "lo": 1000000000, "hi": 1000000999, "edit": "apply_edit", "exec": "shell", "model": "example-model"},
+    {"id": "example-test", "draw": "A", "arm": "harness", "host": "gate", "agent_key": "coder-bench-wall",
+     "lo": 1000001000, "hi": 1000001999, "edit": "apply_edit", "exec": "catalog", "model": "example-model"}
+  ],
+  "pairs": [["draw A: shell vs catalog", "example-base", "example-test"]],
+  "pooled": [["draw A pooled", ["example-base"], ["example-test"]]],
+  "noise_sets": [["same-interface arms", "edit", ["example-base", "example-test"]]]
+}

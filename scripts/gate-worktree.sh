@@ -10,11 +10,11 @@
 set -uo pipefail
 REF="$1"; CODEGEN="${2:-}"
 # One gate at a time per host (memory): later gates queue here.
-exec 9>/workspace/.jobs/gate.lock; flock 9; date -u +"GATE_LOCK_ACQUIRED %FT%TZ"
+mkdir -p /tmp/gate-state; exec 9>/tmp/gate-state/gate.lock; flock 9; date -u +"GATE_LOCK_ACQUIRED %FT%TZ"
 cd /workspace
 SAFE=$(printf '%s' "$REF" | tr -c 'a-zA-Z0-9' '_' | cut -c1-40)
 WT=/workspace/.worktrees/gate-$SAFE
-OUT=/workspace/.jobs/gate-$SAFE
+OUT=/tmp/gate-state/gate-$SAFE
 TESTDB=harness_test_g_$(printf '%s' "$SAFE" | tr 'A-Z' 'a-z')
 rm -rf "$OUT"; mkdir -p "$OUT"
 git worktree remove --force "$WT" 2>/dev/null; rm -rf "$WT"; git worktree prune

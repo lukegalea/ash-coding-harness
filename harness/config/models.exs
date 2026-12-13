@@ -71,14 +71,13 @@
   # Chosen from OpenRouter's live model list and per-model endpoint list on
   # 2026-12-12 (a read-only GET, no key). The bench needs a model that does
   # NOT solve ~93% of the 25 tickets, in the local model's family. All three
-  # pin the serving providers (allow_fallbacks false, as the 12-01 flake
+  # pin the serving providers (allow_fallbacks false, as an earlier flake
   # showed default routing needs). `price:` is the DEARER of the pinned
   # providers, so the cost guard is an upper bound; llm_db may lag these ids.
   #
-  #   * "qwen38-27b": Qwen3.8 27B, the local model's family and size (the
-  #     local model is a fine-tune of it). Pinned to Near AI (fp8, 262k
+  #   * "qwen38-27b": Qwen3.8 27B, the local model's family and size . Pinned to Near AI (fp8, 262k
   #     context, $0.04 in / $1.35 out / $0.018 cached, prompt cache works) and
-  #     Chutes (fp8, $0.06 / $1.25 / $0.016), NOT the 12-01 pin
+  #     Chutes (fp8, $0.06 / $1.25 / $0.016), NOT the earlier pin
   #     "Alibaba,DeepInfra" ($0.43 / $0.15 in, $2.55 / $1.9 out: 3-10 times
   #     the price for the same weights). Tool calling confirmed on both.
   #   * "weak-qwen35-9b": Qwen3.5 9B, the floor (one size class below),

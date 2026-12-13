@@ -4,7 +4,7 @@
   "params": {
    "args": [
     "ash.codegen",
-    "add_pinned_to_notes"
+    "w418"
    ]
   },
   "pass": false,
@@ -14,7 +14,7 @@
  {
   "verb": "mix.ash.codegen",
   "params": {
-   "args": "[\"add_note_key\", \"--yes\"]"
+   "args": "[\"w419\", \"--w420\"]"
   },
   "pass": false,
   "error": "run_contract: unknown verb \"mix.ash.codegen\"",
@@ -24,7 +24,7 @@
   "verb": "mix.test",
   "params": {
    "args": [
-    "test/harness/note_test.exs"
+    "test/harness/w108.exs"
    ]
   },
   "pass": false,
@@ -42,8 +42,8 @@
   "verb": "mix.format",
   "params": {
    "paths": [
-    "lib/harness/note.ex",
-    "test/harness/note_test.exs"
+    "lib/harness/w9.ex",
+    "test/harness/w108.exs"
    ]
   },
   "pass": false,
@@ -84,11 +84,11 @@
   "params": {
    "check": true,
    "paths": [
-    "lib/harness/note.ex",
-    "lib/harness/note_reply.ex",
-    "lib/harness/domain.ex",
-    "test/harness/note_reply_test.exs",
-    "priv/repo/migrations/20261211220634_note_replies.exs"
+    "lib/harness/w9.ex",
+    "lib/harness/w421.ex",
+    "lib/harness/w76.ex",
+    "test/harness/w381.exs",
+    "priv/w139/w18/20261211220634w422.exs"
    ]
   },
   "pass": false,
@@ -117,7 +117,7 @@
   "verb": "git.log",
   "params": {
    "limit": 8,
-   "path": "harness/lib/harness/bench/suite.ex"
+   "path": "harness/lib/harness/w184/w185.ex"
   },
   "pass": true,
   "error": "run_contract: git.log takes no \"limit\"",
@@ -127,8 +127,8 @@
   "verb": "git.status",
   "params": {
    "paths": [
-    "harness/lib/harness/daemons/pool.ex",
-    "harness/test/harness/daemons/pool_test.exs"
+    "harness/lib/harness/w159/w163.ex",
+    "harness/test/harness/w159/w160.exs"
    ]
   },
   "pass": false,
@@ -147,7 +147,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "code": "require Ash.Query\nHarness.Execution.Step |> Ash.Query.new() …",
+   "code": "w423 w61.w62\nw41.w424.w425 |> w61.w62.w25() …",
    "env": "dev"
   },
   "pass": false,
@@ -158,7 +158,7 @@
   "verb": "git.log",
   "params": {
    "count": 15,
-   "path": "harness/lib/harness/bench/suite.ex"
+   "path": "harness/lib/harness/w184/w185.ex"
   },
   "pass": true,
   "error": "run_contract: git.log takes no \"path\"",
@@ -167,7 +167,7 @@
  {
   "verb": "fs.ls",
   "params": {
-   "path": "harness/lib/harness/bench",
+   "path": "harness/lib/harness/w184",
    "pattern": "*.ex"
   },
   "pass": false,
@@ -188,8 +188,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "vendor/ash_agent/lib",
-   "pattern": "defmodule AshAgent.Loop.Guards"
+   "path": "w426/w427/lib",
+   "pattern": "defmodule w428.w429.w430"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -200,7 +200,7 @@
   "params": {
    "args": [
     "ash.codegen",
-    "add_note_pinned"
+    "w431"
    ]
   },
   "pass": false,
@@ -210,7 +210,7 @@
  {
   "verb": "fs.ls",
   "params": {
-   "path": "harness/priv/repo",
+   "path": "harness/priv/w139",
    "timeout": 60,
    "verb": "fs.ls"
   },
@@ -233,7 +233,7 @@
   "verb": "git.log",
   "params": {
    "args": [
-    "--oneline",
+    "--w432",
     "-12",
     "--",
     "harness/test"
@@ -247,7 +247,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "code": "alias Harness.Note\nNote |> Ash.read!(actor: %{id: \"owner\", t…",
+   "code": "w433 w41.w68\nw68 |> w61.w129!(w103: %{w66: \"w126\", w183…",
    "env": "test"
   },
   "pass": false,
@@ -258,7 +258,7 @@
   "verb": "fs.ls",
   "params": {
    "paths": [
-    "harness/priv/repo/migrations"
+    "harness/priv/w139/w18"
    ]
   },
   "pass": true,
@@ -276,8 +276,8 @@
   "verb": "mix.format",
   "params": {
    "paths": [
-    "harness/lib/harness/tools/test_report.ex",
-    "harness/test/harness/tools/test_report_test.exs"
+    "harness/lib/harness/w434/w435.ex",
+    "harness/test/harness/w434/w436.exs"
    ],
    "write": true
   },
@@ -314,7 +314,7 @@
   "verb": "git.status",
   "params": {
    "paths": [
-    "harness/lib/harness/action/catalog.ex"
+    "harness/lib/harness/w128/w437.ex"
    ]
   },
   "pass": false,
@@ -333,7 +333,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "code": "alias Harness.Note\nrun_id = Ash.UUID.generate()\nnote = Ash.c…",
+   "code": "w433 w41.w68\nw88 = w61.w258.w438()\nw9 = w61.w439…",
    "env": "test"
   },
   "pass": false,
@@ -344,7 +344,7 @@
   "verb": "fs.ls",
   "params": {
    "paths": [
-    "vendor"
+    "w426"
    ]
   },
   "pass": true,
@@ -388,7 +388,7 @@
   "params": {
    "glob": "*.ex",
    "path": "harness/lib",
-   "pattern": "Harness.Note"
+   "pattern": "w41.w68"
   },
   "pass": false,
   "error": "run_contract: fs.grep takes no \"glob\"",
@@ -408,8 +408,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "harness/priv/repo/migrations",
-   "pattern": "notes"
+   "path": "harness/priv/w139/w18",
+   "pattern": "w86"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -421,9 +421,9 @@
    "after_context": 70,
    "line_numbers": true,
    "paths": [
-    "harness/deps/ash_postgres/lib/data_layer.ex"
+    "harness/deps/w440/lib/w441.ex"
    ],
-   "pattern": "@custom_indexes = %Spark",
+   "pattern": "@w442 = %w443",
    "recursive": false
   },
   "pass": false,
@@ -437,9 +437,9 @@
    "before_context": 40,
    "line_numbers": true,
    "paths": [
-    "harness/deps/ash_postgres/lib/data_layer.ex"
+    "harness/deps/w440/lib/w441.ex"
    ],
-   "pattern": "Ecto.ConstraintError.exception",
+   "pattern": "w257.w444.w445",
    "recursive": false
   },
   "pass": false,
@@ -452,7 +452,7 @@
    "after_context": 120,
    "line_numbers": true,
    "paths": [
-    "harness/deps/ash_postgres/lib/custom_index.ex"
+    "harness/deps/w440/lib/w446.ex"
    ],
    "pattern": "^defmodule",
    "recursive": false
@@ -468,9 +468,9 @@
    "before_context": 0,
    "line_numbers": true,
    "paths": [
-    "harness/deps/ash_postgres/lib/data_layer.ex"
+    "harness/deps/w440/lib/w441.ex"
    ],
-   "pattern": "on_conflict =",
+   "pattern": "w447 =",
    "recursive": false
   },
   "pass": false,
@@ -483,7 +483,7 @@
    "after_context": 60,
    "line_numbers": true,
    "paths": [
-    "harness/test/harness/memory/search_test.exs"
+    "harness/test/harness/w401/w448.exs"
    ],
    "pattern": "defmodule",
    "recursive": false
@@ -495,7 +495,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "file": "tmp_gen_migration.exs"
+   "file": "w449.exs"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"file\"",
@@ -508,7 +508,7 @@
    "paths": [
     "harness/deps/ash/lib"
    ],
-   "pattern": "def to_ash_error"
+   "pattern": "def w450"
   },
   "pass": false,
   "error": "run_contract: fs.grep takes no \"limit\"",
@@ -517,7 +517,7 @@
  {
   "verb": "fs.grep",
   "params": {
-   "pattern": "field_policies.ex"
+   "pattern": "w451.ex"
   },
   "pass": false,
   "error": "run_contract: fs.grep needs \"paths\"",
@@ -526,7 +526,7 @@
  {
   "verb": "fs.rm",
   "params": {
-   "path": "harness/probe_aggregates.exs"
+   "path": "harness/w452.exs"
   },
   "pass": false,
   "error": "run_contract: fs.rm takes no \"path\"",
@@ -536,7 +536,7 @@
   "verb": "fs.grep",
   "params": {
    "path": "harness/deps/ash/lib",
-   "pattern": "defmacro (count|sum|avg|max|min)"
+   "pattern": "w453 (w454|w455|w456|w457|w458)"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -556,7 +556,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "expr": "rows = [\n  %{\"tool\" => \"apply_edit\", \"args\" => Jason.encode!…"
+   "expr": "w384 = [\n  %{\"w459\" => \"w460\", \"args\" => w461.w462!…"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"expr\"",
@@ -577,7 +577,7 @@
   "verb": "mix.eval",
   "params": {
    "env": "test",
-   "path": "harness/tmp_verify_coder_prompts.exs"
+   "path": "harness/w463.exs"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"env\"",
@@ -586,7 +586,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "expr": "wrapped_zero = Jason.encode!(%{\"value\" => Jason.encode!(%{\"o…"
+   "expr": "w464 = w461.w462!(%{\"value\" => w461.w462!(%{\"w131…"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"expr\"",
@@ -596,8 +596,8 @@
   "verb": "git.status",
   "params": {
    "paths": [
-    "harness/lib/harness/bench/suite.ex",
-    "harness/test/harness/bench/suite_test.exs"
+    "harness/lib/harness/w184/w185.ex",
+    "harness/test/harness/w184/w465.exs"
    ]
   },
   "pass": false,
@@ -607,7 +607,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "expr": "pid = spawn(fn -> Harness.Intent.Record.from_tool_call(%{\"to…"
+   "expr": "w148 = w466(fn -> w41.w467.w111.w468(%{\"w19…"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"expr\"",
@@ -616,8 +616,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "harness/deps/ash/lib/ash/policy/authorizer.ex",
-   "pattern": "actor"
+   "path": "harness/deps/ash/lib/ash/w120/w469.ex",
+   "pattern": "w103"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -626,8 +626,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "harness/deps/ash/lib/ash/resource/dsl/relationships",
-   "pattern": "define_foreign_key"
+   "path": "harness/deps/ash/lib/ash/w65/w470/w471",
+   "pattern": "w472"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -636,8 +636,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "harness/deps/ash_postgres/lib/ash_postgres/dsl/postgres.ex",
-   "pattern": "unique"
+   "path": "harness/deps/w440/lib/w440/w470/w137.ex",
+   "pattern": "w292"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -648,7 +648,7 @@
   "params": {
    "glob": "ash.ex",
    "path": "harness/deps/ash/lib",
-   "pattern": "def all\\("
+   "pattern": "def w366\\("
   },
   "pass": false,
   "error": "run_contract: fs.grep takes no \"glob\"",
@@ -657,7 +657,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "code": "IO.inspect(Enum.sort(Ash.__info__(:functions) |> Enum.filter…",
+   "code": "w473.w213(w106.w369(w61.w474(:w475) |> w106.w63…",
    "env": "test"
   },
   "pass": false,
@@ -669,9 +669,9 @@
   "params": {
    "line_numbers": true,
    "path": [
-    "harness/deps/ash/lib/ash/query/query.ex"
+    "harness/deps/ash/lib/ash/w55/w55.ex"
    ],
-   "pattern": "defmacro filter|def for_read|defmacro for_read"
+   "pattern": "w453 w63|def w476|w453 w476"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -698,7 +698,7 @@
   "params": {
    "glob": "*.ex",
    "path": "harness/deps/ash/lib",
-   "pattern": "define_foreign_key"
+   "pattern": "w472"
   },
   "pass": false,
   "error": "run_contract: fs.grep takes no \"glob\"",
@@ -711,7 +711,7 @@
    "paths": [
     "harness/deps/ash/lib"
    ],
-   "pattern": "define_foreign_key",
+   "pattern": "w472",
    "recursive": true
   },
   "pass": false,
@@ -725,7 +725,7 @@
    "paths": [
     "harness/deps/ash/lib"
    ],
-   "pattern": "relationships",
+   "pattern": "w471",
    "recursive": false
   },
   "pass": false,
@@ -736,7 +736,7 @@
   "verb": "mix.test",
   "params": {
    "paths": [
-    "harness/test/harness/note_reply_test.exs"
+    "harness/test/harness/w381.exs"
    ]
   },
   "pass": false,
@@ -746,7 +746,7 @@
  {
   "verb": "mix.test",
   "params": {
-   "path": "test/harness/tools/zz_setup_fixture_test.exs"
+   "path": "test/harness/w434/w477.exs"
   },
   "pass": false,
   "error": "run_contract: mix.test takes no \"path\"",
@@ -756,7 +756,7 @@
   "verb": "mix.eval",
   "params": {
    "env": "test",
-   "expr": "warn = \"\\n    warning: unused variable \\\"x\\\"\\n    │\\n 12 │  …"
+   "expr": "w478 = \"\\w479    w480: w481 w482 \\\"w483\\\"\\w479    │\\w479 12 │  …"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"env\"",
@@ -765,8 +765,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "test/harness/tools/test_report_test.exs",
-   "pattern": "create/1"
+   "path": "test/harness/w434/w436.exs",
+   "pattern": "w109/1"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -775,8 +775,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "test/harness/tools/test_report_test.exs",
-   "pattern": "x = 1"
+   "path": "test/harness/w434/w436.exs",
+   "pattern": "w483 = 1"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -786,7 +786,7 @@
   "verb": "fs.ls",
   "params": {
    "paths": [
-    "harness/_build/test/lib/harness/ebin"
+    "harness/w484/test/lib/harness/w485"
    ]
   },
   "pass": true,
@@ -796,8 +796,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "harness/lib/harness/bench/suite.ex",
-   "pattern": "@header"
+   "path": "harness/lib/harness/w184/w185.ex",
+   "pattern": "@w186"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -806,7 +806,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "code": "out = \"     warning: variable \\\"x\\\" is unused\\n     │\\n  73 …",
+   "code": "w486 = \"     w480: w482 \\\"w483\\\" w216 w481\\w479     │\\w479  73 …",
    "cwd": "harness"
   },
   "pass": false,
@@ -817,7 +817,7 @@
   "verb": "mix.test",
   "params": {
    "paths": [
-    "harness/test/harness/intent/intent_record_test.exs"
+    "harness/test/harness/w487/w488.exs"
    ]
   },
   "pass": false,
@@ -827,7 +827,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "expr": "pid = spawn(fn -> Harness.Intent.Record.build(%{run_id: \"pro…"
+   "expr": "w148 = w466(fn -> w41.w467.w111.w489(%{w88: \"w490…"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"expr\"",
@@ -849,7 +849,7 @@
   "verb": "mix.codegen",
   "params": {
    "paths": [
-    "harness/lib/harness/note.ex"
+    "harness/lib/harness/w9.ex"
    ]
   },
   "pass": false,
@@ -859,8 +859,8 @@
  {
   "verb": "fs.grep",
   "params": {
-   "path": "harness/deps/ash/lib/ash/resource",
-   "pattern": "def check|defoptions|:and|count\\b"
+   "path": "harness/deps/ash/lib/ash/w65",
+   "pattern": "def w491|w492|:and|w454\\w361"
   },
   "pass": true,
   "error": "run_contract: fs.grep takes no \"path\"",
@@ -878,7 +878,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "code": "dashed = Ecto.UUID.generate()\nrun_id = Ecto.UUID.dump!(dashe…",
+   "code": "w493 = w257.w258.w438()\nw88 = w257.w258.w259!(w494…",
    "env": "test"
   },
   "pass": false,
@@ -888,7 +888,7 @@
  {
   "verb": "git.log",
   "params": {
-   "path": "harness/lib/harness/bench/suite.ex"
+   "path": "harness/lib/harness/w184/w185.ex"
   },
   "pass": true,
   "error": "run_contract: git.log takes no \"path\"",
@@ -897,7 +897,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "file": "scratch/probe.exs"
+   "file": "w495/w496.exs"
   },
   "pass": false,
   "error": "run_contract: mix.eval takes no \"file\"",
@@ -907,8 +907,8 @@
   "verb": "fs.ls",
   "params": {
    "paths": [
-    "harness/scratch",
-    "harness/test/scratch"
+    "harness/w495",
+    "harness/test/w495"
    ]
   },
   "pass": false,
@@ -918,7 +918,7 @@
  {
   "verb": "mix.eval",
   "params": {
-   "code": "path = \"/nonexistent/harness-worktree-#{:erlang.unique_integ…",
+   "code": "path = \"/w497/harness-w498-#{:w499.w500…",
    "env": "test",
    "paths": [
     "harness"

@@ -4,7 +4,7 @@
 #       [--draws ds1,ds2,ds3] [--tickets f5-note-pin,...] [--iterations 10000] [--seed 1] \
 #       [--tiers missions/m1-ash-bench/tiers.tsv] <tsv...>
 #
-#   mix run --no-start priv/bench/pool_draws.exs --repeat harness --draws dsw1,dsw3 [--tiers FILE] <tsv...>
+#   mix run --no-start priv/bench/pool_draws.exs --repeat harness --draws draw 15,draw 18 [--tiers FILE] <tsv...>
 #       the draw-to-draw noise of ONE arm (the same tickets drawn again), no second arm needed
 #
 # Reads the 16-column TSVs scripts/bench-ab.sh writes (acceptance/ab/*.tsv); the draw label is the

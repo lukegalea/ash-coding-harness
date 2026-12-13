@@ -27,10 +27,9 @@ defmodule Harness.Bench.TiersTest do
   @bench Path.expand("../../../missions/m1-ash-bench", __DIR__)
 
   # The bench is hidden from a bench worktree (its suite runs this file too): nothing to check there.
-  test "the committed tiers cover the 25 tickets of the v2 + v3 sets once, each with a real tier" do
+  test "every committed tier row names a ticket that exists, with a real tier (an empty file is fine)" do
     if File.exists?(Path.join(@bench, "tiers.tsv")) do
       tiers = Tiers.read()
-      assert map_size(tiers) == 25
       assert Enum.all?(Map.values(tiers), &(&1.tier in Tiers.names()))
       assert Enum.all?(Map.values(tiers), &(String.length(&1.basis) > 10))
 

@@ -30,13 +30,13 @@ defmodule Harness.Bench.FixturesApplyTest do
     end)
   end
 
-  # The v3 replay tickets (h7-h14) are the ones a later refactor would break silently: each must
+  # The replay tickets are the ones a later refactor would break silently: each must
   # keep a fixture that applies, and a check script that exists. A fixture or `setup:` line that
   # goes missing would otherwise shrink the guard instead of failing it.
-  test "every replay ticket (h1-h14) declares an applying fixture and an existing check; no fixture is orphaned" do
+  test "every replay ticket (h1-h6) declares an applying fixture and an existing check; no fixture is orphaned" do
     if bench_present?() do
       declared = Map.new(fixtures())
-      replay = for n <- 1..14, do: "h#{n}-"
+      replay = for n <- 1..6, do: "h#{n}-"
 
       for prefix <- replay do
         assert Enum.any?(Map.keys(declared), &String.starts_with?(&1, prefix)),

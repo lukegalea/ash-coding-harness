@@ -6,19 +6,19 @@ defmodule Harness.Induction.SuccessPatternsTest do
   alias Harness.Intent.Record
 
   # A miniature but real-shaped corpus: the apply_edit-era bench corpora
-  # (ds95/ds100/ds106's completed, resolved runs) reduced to their shape.
-  # The per-run mechanism counts mirror the live router's shares (ds100:
+  # (draw 4/draw 5/draw 7's completed, resolved runs) reduced to their shape.
+  # The per-run mechanism counts mirror the live router's shares (draw 5:
   # text 40, symbol 4, rejected 10 of 54 apply_edit calls — text 74%,
   # symbol 7%), so the aggregate sanity check bites.
   defp corpus do
     [
-      run("bench-f5-note-pin-1796941103", :script, true, 190_000, 41, 1_100_000, 40, 4, 10),
-      run("bench-f6-note-upsert-1796941400", :script, true, 205_000, 30, 950_000, 30, 3, 7),
-      run("bench-h1-pool-probe-1796941700", :script, true, 120_000, 22, 700_000, 20, 2, 5),
-      run("bench-h2-exit-code-1796942000", :script, true, 140_000, 26, 800_000, 22, 2, 6),
+      run("bench-f5-note-pin-1700941103", :script, true, 190_000, 41, 1_100_000, 40, 4, 10),
+      run("bench-f6-note-upsert-1700941400", :script, true, 205_000, 30, 950_000, 30, 3, 7),
+      run("bench-h1-pool-probe-1700941700", :script, true, 120_000, 22, 700_000, 20, 2, 5),
+      run("bench-h2-exit-code-1700942000", :script, true, 140_000, 26, 800_000, 22, 2, 6),
       # a suite-check success cluster
-      run("bench-r2-objections-1796942300", :suite, true, 260_000, 35, 1_300_000, 28, 3, 7),
-      run("bench-r3-envelope-1796942600", :suite, true, 300_000, 40, 1_500_000, 30, 3, 7)
+      run("bench-r2-objections-1700942300", :suite, true, 260_000, 35, 1_300_000, 28, 3, 7),
+      run("bench-r3-envelope-1700942600", :suite, true, 300_000, 40, 1_500_000, 30, 3, 7)
     ]
   end
 
@@ -69,10 +69,10 @@ defmodule Harness.Induction.SuccessPatternsTest do
       script = Enum.find(mined(), &(&1.key == "script:lib"))
 
       assert script.provenance == [
-               "bench-f5-note-pin-1796941103",
-               "bench-f6-note-upsert-1796941400",
-               "bench-h1-pool-probe-1796941700",
-               "bench-h2-exit-code-1796942000"
+               "bench-f5-note-pin-1700941103",
+               "bench-f6-note-upsert-1700941400",
+               "bench-h1-pool-probe-1700941700",
+               "bench-h2-exit-code-1700942000"
              ]
     end
 
@@ -115,7 +115,7 @@ defmodule Harness.Induction.SuccessPatternsTest do
 
     test "clustering stability: a new resolved run updates only its own cluster" do
       extra =
-        run("bench-h3-suite-classifier-1796942900", :script, true, 150_000, 24, 900_000, 24, 2)
+        run("bench-h3-suite-classifier-1700942900", :script, true, 150_000, 24, 900_000, 24, 2)
 
       templates = SuccessPatterns.mine(corpus() ++ [extra], 1)
 
@@ -171,7 +171,7 @@ defmodule Harness.Induction.SuccessPatternsTest do
 
       assert_in_delta agg["text"], total_text / total, 0.001
       assert_in_delta agg["symbol"], total_symbol / total, 0.001
-      # the live bands (ds100): text 74-82%, symbol ~7% of ALL calls
+      # the live bands (draw 5): text 74-82%, symbol ~7% of ALL calls
       assert agg["text"] > 0.74 and agg["text"] < 0.82
       assert_in_delta agg["symbol"], 0.07, 0.01
     end
@@ -199,7 +199,7 @@ defmodule Harness.Induction.SuccessPatternsTest do
     end
 
     test "the test config stays hermetic regardless of the ambient environment" do
-      # The S3 lesson (ds105): assert THIS app's config, never the process
+      # The S3 lesson (draw 6): assert THIS app's config, never the process
       # environment — a bench run legitimately carries cloud keys in its
       # env. runtime.exs ignores the variable in the test env; this
       # assertion holds whatever HARNESS_SUCCESS_PATTERNS says outside.
@@ -318,18 +318,18 @@ defmodule Harness.Induction.SuccessPatternsTest do
 
   describe "expire/2" do
     test "the acceptance draw alone cannot expire anything" do
-      rows = evidence("ds110", "script:lib", regressions: 2, wins: 0, slow: true)
+      rows = evidence("draw 8", "script:lib", regressions: 2, wins: 0, slow: true)
 
       result = SuccessPatterns.expire(rows, mined())
 
       assert result.expired == []
       assert result.retained == Enum.map(mined(), & &1.key)
-      assert [%{draw: "ds110", tickets: 4, fails?: false}] = result.draws
+      assert [%{draw: "draw 8", tickets: 4, fails?: false}] = result.draws
     end
 
     test "a larger draw with more regressions than wins expires unwon templates" do
       rows =
-        evidence("ds110", "script:lib", regressions: 0, wins: 0, slow: false) ++
+        evidence("draw 8", "script:lib", regressions: 0, wins: 0, slow: false) ++
           evidence("ds111", "script:lib", regressions: 2, wins: 0, slow: false, tickets: 6)
 
       result = SuccessPatterns.expire(rows, mined())
@@ -342,7 +342,7 @@ defmodule Harness.Induction.SuccessPatternsTest do
 
     test "the premise is speed: a materially slower draw fails even at equal accuracy" do
       rows =
-        evidence("ds110", "script:lib", regressions: 0, wins: 0, slow: false) ++
+        evidence("draw 8", "script:lib", regressions: 0, wins: 0, slow: false) ++
           evidence("ds111", "script:lib", regressions: 0, wins: 0, slow: true, tickets: 6)
 
       result = SuccessPatterns.expire(rows, mined())
@@ -352,7 +352,7 @@ defmodule Harness.Induction.SuccessPatternsTest do
 
     test "a per-ticket win survives its template even in a failed draw" do
       rows =
-        evidence("ds110", "script:lib", regressions: 0, wins: 0, slow: false) ++
+        evidence("draw 8", "script:lib", regressions: 0, wins: 0, slow: false) ++
           evidence("ds111", "script:lib",
             regressions: 2,
             wins: 1,
@@ -368,17 +368,17 @@ defmodule Harness.Induction.SuccessPatternsTest do
 
     test "an equal-sized draw cannot overturn the acceptance" do
       rows =
-        evidence("ds110", "script:lib", regressions: 0, wins: 0, slow: false, tickets: 4) ++
+        evidence("draw 8", "script:lib", regressions: 0, wins: 0, slow: false, tickets: 4) ++
           evidence("ds111", "script:lib", regressions: 3, wins: 0, slow: true, tickets: 4)
 
       result = SuccessPatterns.expire(rows, mined())
       assert result.expired == []
-      assert [%{draw: "ds110", tickets: 4}] = result.draws
+      assert [%{draw: "draw 8", tickets: 4}] = result.draws
     end
 
     test "a template absent from the failed draw has no evidence and is retained" do
       rows =
-        evidence("ds110", "script:lib", regressions: 0, wins: 0, slow: false) ++
+        evidence("draw 8", "script:lib", regressions: 0, wins: 0, slow: false) ++
           evidence("ds111", "script:lib", regressions: 3, wins: 0, slow: true, tickets: 6)
 
       result = SuccessPatterns.expire(rows, mined())

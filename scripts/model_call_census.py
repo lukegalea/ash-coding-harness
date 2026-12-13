@@ -4,7 +4,7 @@ READ-ONLY and stdlib-only: no model call, no fire; it reads a journal dump and
 prints tables. (Not `priv/bench/stall_census.exs`, which classifies one bench
 invocation's calls; this is the whole-journal duration distribution.)
 
-    scripts/model-call-census.sh dump > /tmp/stall.jsonl   # on the gate host
+    scripts/model-call-census.sh dump > /tmp/stall.jsonl   # on a host that has the journal database
     python3 scripts/model_call_census.py /tmp/stall.jsonl [--limit-ms 60000]
 
 Input: one JSON object per line, one per `model_calls` row, joined to its run
@@ -36,8 +36,8 @@ LIMITS_S = (30, 45, 60, 90, 120, 180)
 SINCE_1210 = 1796860800  # 2026-12-10 00:00Z
 # The draws named in docs/design/bench-v3-and-instruments.md, by the epoch in their run keys (bench-<ticket>-<epoch>).
 NAMED_DRAWS = [
-    ("ds130 (harness arm, 12-12)", 1797051000, 1797058500),
-    ("ds140 (v3-new, live when written)", 1797058500, 1797100000),
+
+
 ]
 
 

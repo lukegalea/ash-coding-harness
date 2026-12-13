@@ -4,7 +4,7 @@ defmodule Harness.Intent.RecordSeqOwnerTest do
   created (and so owned) by whichever process emitted the first record: an async test
   process or a run's step process. When that process ended, the table went with it and
   a concurrent caller's per-run counter vanished mid-run (a nil or restarted `seq`) —
-  the `intent_record_test.exs` suite flake seen in the ds115 catalog arm.
+  the `intent_record_test.exs` suite flake seen in the draw 9 catalog arm.
 
   Not async: it removes the shared table to force a first caller, which would race
   the async tests that use it.
