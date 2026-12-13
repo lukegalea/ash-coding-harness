@@ -107,7 +107,7 @@ Recorded, deliberately not fixed:
 ## Sync state (2026-12-13)
 
 This tree carries the private line's product code through the lanes below.
-The private line's `main` at the time was `7480996`.
+The private line's `main` at the time was `ca04bf0`.
 
 Carried, one pull request each, each gated (compile with zero non-vendor
 warnings, format check, `ash.codegen --check`, the domain-map check, the full
@@ -120,6 +120,8 @@ suite) and each with a design note under `docs/design/`:
 | Per-model stall limit | `Harness.Model.Stall`, registry `stall_limit_ms` / `stall_idle_ms`, `scripts/stall-limit.sh` | `step-lease.md` |
 | Reasoning cap and thinking-off | `Harness.AI.ReasoningCap`, `HARNESS_REASONING_CAP`, `HARNESS_REASONING`, three `model_calls` columns | `reasoning-cap.md` |
 | Paired arms | arm variants and `AB_INTERLEAVE` in `scripts/bench-ab.sh`, `Harness.Bench.Pool.Pairs` | `paired-arms.md` |
+| Run invariants | `Harness.RunInvariants`, asserted after every full-run test | `run-invariants.md` |
+| Vendor contracts and suite lints | `test/contracts/*` with `PinsTest`, `test/lint/*`; one defect fixed (`SchemaValidation` had no failure class) | `test-suite/contracts.md`, `test-suite/lint.md` |
 
 Not carried, on purpose:
 
