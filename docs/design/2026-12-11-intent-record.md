@@ -89,22 +89,22 @@ call yields exactly one tool-unit row — routed or fallback — so numerator
 decision_point `%{deterministic, total, ratio}` and the overall
 `%{deterministic, total, ratio}` against the pinned denominator. The test
 computes its expected numbers from a fixture by hand. Replay is read-only
-over the ds81, ds95 and ds100 journals on the
-gate host (`scripts/intent-ratio.sh`); no bench fire — S1 adds no
+over the draw 2, draw 4 and draw 5 journals on the
+journal host (an intent-ratio replay); no bench fire — S1 adds no
 model-facing behavior.
 
 ## First standing numbers (S1 landed 2026-12-11)
 
-Replay, read-only, over the existing journals (`scripts/intent-ratio.sh`,
-PGDATABASE harness_dev on the gate host; runs keyed by agent_key):
+Replay, read-only, over the existing journals (an intent-ratio replay,
+PGDATABASE harness_dev on a host that has the journal database; runs keyed by agent_key):
 
 | Corpus | Arm | Tool calls | Left-shift ratio |
 |---|---|---|---|
-| ds81 | nudge, pre-apply_edit | 392 | 0.000 |
-| ds95 | apply_edit arm | 482 | 0.145 |
-| ds100 | apply_edit default | 420 | 0.114 |
+| draw 2 | nudge, pre-apply_edit | 392 | 0.000 |
+| draw 4 | apply_edit arm | 482 | 0.145 |
+| draw 5 | apply_edit default | 420 | 0.114 |
 
-Hand-verified: 10 sampled ds100 rows against the raw journal (7 text, 2
+Hand-verified: 10 sampled draw 5 rows against the raw journal (7 text, 2
 symbol → `apply_edit.route`; 1 `apply_edit_route:` rejection →
-`discretion.fallback`); totals reconcile (ds100 54 = 48 + 6; ds95 76 =
+`discretion.fallback`); totals reconcile (draw 5 54 = 48 + 6; draw 4 76 =
 70 + 6).

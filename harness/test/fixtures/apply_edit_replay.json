@@ -1,12 +1,12 @@
 [
  {
-  "id": "00 bench-f5-note-pin-1796949240#0",
+  "id": "00 synthetic-case-0",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a2caef9f6dd8ffb8db27a92c2408840502fe47df22afa2f5f4974791b3546478",
+   "digest": "sha256:dae67da4e16569a875626fbcd81c26b389173bf687059bf27cdd67e8e1dc5081",
    "mode": "replace",
-   "old_text": "attribute :recorded_at, :utc_datetime do\n      public? true\n      writable? false\n      default &DateTime.utc_now/0\n    end\n  end",
-   "path": "harness/lib/harness/note.ex",
+   "old_text": "w1 :w2, :w3 do\n      w4? true\n      w5? false\n      w6 &w7.w8/0\n    end\n  end",
+   "path": "harness/lib/harness/w9.ex",
    "replace_all": false
   },
   "expect": {
@@ -14,14 +14,14 @@
   }
  },
  {
-  "id": "01 bench-f5-note-pin-1796949240#0",
+  "id": "01 synthetic-case-1",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:8ebec59d8b26ba343ca24c423dbc5bcc2b6bc815ecc5828a347f9dd289ed4cbc",
+   "digest": "sha256:8a83d94d44b74afe4f81305048bf6e5b3f5f5ba22a2947652fdcf5b83290fc8c",
    "mode": "replace",
    "new_text": "",
-   "old_text": "defmodule MigrateTmpTest do\n  @moduledoc false\n  use ExUnit.Case, async: false\n\n  test \"apply pending migrations to the test database\" do\n  ",
-   "path": "harness/test/migrate_tmp_test.exs",
+   "old_text": "defmodule w10 do\n  @w11 false\n  w12 w13.w14, w15: false\n\n  test \"w16 w17 w18 w19 w20 test w21\" do\n  ",
+   "path": "harness/test/w22.exs",
    "replace_all": false
   },
   "expect": {
@@ -30,13 +30,13 @@
   }
  },
  {
-  "id": "02 bench-f5-note-pin-1797007490#0",
+  "id": "02 synthetic-case-2",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "mode": "replace",
    "new_text": "",
-   "old_text": "# Temporary: applies the new migration to this workspace's test database.\n# Deleted right after it runs; not part of the change.\ndefmodule T",
-   "path": "harness/test/harness/tmp_migrate_test.exs",
+   "old_text": "# w23: w24 w20 w25 w26 w19 w27 w28'w29 test w21.\n# w30 w31 w32 w33 w34; not w35 w36 w20 w37.\ndefmodule w38",
+   "path": "harness/test/harness/w39.exs",
    "replace_all": false
   },
   "expect": {
@@ -45,25 +45,25 @@
   }
  },
  {
-  "id": "03 bench-f5-note-pin-1797009413#0",
+  "id": "03 synthetic-case-3",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "digest": "sha256:5a606e3ef21a13fa952f2e55f5da810507e66cea636b41f02b95126f05766c45",
+   "digest": "sha256:4cfd63eccc4aae3388b8705807a407d510eca5e210da3d342679870a05ed8dd1",
    "new_text": "",
-   "path": "harness/test/harness/test_migrate_test.exs"
+   "path": "harness/test/harness/w40.exs"
   },
   "expect": {
    "error": "None was given"
   }
  },
  {
-  "id": "04 bench-f5-note-pin-1797009413#0",
+  "id": "04 synthetic-case-4",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:5a606e3ef21a13fa952f2e55f5da810507e66cea636b41f02b95126f05766c45",
+   "digest": "sha256:9bc9a4f2ff5e3b2d7f968f44e1ef7e093056a22f363741faad57b73a005378f6",
    "new_text": "",
-   "old_text": "defmodule Harness.TestMigrateTest do\n  @moduledoc false\n  use ExUnit.Case, async: false\n\n  test \"applies pending migrations to the test data",
-   "path": "harness/test/harness/test_migrate_test.exs"
+   "old_text": "defmodule w41.w42 do\n  @w11 false\n  w12 w13.w14, w15: false\n\n  test \"w24 w17 w18 w19 w20 test w43",
+   "path": "harness/test/harness/w40.exs"
   },
   "expect": {
    "routes": "text",
@@ -71,13 +71,13 @@
   }
  },
  {
-  "id": "05 bench-f5-note-pin-1797011212#0",
+  "id": "05 synthetic-case-5",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:11c6c12fd4da6f6b4855e91f57aa34a3d5ba274df8ecda852cf8699cdab47987",
+   "digest": "sha256:505990fb6d35e8ad9a104c6e7492d732f5e033bc86fe0f8c6eb96ba3964c30b8",
    "new_text": "",
-   "old_text": "# Temporary: this file exists only to run the test-env migration through\n# `mix test` (the sandbox's mix allow-list has no `ecto.migrate`). ",
-   "path": "harness/test/tmp_migrate_test.exs",
+   "old_text": "# w23: w27 w44 w45 w46 w19 w47 w20 test-env w26 w48\n# `mix test` (w20 w49'w29 mix w50-w51 w52 w53 `ecto.migrate`). ",
+   "path": "harness/test/w39.exs",
    "replace_all": false
   },
   "expect": {
@@ -86,13 +86,13 @@
   }
  },
  {
-  "id": "06 bench-f5-note-pin-1797018354#0",
+  "id": "06 synthetic-case-6",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "content": "defp exclude(query, none, _self_id) when is_nil(none), do: query\n\n  defp exclude(query, _resource, self_id) do\n    Ash.Query.filter(query, i",
-   "digest": "sha256:75d8f23bd895a80d6789899e94006e4f89035689f43cb22dcd65962a57082d10",
-   "old_text": "defp exclude(query, _resource, nil), do: query\n\n  defp exclude(query, resource, self_id) do\n    Ash.Query.filter(query, id != ^self_id)\n    ",
-   "path": "harness/lib/harness/note/pinned_limit.ex",
+   "content": "defp w54(w55, w56, w57) when w58(w56), do: w55\n\n  defp w54(w55, w59, w60) do\n    w61.w62.w63(w55, w64",
+   "digest": "sha256:eb777e9ae8296357ccf25666fe1f35a79f49682b7ba5c56b127bb1c16384deee",
+   "old_text": "defp w54(w55, w59, nil), do: w55\n\n  defp w54(w55, w65, w60) do\n    w61.w62.w63(w55, w66 != ^w60)\n    ",
+   "path": "harness/lib/harness/w9/w67.ex",
    "replace_all": false
   },
   "expect": {
@@ -103,17 +103,17 @@
   }
  },
  {
-  "id": "07 bench-f5-note-pin-1797020025#0",
+  "id": "07 synthetic-case-7",
   "old_error": "apply_edit_route: apply_edit takes exactly one selector; got",
   "args": {
-   "content": "defmodule Harness.Note do\n  @moduledoc \"\"\"\n  A note an agent can record and pin.\n  \"\"\"\n\n  use Ash.Resource,\n    domain: Harness.Domain,\n    ",
-   "digest": "sha256-unused",
-   "heading": "abilities > attributes",
+   "content": "defmodule w41.w68 do\n  @w11 \"\"\"\n  w69 w9 w70 w71 w72 w73 and w74.\n  \"\"\"\n\n  w12 w61.w75,\n    w76: w41.w77,\n    ",
+   "digest": "sha256:be57b4c0e6748b127db1e909e888b0e8acfff4c4fd7bd933ccd024cfe5a32fe8",
+   "heading": "w78 > w79",
    "mode": "append",
-   "new_source": "attribute :pinned, :boolean do\n    public?(true)\n    default(false)\n    allow_nil?(false)\n  end",
+   "new_source": "w1 :w80, :w81 do\n    w4?(true)\n    w6(false)\n    w82?(false)\n  end",
    "new_text": "",
-   "path": "harness/lib/harness/note.ex",
-   "pointer": "/attributes",
+   "path": "harness/lib/harness/w9.ex",
+   "pointer": "/w79",
    "replace_all": false
   },
   "expect": {
@@ -121,27 +121,27 @@
   }
  },
  {
-  "id": "08 bench-f5-note-pin-1797023960#0",
+  "id": "08 synthetic-case-8",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a389a76d9b4e5847097111d41af7806ee92bcaacfe431b4eed764eb1e9ab1288",
+   "digest": "sha256:8b862b94412c99183f38cf5203e7597c58723112c83ebd788d934f0533ea3f58",
    "mode": "replace",
-   "old_text": "Refuses to pin more than `#{3}` notes of the same `run_id`.",
-   "path": "harness/lib/harness/note/changes/pinned_limit.ex"
+   "old_text": "w83 w19 w74 w84 w85 `#{3}` w86 w36 w20 w87 `w88`.",
+   "path": "harness/lib/harness/w9/w89/w67.ex"
   },
   "expect": {
    "error": "old_text without new_text"
   }
  },
  {
-  "id": "09 bench-f5-note-pin-1797046084#0",
+  "id": "09 synthetic-case-9",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:e575c517dfeac6b69a59502fa9aed1bd26d83878177949732572bc88f1f6cf55",
+   "digest": "sha256:922d65b35c33616fbab3f1061ff9734bde7ff786433a0a86b62be07d7088d816",
    "mode": "replace",
-   "new_source": "attribute :pinned, :boolean do\n      public?(true)\n      writable?(true)\n      allow_nil?(false)\n      default(false)\n    end\n\n    attribute",
-   "old_text": "end\n\n    attribute :recorded_at, :utc_datetime do\n      public?(true)\n      writable?(false)\n      default(&DateTime.utc_now/0)\n    end",
-   "path": "harness/lib/harness/note.ex"
+   "new_source": "w1 :w80, :w81 do\n      w4?(true)\n      w5?(true)\n      w82?(false)\n      w6(false)\n    end\n\n    w1",
+   "old_text": "end\n\n    w1 :w2, :w3 do\n      w4?(true)\n      w5?(false)\n      w6(&w7.w8/0)\n    end",
+   "path": "harness/lib/harness/w9.ex"
   },
   "expect": {
    "routes": "text",
@@ -151,13 +151,13 @@
   }
  },
  {
-  "id": "10 ench-f6-note-upsert-1796944232#0",
+  "id": "10 synthetic-case-10",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a2caef9f6dd8ffb8db27a92c2408840502fe47df22afa2f5f4974791b3546478",
+   "digest": "sha256:8f2111b1143b1162a00e824fe7bb57930747b5a8f25dc8e7d51ffaf8e4d55382",
    "mode": "replace",
-   "old_text": "attribute :recorded_at, :utc_datetime do\n      public? true\n      writable? false\n      default &DateTime.utc_now/0\n    end\n  end\n\n  actions",
-   "path": "harness/lib/harness/note.ex",
+   "old_text": "w1 :w2, :w3 do\n      w4? true\n      w5? false\n      w6 &w7.w8/0\n    end\n  end\n\n  w90",
+   "path": "harness/lib/harness/w9.ex",
    "replace_all": false
   },
   "expect": {
@@ -165,13 +165,13 @@
   }
  },
  {
-  "id": "11 ench-f6-note-upsert-1797007844#0",
+  "id": "11 synthetic-case-11",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a1a6fd7a05290107d2acf7cf75b2a7f8d9cc78b88c8fde6f647fe25f77eae8f1",
+   "digest": "sha256:3787a03f495763cf62d08d24d9c6522870063445e94defaa327ffe7347825455",
    "mode": "replace",
-   "old_text": "attributes do\n    uuid_primary_key(:id)",
-   "path": "harness/lib/harness/note.ex",
+   "old_text": "w79 do\n    w91(:w66)",
+   "path": "harness/lib/harness/w9.ex",
    "replace_all": false
   },
   "expect": {
@@ -179,26 +179,26 @@
   }
  },
  {
-  "id": "12 ench-f6-note-upsert-1797009681#0",
+  "id": "12 synthetic-case-12",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a1a6fd7a05290107d2acf7cf75b2a7f8d9cc78b88c8fde6f647fe25f77eae8f1",
+   "digest": "sha256:eab82a99a70c0f61cbc2ef2ec80665145f7f85946aa9432c380bfdfa57f63441",
    "mode": "replace",
-   "old_text": "attribute :recorded_at, :utc_datetime do\n      public?(true)\n      writable?(false)\n      default(&DateTime.utc_now/0)\n    end\n  end\n\n  acti",
-   "path": "harness/lib/harness/note.ex"
+   "old_text": "w1 :w2, :w3 do\n      w4?(true)\n      w5?(false)\n      w6(&w7.w8/0)\n    end\n  end\n\n  w92",
+   "path": "harness/lib/harness/w9.ex"
   },
   "expect": {
    "error": "old_text without new_text"
   }
  },
  {
-  "id": "13 ench-f6-note-upsert-1797024301#0",
+  "id": "13 synthetic-case-13",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a1a6fd7a05290107d2acf7cf75b2a7f8d9cc78b88c8fde6f647fe25f77eae8f1",
+   "digest": "sha256:6cc0ee8b19fecb553906f8e29bd2241e573cfa2667ef55f7ad877d1efeb602f1",
    "mode": "replace",
-   "old_text": "attribute :run_id, :uuid do\n      public?(true)\n      writable?(true)\n      allow_nil?(true)\n    end",
-   "path": "harness/lib/harness/note.ex",
+   "old_text": "w1 :w88, :w93 do\n      w4?(true)\n      w5?(true)\n      w82?(true)\n    end",
+   "path": "harness/lib/harness/w9.ex",
    "replace_all": false
   },
   "expect": {
@@ -206,13 +206,13 @@
   }
  },
  {
-  "id": "14 ench-f6-note-upsert-1797044364#0",
+  "id": "14 synthetic-case-14",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:15089ed0c4188ba0a5e155b61093c07f74653d307f48838a0f2809a98b2c6eeb",
+   "digest": "sha256:d35bd4cba8f3fe931838a234e1a5107590609715812a27620e7125fddaab4083",
    "new_text": "",
-   "old_text": "defmodule TmpMigrateProbeTest do\n  use ExUnit.Case, async: false\n\n  test \"migrate the test database\" do\n    {:ok, _apps, result} =\n      Ect",
-   "path": "harness/test/tmp_migrate_probe_test.exs"
+   "old_text": "defmodule w94 do\n  w12 w13.w14, w15: false\n\n  test \"migrate w20 test w21\" do\n    {:w95, w96, w97} =\n      w98",
+   "path": "harness/test/w99.exs"
   },
   "expect": {
    "routes": "text",
@@ -220,13 +220,13 @@
   }
  },
  {
-  "id": "15 bench-f7-note-bulk-1796944363#0",
+  "id": "15 synthetic-case-15",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "digest": "sha256:1cf0a0cbaef79016eceee5f8f94f0e65c6c8e0d0dc895bef4fbc9ff61c8794a3",
+   "digest": "sha256:c00859e76198f9dcb796889b6aa76819fe985ed220f5e4a2ba42c82e8352f5fb",
    "mode": "replace",
-   "new_source": "@doc false\n  def record_many(%{texts: texts, run_id: run_id}, actor) do\n    with :ok <- validate_texts(texts) do\n      texts\n      |> Enum.r",
-   "path": "harness/lib/harness/note.ex",
+   "new_source": "@w100 false\n  def w101(%{w102: w102, w88: w88}, w103) do\n    w104 :w95 <- w105(w102) do\n      w102\n      |> w106.w107",
+   "path": "harness/lib/harness/w9.ex",
    "replace_all": false
   },
   "expect": {
@@ -234,13 +234,13 @@
   }
  },
  {
-  "id": "16 bench-f7-note-bulk-1797026437#0",
+  "id": "16 synthetic-case-16",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:59593b5fd8a9f05c8a19fddceb98ad9a550a9d847c49f1bd9db3467a05ad7a14",
+   "digest": "sha256:fe71c54ba7a0fea3b502b35bdd6f49243183cdaf1058bdc3abc71a421b12396d",
    "new_text": "",
-   "old_text": "%{\n      texts: params.texts\n    }",
-   "path": "harness/test/harness/note_test.exs"
+   "old_text": "%{\n      w102: params.w102\n    }",
+   "path": "harness/test/harness/w108.exs"
   },
   "expect": {
    "routes": "text",
@@ -248,13 +248,13 @@
   }
  },
  {
-  "id": "17 bench-f7-note-bulk-1797026437#0",
+  "id": "17 synthetic-case-17",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:59593b5fd8a9f05c8a19fddceb98ad9a550a9d847c49f1bd9db3467a05ad7a14",
+   "digest": "sha256:47860669af441a1736781d130368503e133945d59e16874f0cec0d461429f6db",
    "new_text": "",
-   "old_text": "%{\n      texts: params.texts\n    }",
-   "path": "harness/test/harness/note_test.exs"
+   "old_text": "%{\n      w102: params.w102\n    }",
+   "path": "harness/test/harness/w108.exs"
   },
   "expect": {
    "routes": "text",
@@ -262,27 +262,27 @@
   }
  },
  {
-  "id": "18 bench-f7-note-bulk-1797046533#0",
+  "id": "18 synthetic-case-18",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "digest": "sha256:a1a6fd7a05290107d2acf7cf75b2a7f8d9cc78b88c8fde6f647fe25f77eae8f1",
+   "digest": "sha256:a4b051b4b36c775202520039064c6c50aca0156b7705b4dcc816da9b1aec36ae",
    "mode": "replace",
-   "new_source": "create :record do\n      description(\"Record a note.\")\n      # Params, not arguments: Ash 3.37 arguments have no attribute mapping,\n      # s",
-   "path": "harness/lib/harness/note.ex"
+   "new_source": "w109 :w73 do\n      w110(\"w111 w112 w9.\")\n      # w113, not w114: w61 3.37 w114 w115 w53 w1 w116,\n      # w29",
+   "path": "harness/lib/harness/w9.ex"
   },
   "expect": {
    "error": "symbol is missing"
   }
  },
  {
-  "id": "19 nch-f8-note-auditor-1796944569#0",
+  "id": "19 synthetic-case-19",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:83c5fdd78e5b5e9cd53c462b619d890b2c823838fe72f8b2d7226daa2dc9f605",
+   "digest": "sha256:83a237ff30532fa90360aad354b7b1db4bed26fb0ed7cf0ff0a85db4f5545637",
    "mode": "replace",
    "new_text": "",
-   "old_text": "defmodule Harness.TmpDiagTest do\n  use ExUnit.Case, async: false\nend",
-   "path": "harness/test/harness/tmp_diag_test.exs",
+   "old_text": "defmodule w41.w117 do\n  w12 w13.w14, w15: false\nend",
+   "path": "harness/test/harness/w118.exs",
    "replace_all": false
   },
   "expect": {
@@ -291,12 +291,12 @@
   }
  },
  {
-  "id": "20 nch-f8-note-auditor-1797011972#0",
+  "id": "20 synthetic-case-20",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
    "mode": "replace",
-   "old_text": "policies do\n    policy do\n      description(\"owners manage notes\")\n      authorize_if(actor_attribute_equals(:roles, [\"owner\"]))\n    end\n  e",
-   "path": "harness/lib/harness/note.ex",
+   "old_text": "w119 do\n    w120 do\n      w110(\"w121 w122 w86\")\n      w123(w124(:w125, [\"w126\"]))\n    end\n  w127",
+   "path": "harness/lib/harness/w9.ex",
    "replace_all": false
   },
   "expect": {
@@ -304,39 +304,39 @@
   }
  },
  {
-  "id": "21 nch-f8-note-auditor-1797013700#0",
+  "id": "21 synthetic-case-21",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a1a6fd7a05290107d2acf7cf75b2a7f8d9cc78b88c8fde6f647fe25f77eae8f1",
+   "digest": "sha256:a2b0c5e8a7374133820a04220c8497d28a47f4cf574dd382b80e806e211f27d3",
    "mode": "replace",
-   "old_text": "policies do\n    policy do\n      description(\"owners manage notes\")\n      authorize_if(actor_attribute_equals(:roles, [\"owner\"]))\n    end\n  e",
-   "path": "harness/lib/harness/note.ex"
+   "old_text": "w119 do\n    w120 do\n      w110(\"w121 w122 w86\")\n      w123(w124(:w125, [\"w126\"]))\n    end\n  w127",
+   "path": "harness/lib/harness/w9.ex"
   },
   "expect": {
    "error": "old_text without new_text"
   }
  },
  {
-  "id": "22 nch-f8-note-auditor-1797024636#0",
+  "id": "22 synthetic-case-22",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "digest": "sha256:a1a6fd7a05290107d2acf7cf75b2a7f8d9cc78b88c8fde6f647fe25f77eae8f1",
+   "digest": "sha256:a06a8224ff6541a524fca843a4833e6e602de5b3b424b92a65b35d1574475841",
    "mode": "replace",
-   "new_source": "policies do\n    policy action(:read) do\n      description(\"owners read notes in full\")\n      authorize_if(actor_attribute_equals(:roles, [\"o",
-   "path": "harness/lib/harness/note.ex"
+   "new_source": "w119 do\n    w120 w128(:w129) do\n      w110(\"w121 w129 w86 in w130\")\n      w123(w124(:w125, [\"w131",
+   "path": "harness/lib/harness/w9.ex"
   },
   "expect": {
    "error": "symbol is missing"
   }
  },
  {
-  "id": "23 nch-f8-note-auditor-1797026630#0",
+  "id": "23 synthetic-case-23",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:145b63f42eb2b5a78b1f23c8004d223c1db3fff9630674d7a44e28e754438ce9",
+   "digest": "sha256:f678be3ccaee67851fbb2b506dac5a251036edb2c4d23bbb1f18093471979d05",
    "new_text": "",
-   "old_text": "defp read_ids(run_id, actor) do\n    Note\n    |> Ash.Query.filter(run_id == ^run_id)\n    |> Ash.read!(actor: actor)\n    |> Enum.map(& &1.id)\n",
-   "path": "harness/test/harness/note_policy_test.exs"
+   "old_text": "defp w132(w88, w103) do\n    w68\n    |> w61.w62.w63(w88 == ^w88)\n    |> w61.w129!(w103: w103)\n    |> w106.w133(& &1.w66)\n",
+   "path": "harness/test/harness/w134.exs"
   },
   "expect": {
    "routes": "text",
@@ -344,32 +344,14 @@
   }
  },
  {
-  "id": "24 nch-f9-note-replies-1796945146#0",
+  "id": "24 synthetic-case-24",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a2caef9f6dd8ffb8db27a92c2408840502fe47df22afa2f5f4974791b3546478",
+   "digest": "sha256:d39ab889b8641715b6fab9f528bb4360fc92779632e503a69972fa195b9efa82",
    "mode": "replace",
-   "new_source": "attribute :recorded_at, :utc_datetime do\n      public? true\n      writable? false\n      default &DateTime.utc_now/0\n    end\n  end\n\n  relatio",
-   "old_text": "attribute :recorded_at, :utc_datetime do\n      public? true\n      writable? false\n      default &DateTime.utc_now/0\n    end\n  end",
-   "path": "harness/lib/harness/note.ex",
-   "replace_all": false
-  },
-  "expect": {
-   "routes": "text",
-   "normalized": [
-    "new_source read as new_text"
-   ]
-  }
- },
- {
-  "id": "25 nch-f9-note-replies-1796945146#0",
-  "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
-  "args": {
-   "digest": "sha256:b7464d2ad23ff47d9bf13079d8b2123a7f7ecbc6a5733cb97a4c296ae7e97f7c",
-   "mode": "replace",
-   "new_source": "resource Harness.Note\n    resource Harness.NoteReply",
-   "old_text": "resource Harness.Note",
-   "path": "harness/lib/harness/domain.ex",
+   "new_source": "w1 :w2, :w3 do\n      w4? true\n      w5? false\n      w6 &w7.w8/0\n    end\n  end\n\n  w135",
+   "old_text": "w1 :w2, :w3 do\n      w4? true\n      w5? false\n      w6 &w7.w8/0\n    end\n  end",
+   "path": "harness/lib/harness/w9.ex",
    "replace_all": false
   },
   "expect": {
@@ -380,36 +362,54 @@
   }
  },
  {
-  "id": "26 nch-f9-note-replies-1797013906#0",
+  "id": "25 synthetic-case-25",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:a1a6fd7a05290107d2acf7cf75b2a7f8d9cc78b88c8fde6f647fe25f77eae8f1",
+   "digest": "sha256:df3f513e36ebc4a2aa31ccfcef415e2f988ad07c9a69da8c3d95355e62771f5d",
+   "mode": "replace",
+   "new_source": "w65 w41.w68\n    w65 w41.w136",
+   "old_text": "w65 w41.w68",
+   "path": "harness/lib/harness/w76.ex",
+   "replace_all": false
+  },
+  "expect": {
+   "routes": "text",
+   "normalized": [
+    "new_source read as new_text"
+   ]
+  }
+ },
+ {
+  "id": "26 synthetic-case-26",
+  "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
+  "args": {
+   "digest": "sha256:97e6c1c0549c388d59396c872ad2de38a13e6357b54b9f3eeb6888b09ef3a5bd",
    "mode": "insert_after",
-   "old_text": "postgres do\n    table(\"notes\")\n    repo(Harness.Repo)\n  end",
-   "path": "harness/lib/harness/note.ex"
+   "old_text": "w137 do\n    w138(\"w86\")\n    w139(w41.w140)\n  end",
+   "path": "harness/lib/harness/w9.ex"
   },
   "expect": {
    "error": "old_text without new_text"
   }
  },
  {
-  "id": "27 nch-f9-note-replies-1797013906#0",
+  "id": "27 synthetic-case-27",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "path": "harness/test/tmp_db_check_test.exs"
+   "path": "harness/test/w141.exs"
   },
   "expect": {
    "error": "None was given"
   }
  },
  {
-  "id": "28 nch-f9-note-replies-1797013906#0",
+  "id": "28 synthetic-case-28",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:95d002f0ce3d4df386bb80423e302fd9807d2a817a6d364a548031605cb83b2b",
+   "digest": "sha256:525468c6eb11b2ca3028d147ff4c1af47d32b1e9ff7853090857ce587b019c17",
    "new_text": "",
-   "old_text": "defmodule TmpDbCheckTest do\n  use ExUnit.Case, async: false\n\n  test \"apply pending migrations to the test database\" do\n    path = Path.expan",
-   "path": "harness/test/tmp_db_check_test.exs"
+   "old_text": "defmodule w142 do\n  w12 w13.w14, w15: false\n\n  test \"w16 w17 w18 w19 w20 test w21\" do\n    path = w143.w144",
+   "path": "harness/test/w141.exs"
   },
   "expect": {
    "routes": "text",
@@ -417,13 +417,13 @@
   }
  },
  {
-  "id": "29 bench-h1-pool-probe-1797010382#0",
+  "id": "29 synthetic-case-29",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "digest": "sha256:cb43c4f6b7c5eb386282e4226808efe3d8f1e5a00119b9bb1dc72069eeb7226b",
+   "digest": "sha256:ce694de19e5a4c3585785c40ff832a95e4a1ffdce25e713c58ba520e0fa95625",
    "mode": "replace",
-   "new_source": "assert Process.alive?(pid), \"a foreign listener must not be killed\"\n    assert port == 4321\n  end\n\n  test \"a listener that serves one connec",
-   "path": "harness/test/harness/daemons/pool_test.exs",
+   "new_source": "w145 w146.w147?(w148), \"w112 w149 w150 w151 not w152 w153\"\n    w145 w154 == 4321\n  end\n\n  test \"w112 w150 w155 w156 w157 w158",
+   "path": "harness/test/harness/w159/w160.exs",
    "replace_all": false
   },
   "expect": {
@@ -431,13 +431,13 @@
   }
  },
  {
-  "id": "30 bench-h1-pool-probe-1797014317#0",
+  "id": "30 synthetic-case-30",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:0d222e664242f6a21da06115c9a006f2bb02a2cf6c1bd91480318b15e2104c0a",
+   "digest": "sha256:aca1762eeb73c14cee6f470b284e16ff558a89c84fa679bb069e21649b8c4ac1",
    "new_text": "",
-   "old_text": "test \"a serial listener answers the pool without waiting for its read timeout\" do\n  Application.put_env(:harness, :daemon_pool, port_range: ",
-   "path": "harness/test/harness/daemons/pool_test.exs"
+   "old_text": "test \"w112 w161 w150 w162 w20 w163 w164 w165 w166 w167 w129 w168\" do\n  w169.w170(:harness, :w171, w172: ",
+   "path": "harness/test/harness/w159/w160.exs"
   },
   "expect": {
    "routes": "text",
@@ -445,13 +445,13 @@
   }
  },
  {
-  "id": "31 bench-h1-pool-probe-1797014317#0",
+  "id": "31 synthetic-case-31",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:0d222e664242f6a21da06115c9a006f2bb02a2cf6c1bd91480318b15e2104c0a",
+   "digest": "sha256:c34170236c1d8fb18560f35d61e970da17e362cbf8b30337c32055f21f70946c",
    "new_text": "",
-   "old_text": "test \"a serial listener answers the pool without waiting for its read timeout\" do\n  Application.put_env(:harness, :daemon_pool, port_range: ",
-   "path": "harness/test/harness/daemons/pool_test.exs"
+   "old_text": "test \"w112 w161 w150 w162 w20 w163 w164 w165 w166 w167 w129 w168\" do\n  w169.w170(:harness, :w171, w172: ",
+   "path": "harness/test/harness/w159/w160.exs"
   },
   "expect": {
    "routes": "text",
@@ -459,25 +459,25 @@
   }
  },
  {
-  "id": "32 bench-h1-pool-probe-1797014317#0",
+  "id": "32 synthetic-case-32",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "content": "PLACEHOLDER",
-   "path": "harness/test/harness/daemons/pool_test.exs"
+   "content": "w173",
+   "path": "harness/test/harness/w159/w160.exs"
   },
   "expect": {
    "error": "heading is missing"
   }
  },
  {
-  "id": "33 bench-h1-pool-probe-1797014317#0",
+  "id": "33 synthetic-case-33",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:0d222e664242f6a21da06115c9a006f2bb02a2cf6c1bd91480318b15e2104c0a",
+   "digest": "sha256:cc3e9b7b5c3f47d6769973a43d9dfcf62ed3b76e1ad2a43772843bd41c79d808",
    "mode": "replace",
    "new_text": "",
-   "old_text": "test \"a serial listener answers the pool without waiting for its read timeout\" do\n  Application.put_env(:harness, :daemon_pool, port_range: ",
-   "path": "harness/test/harness/daemons/pool_test.exs"
+   "old_text": "test \"w112 w161 w150 w162 w20 w163 w164 w165 w166 w167 w129 w168\" do\n  w169.w170(:harness, :w171, w172: ",
+   "path": "harness/test/harness/w159/w160.exs"
   },
   "expect": {
    "routes": "text",
@@ -485,14 +485,14 @@
   }
  },
  {
-  "id": "34 h3-suite-classifier-1796945753#0",
+  "id": "34 synthetic-case-34",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:1ea3fb927450cc07d8c498fd0b7ba82845c662721103c1eea23061baeac6fda0",
+   "digest": "sha256:4525f19ebdcf32fa678c0ddf7f2a00fb4c5443de16dccf8b0fc196c9933da35c",
    "mode": "replace",
    "new_text": "",
-   "old_text": "@doc \"Unique failing test files, in order of first failure.\"\n  @spec failing_files(String.t()) :: [String.t()]",
-   "path": "harness/lib/harness/bench/suite.ex"
+   "old_text": "@w100 \"w174 w175 test w176, in w177 w36 w178 w179.\"\n  @w180 w181(w182.w183()) :: [w182.w183()]",
+   "path": "harness/lib/harness/w184/w185.ex"
   },
   "expect": {
    "routes": "text",
@@ -500,13 +500,13 @@
   }
  },
  {
-  "id": "35 h3-suite-classifier-1797010507#0",
+  "id": "35 synthetic-case-35",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:4551b98106930ea7c4050210147d8a282de3848dd16537411ae620ec68619f4b",
+   "digest": "sha256:e030ca945a75c8b8b7c83f1a3343f6f0940cfad1a9cc6a909c791499a00f6baa",
    "mode": "replace",
-   "old_text": "@header ~r/(test\\/[A-Za-z0-9_\\/]+_test\\.exs):\\d+/\n\n  @doc \"Unique failing test files, in order of first failure.\"\n  @spec failing_files(Stri",
-   "path": "harness/lib/harness/bench/suite.ex",
+   "old_text": "@w186 ~w107/(test\\/[w69-w187-w188-9w189\\/]+w190\\.exs):\\w191+/\n\n  @w100 \"w174 w175 test w176, in w177 w36 w178 w179.\"\n  @w180 w181(w192",
+   "path": "harness/lib/harness/w184/w185.ex",
    "replace_all": false
   },
   "expect": {
@@ -514,12 +514,12 @@
   }
  },
  {
-  "id": "36 h3-suite-classifier-1797012540#0",
+  "id": "36 synthetic-case-36",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:4551b98106930ea7c4050210147d8a282de3848dd16537411ae620ec68619f4b",
-   "old_text": "@header ~r/(test\\/[A-Za-z0-9_\\/]+_test\\.exs):\\d+/\n\n  @doc \"Unique failing test files, in order of first failure.\"\n  @spec failing_files(Stri",
-   "path": "harness/lib/harness/bench/suite.ex",
+   "digest": "sha256:ede41797751dfd9a9cb3113a608741fc2ebf8c79ceee9ff1ad523ed6554b5af4",
+   "old_text": "@w186 ~w107/(test\\/[w69-w187-w188-9w189\\/]+w190\\.exs):\\w191+/\n\n  @w100 \"w174 w175 test w176, in w177 w36 w178 w179.\"\n  @w180 w181(w192",
+   "path": "harness/lib/harness/w184/w185.ex",
    "replace_all": false
   },
   "expect": {
@@ -527,12 +527,12 @@
   }
  },
  {
-  "id": "37 h3-suite-classifier-1797020973#0",
+  "id": "37 synthetic-case-37",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:4551b98106930ea7c4050210147d8a282de3848dd16537411ae620ec68619f4b",
-   "old_text": "@flake \"test/harness/daemons/pool_test.exs\"\n\n  @header ~r/(test\\/[A-Za-z0-9_\\/]+_test\\.exs):\\d+/\n\n  @doc \"Unique failing test files, in orde",
-   "path": "harness/lib/harness/bench/suite.ex",
+   "digest": "sha256:b5e865edeb5676b736d5037c086881cc5f45868d4a642ac0cc2500b82241e80b",
+   "old_text": "@w193 \"test/harness/w159/w160.exs\"\n\n  @w186 ~w107/(test\\/[w69-w187-w188-9w189\\/]+w190\\.exs):\\w191+/\n\n  @w100 \"w174 w175 test w176, in w194",
+   "path": "harness/lib/harness/w184/w185.ex",
    "replace_all": false
   },
   "expect": {
@@ -540,13 +540,13 @@
   }
  },
  {
-  "id": "38 h3-suite-classifier-1797047340#0",
+  "id": "38 synthetic-case-38",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:4551b98106930ea7c4050210147d8a282de3848dd16537411ae620ec68619f4b",
+   "digest": "sha256:5d52c29d419f20d2d48963508a215e655c3f747a6af714de2fd22ffcdd5bb65b",
    "mode": "replace",
-   "old_text": "@header ~r/(test\\/[A-Za-z0-9_\\/]+_test\\.exs):\\d+/\n\n  @doc \"Unique failing test files, in order of first failure.\"\n  @spec failing_files(Stri",
-   "path": "harness/lib/harness/bench/suite.ex",
+   "old_text": "@w186 ~w107/(test\\/[w69-w187-w188-9w189\\/]+w190\\.exs):\\w191+/\n\n  @w100 \"w174 w175 test w176, in w177 w36 w178 w179.\"\n  @w180 w181(w192",
+   "path": "harness/lib/harness/w184/w185.ex",
    "replace_all": false
   },
   "expect": {
@@ -554,27 +554,27 @@
   }
  },
  {
-  "id": "39 -h4-ghost-workspace-1796950890#0",
+  "id": "39 synthetic-case-39",
   "old_error": "apply_edit_route: apply_edit needs exactly one selector: sym",
   "args": {
-   "digest": "sha256:ecde63e304a0672bbe128da7cfe1e5cee7079acdf668d3bb6f22407795faaa02",
+   "digest": "sha256:a064939c72a8d2225ad2bc39ec515d0d458fa9f60c66ae482807194e2454f699",
    "mode": "replace",
-   "new_source": "setup do\n    # The app may already run the pool; start it only when nothing does.\n    case Process.whereis(Pool) do\n      nil -> start_super",
-   "path": "harness/test/harness/daemons/pool_test.exs"
+   "new_source": "w195 do\n    # w196 w197 w198 w199 w47 w20 w163; w200 w33 w46 when w201 w202.\n    case w146.w203(w204) do\n      nil -> w205",
+   "path": "harness/test/harness/w159/w160.exs"
   },
   "expect": {
    "error": "symbol is missing"
   }
  },
  {
-  "id": "40 -h4-ghost-workspace-1797008899#0",
+  "id": "40 synthetic-case-40",
   "old_error": "missing_source: new source text is required unless mode is d",
   "args": {
-   "digest": "sha256:dee1339cfaa41e0889669e63a735827fcc4a602c8311f5e2bc144856ec572853",
+   "digest": "sha256:4db8bd251dc52e07551745c53b2942765df905d60a50e332ebee928ebfdbb340",
    "mode": "replace",
-   "new_text": "test \"diagnostic\" do\n    state = :sys.get_state(Pool)\n    assert Map.has_key?(state, :entries), \"pool state: #{inspect(state)}\"\n  end",
-   "path": "harness/test/harness/daemons/pool_test.exs",
-   "symbol": "Harness.Daemons.PoolTest"
+   "new_text": "test \"w206\" do\n    w207 = :w208.w209(w204)\n    w145 w210.w211?(w207, :w212), \"w163 w207: #{w213(w207)}\"\n  end",
+   "path": "harness/test/harness/w159/w160.exs",
+   "symbol": "w41.w214.w215"
   },
   "expect": {
    "routes": "symbol",
@@ -584,13 +584,13 @@
   }
  },
  {
-  "id": "41 -h4-ghost-workspace-1797008899#0",
+  "id": "41 synthetic-case-41",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:dee1339cfaa41e0889669e63a735827fcc4a602c8311f5e2bc144856ec572853",
+   "digest": "sha256:b429ae8cb6f8e8c662ed50a9da9c9669537877fdabbc8008fdb49324043ca66a",
    "new_text": "",
-   "old_text": "# The pool is started by the application's supervision tree.",
-   "path": "harness/test/harness/daemons/pool_test.exs"
+   "old_text": "# w196 w163 w216 w217 w218 w20 w219'w29 w220 w221.",
+   "path": "harness/test/harness/w159/w160.exs"
   },
   "expect": {
    "routes": "text",
@@ -598,25 +598,25 @@
   }
  },
  {
-  "id": "42 -h4-ghost-workspace-1797019703#0",
+  "id": "42 synthetic-case-42",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:9d58212958d8dff1fb481f16934eec1786c884839c25e808a4f2ac852f6a190e",
+   "digest": "sha256:1af70ec3c6dbd34611a8e96649444ac00110aa1d0a2c2452abf76fa3e3217f63",
    "mode": "replace",
-   "old_text": "{:ok, pid} = Harness.Daemons.Pool.start_link()\n\n    {micros, result} =",
-   "path": "harness/test/harness/daemons/pool_missing_workspace_test.exs"
+   "old_text": "{:w95, w148} = w41.w214.w204.w222()\n\n    {w223, w97} =",
+   "path": "harness/test/harness/w159/w224.exs"
   },
   "expect": {
    "error": "old_text without new_text"
   }
  },
  {
-  "id": "43 h-h5-oban-test-race-1796951042#0",
+  "id": "43 synthetic-case-43",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:b5c633d8c6cc4c36cb9250c1234b5b4ec4f65529fd92731882704b8a5c1ac88e",
+   "digest": "sha256:3f971e0c341fe041f85937b1bdd4e030b464a3630070fb5b3d72ba0057a6221c",
    "new_text": "",
-   "old_text": "config :harness, Oban, testing: :manual",
+   "old_text": "config :harness, w225, w226: :w227",
    "path": "harness/config/test.exs",
    "replace_all": false
   },
@@ -626,12 +626,12 @@
   }
  },
  {
-  "id": "44 h-h5-oban-test-race-1797009180#0",
+  "id": "44 synthetic-case-44",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:e7c8f7280321dff58e8a3843b6cd579b21a25e0e6561526e5a5f982dcb1e06fc",
+   "digest": "sha256:4799494f2bab245641a5b66fbccd1e0f4c329c15546723ba7b590b0d24f32b37",
    "new_text": "",
-   "old_text": "config :harness, Oban, testing: :manual",
+   "old_text": "config :harness, w225, w226: :w227",
    "path": "harness/config/test.exs",
    "replace_all": false
   },
@@ -641,12 +641,12 @@
   }
  },
  {
-  "id": "45 h-h5-oban-test-race-1797010709#0",
+  "id": "45 synthetic-case-45",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:56a8c26f92ff110c04715737fe1d301ffa4632abff61d193d47b849db8d77da6",
+   "digest": "sha256:51032d7b563b26da085bf16c937ecab4060cb9cd5ed29f593862b0b7689a8880",
    "new_text": "",
-   "old_text": "config :harness, Oban, testing: :manual",
+   "old_text": "config :harness, w225, w226: :w227",
    "path": "harness/config/test.exs",
    "replace_all": false
   },
@@ -656,12 +656,12 @@
   }
  },
  {
-  "id": "46 h-h5-oban-test-race-1797027314#0",
+  "id": "46 synthetic-case-46",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:e7c8f7280321dff58e8a3843b6cd579b21a25e0e6561526e5a5f982dcb1e06fc",
+   "digest": "sha256:658ae283c31f4c77f6f5533bb8e0bb097a456d21a58560cdaf117847f1165c4d",
    "new_text": "",
-   "old_text": "config :harness, Oban, testing: :manual",
+   "old_text": "config :harness, w225, w226: :w227",
    "path": "harness/config/test.exs",
    "replace_all": false
   },
@@ -671,27 +671,27 @@
   }
  },
  {
-  "id": "47 guard-journal-shape-1796951140#0",
+  "id": "47 synthetic-case-47",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:4f1238ed39f1d1ff2dbb12a91c0386b1e5343296ef71c85dc2400e9b882c988a",
+   "digest": "sha256:3b1982fe4aa09d7a113c464c780615fc75303674b84db897a2f1e18822ad1405",
    "mode": "replace",
-   "old_text": "defp call(id, name, args), do: {id, name, args}\n\n  defp messages(calls) do\n    Enum.flat_map(calls, fn {id, name, args} ->\n      [\n        %",
-   "path": "harness/test/harness/loop/result_shape_test.exs"
+   "old_text": "defp w228(w66, w229, args), do: {w66, w229, args}\n\n  defp w230(w231) do\n    w106.w232(w231, fn {w66, w229, args} ->\n      [\n        %",
+   "path": "harness/test/harness/w233/w234.exs"
   },
   "expect": {
    "error": "old_text without new_text"
   }
  },
  {
-  "id": "48 guard-journal-shape-1796951140#0",
+  "id": "48 synthetic-case-48",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:4f1238ed39f1d1ff2dbb12a91c0386b1e5343296ef71c85dc2400e9b882c988a",
+   "digest": "sha256:8693fa1408a4b4cc08d26f578dbc3032c28f1a22dd4bbc88c5c3f6363df62139",
    "mode": "replace",
    "new_text": "",
-   "old_text": "defp call(id, name, args), do: {id, name, args}\n\n  defp messages(calls) do\n    Enum.flat_map(calls, fn {id, name, args} ->\n      [\n        %",
-   "path": "harness/test/harness/loop/result_shape_test.exs"
+   "old_text": "defp w228(w66, w229, args), do: {w66, w229, args}\n\n  defp w230(w231) do\n    w106.w232(w231, fn {w66, w229, args} ->\n      [\n        %",
+   "path": "harness/test/harness/w233/w234.exs"
   },
   "expect": {
    "routes": "text",
@@ -699,13 +699,13 @@
   }
  },
  {
-  "id": "49 guard-journal-shape-1797045930#0",
+  "id": "49 synthetic-case-49",
   "old_error": "apply_edit_route: apply_edit's old_text selector needs new_t",
   "args": {
-   "digest": "sha256:8cfeacc0ee34ef170e966a10d8e40e7a2fabbe43f08d5f85c593d9e9735634fe",
+   "digest": "sha256:a5f55519a71961fa883b4bf28fe25bff724740176381d972f0263b2dca74f5d0",
    "mode": "replace",
-   "old_text": "@spec failed?(String.t(), term()) :: boolean()\n  @spec failed?(String.t(), term()) :: boolean()\n  def failed?(name, text) when is_binary(tex",
-   "path": "harness/lib/harness/loop/result_shape.ex"
+   "old_text": "@w180 w235?(w182.w183(), w236()) :: w81()\n  @w180 w235?(w182.w183(), w236()) :: w81()\n  def w235?(w229, w237) when is_binary(w238",
+   "path": "harness/lib/harness/w233/w239.ex"
   },
   "expect": {
    "error": "old_text without new_text"

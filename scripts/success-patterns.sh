@@ -33,8 +33,7 @@
 #
 #   bin/devc.sh exec bash scripts/success-patterns.sh mine
 #
-# LIB defaults to /workspace/harness (main once S4 merges; a gate worktree
-# of the s4 branch until then).
+# LIB defaults to /workspace/harness (main once S4 merges; a checkout containing this change).
 set -euo pipefail
 
 CMD="${1:-mine}"

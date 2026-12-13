@@ -21,7 +21,7 @@ defmodule Harness.Induction.SuccessPatterns.Facts do
   mechanism counts cover EVERY apply_edit call: an ok route's tag counts
   under the mechanism (`text`, `symbol`, ...); a call the route rejected or
   that errored (the contract violations that come back as tool errors —
-  ds100: 10 of 54 calls, 19%) counts as `rejected`, as does an
+  draw 5: 10 of 54 calls, 19%) counts as `rejected`, as does an
   `apply_edit_route:` discretion fallback (the model re-decided). That
   denominator is what makes the templates' distributions comparable to the
   live router bands (text 74-82%, symbol ~7% are shares of ALL calls, not

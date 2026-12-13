@@ -221,7 +221,7 @@ defmodule Harness.Induction.CoderPromptsTest do
       # config only — never about the ambient process environment, which a
       # bench run legitimately populates (the cloud key arrives via
       # `docker exec --env-file`; asserting on it here poisons every bench
-      # workspace's suite run, as ds105's first draw showed).
+      # workspace's suite run, as draw 6's first draw showed).
       assert Application.get_env(:harness, :coder_clauses, false) == false
     end
   end
