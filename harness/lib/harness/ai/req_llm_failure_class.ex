@@ -55,6 +55,14 @@ defmodule Harness.AI.ReqLLMFailureClass do
     def classify(_error), do: {:indeterminate, "json_decode"}
   end
 
+  # A structured answer that does not match the schema asked for: the provider answered and the
+  # answer is unusable, the same shape of failure as an unparseable one. (Found by
+  # `Harness.Contracts.ReqLLMTest`: every leaf error of the pinned req_llm must have a class here, and
+  # this one fell to the vendor's `Any` fallback, which retries until the deadline.)
+  defimpl AshAgent.FailureClass, for: ReqLLM.Error.API.SchemaValidation do
+    def classify(_error), do: {:indeterminate, "schema_validation"}
+  end
+
   # Client-side: our own request was invalid; retrying cannot clear it.
   defimpl AshAgent.FailureClass, for: ReqLLM.Error.Validation.Error do
     def classify(_error), do: {:permanent, "validation"}

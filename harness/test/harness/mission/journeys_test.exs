@@ -22,7 +22,7 @@ defmodule Harness.Mission.JourneysTest do
         else: Application.delete_env(:harness, Journeys)
     end)
 
-    dir = Path.join(System.tmp_dir!(), "journeys-test-#{System.unique_integer([:positive])}")
+    dir = Harness.TestTmp.dir("journeys-test")
     File.mkdir_p!(Path.join(dir, "harness"))
     on_exit(fn -> File.rm_rf!(dir) end)
     %{worktree: dir}

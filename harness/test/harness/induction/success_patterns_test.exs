@@ -1,5 +1,5 @@
 defmodule Harness.Induction.SuccessPatternsTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Harness.Induction.SuccessPatterns
   alias Harness.Induction.SuccessPatterns.Facts

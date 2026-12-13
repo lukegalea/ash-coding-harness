@@ -8,7 +8,7 @@ defmodule Harness.Action.RunTest do
   (the S3/draw 6 lesson).
   """
 
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Harness.Action.{Catalog, Run}
   alias Harness.Intent.Record

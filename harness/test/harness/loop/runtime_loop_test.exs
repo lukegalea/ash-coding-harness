@@ -3,7 +3,7 @@ defmodule Harness.Loop.RuntimeLoopTest do
   The harness's side of the package's loop discipline: its tool names reach the
   guards, and the guards act on a history made of them.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   defp call(id, name, args),
     do: %{id: id, function: %{name: name, arguments: Jason.encode!(args)}}

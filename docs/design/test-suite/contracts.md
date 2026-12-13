@@ -1,0 +1,81 @@
+# Vendor contract tests (`Harness.Contracts.*`)
+
+Companion: [`lint.md`](lint.md).
+
+## What
+
+One test module per vendor boundary the harness's correctness stands on, each
+opening with `pins/0`, the version or commit it was written against.
+`Harness.Contracts.PinsTest` compares every declared pin with `mix.lock` (hex), the
+compiled application version, and the `vendor/PINS.md` table (vendored checkouts)
+and **fails when they differ**, naming the contract module to update: read the
+dependency's changelog, re-run `mix test --only contract`, fix what moved, then
+update `pins/0`. A bump of `mix.lock` or `PINS.md` becomes a deliberate act with a
+checklist. `PinsTest` also fails when a dependency in its required list
+(`ash ash_agent ash_oban oban req_llm`) has no contract module.
+
+| Module | Pin | What it characterises |
+|---|---|---|
+| `AshAgentTest` | `ash_agent` (vendor SHA) | `Stepper.due/3` is `needs_step` at queued, waiting-open, waiting-final and completed; `claim_step` defaults to 300 000 ms and `Stepper.step/3` refuses a `lease_for` option (so `StepLease` is the only way a call outlives the lease); `record_step` is fenced on `lease_epoch` and `step_seq`; `Wake` runs inside the invocation's transaction; `prepare_messages/2` must hand the stepper `%ReqLLM.Message{}` structs. |
+| `AshObanTest` | `ash_oban` | every trigger's scheduler job is `unique [period: :infinity, states: :incomplete]` and `:incomplete` includes `:executing` (the premise of `SchedulerRescue`); the step worker is not unique while executing. |
+| `ObanEngineTest` | `oban` | the real engine's unique insert takes `pg_try_advisory_xact_lock`: the second of two overlapping transactions is answered `conflict?: true`, `id: nil`, and nothing is inserted (the lost-wake-up mechanism, `docs/design/parked-runs.md`). |
+| `ReqLLMTest` | `req_llm` | `Context.*` constructors return `%ReqLLM.Message{}` with typed parts; `ToolCall.new/3`; `StreamChunk` constructors; the `StreamResponse` fields scripted models and `GuardedReqLLM` build; `classify/1`; and that every leaf error module of the pinned `req_llm` has a harness `FailureClass`. |
+| `AshCastTest` | `ash` | what `Ash.Type.String` does to a tool argument (`""`, `" "`, `"x \n"`, `"  x"` under default, `allow_empty?`, `trim?: false`); `apply_edit`'s `new_text` survives `""` and whitespace. |
+
+The vendor-side rows are characterisations, not mutations of the vendor (the
+clones are shared): they pass today and go red when the pin moves **and** the
+behaviour with it. What they cannot do is catch a vendor change with the pin
+untouched, which `PinsTest` makes loud on the next bump instead.
+
+## Decisions worth knowing
+
+- **No vendor `HEAD` check.** `PinsTest` does not compare the vendor clone's git
+  `HEAD`: the gate script puts every vendor at the `PINS.md` SHA by construction,
+  and bench and agent worktrees borrow whatever clone the host has, so the check
+  would turn a green suite red where the suite is used.
+- **The compaction vendor half is pinned by source, not by behaviour.** The
+  stepper's acceptance predicate is private and a run's runtime cannot be swapped
+  per test, so three patterns on the vendored `stepper.ex` fail when the rule or
+  the failure code moves. The behavioural half (the real runtime, a compaction
+  summary in the answer) is in the same test.
+- **`ObanEngineTest` needs no second Oban.** It takes the running (manual)
+  configuration and flips `testing: :disabled` on the struct for the call, so the
+  real engine path runs on the suite's repo, with two connections. The lock is a
+  try lock, so nothing waits.
+
+## How to run
+
+```sh
+cd harness
+mix test --only contract    # all five modules + PinsTest (PinsTest cannot run alone: it reads the other modules)
+mix test test/contracts     # the same, by path
+```
+
+They are in the default `mix test`. Tag: `@moduletag :contract`.
+
+## Findings of the first run
+
+1. **`ReqLLM.Error.API.SchemaValidation` had no failure class.** It fell to the
+   vendor's default, `:unclassified`, which retries until the run's deadline.
+   Fixed: `{:indeterminate, "schema_validation"}` in
+   `Harness.AI.ReqLLMFailureClass`, the same class as an unparseable answer.
+2. **Known gap, not fixed:** Ash's string cast trims every tool argument that does
+   not say `trim?: false` and turns `""` into `nil` unless `allow_empty?`.
+   `kit_write` with `content: "  def x, do: 1\n"` arrives as `"def x, do: 1"`, and
+   `kit_write` with `content: ""` is rejected, so an empty file cannot be created
+   through the tool. Two tests pin today's behaviour under the name `KNOWN GAP`, so
+   a change of the tool surface is a conscious test edit. Changing it alters what
+   the model may send, which belongs to the tool surface's owner.
+3. **Compaction cannot fire in a plain single-prompt run** (read from
+   `Compaction.plan/2`, not measured in a run): turns start at user messages, a run
+   journals one user prompt, and the last turn is always kept, so there is no span
+   to summarise unless the run carries repair or self-check user turns. The flags
+   are off by default.
+
+## Flake controls
+
+Deterministic: no clocks as synchronisation, no sleeps. The engine tests use two
+real connections and one `Task.await` with an upper bound after the other side has
+been told what to see. Hermetic: application config only, no `System.get_env`,
+scratch directories through `Harness.TestTmp`, and every row a test creates is
+deleted in `on_exit`.

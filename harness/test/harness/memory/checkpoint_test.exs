@@ -287,7 +287,7 @@ defmodule Harness.Memory.CheckpointTest do
         "acceptance" => "mix test exits 0 and the canary pings"
       })
 
-      insert_workspace(Ecto.UUID.generate(), "/tmp/ash-cp-#{run_id}", mission_id)
+      insert_workspace(Ecto.UUID.generate(), Harness.TestTmp.dir("ash-cp-#{run_id}"), mission_id)
     end
 
     insert_run(version_id, run_id, Keyword.put(opts, :mission, mission_id))

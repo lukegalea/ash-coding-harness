@@ -1,5 +1,5 @@
 defmodule Harness.Mission.SelfCheckTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Harness.Induction.JudgePrompts
   alias Harness.Induction.JudgePrompts.Evidence
@@ -68,7 +68,7 @@ defmodule Harness.Mission.SelfCheckTest do
       # HARNESS_SELF_CHECK_EVIDENCE, a mission's agent runs this suite as a
       # tool call, and the ambient env silently turned recording on. Recording
       # reads Application env only, so the ambient variable must be inert.
-      canary = Path.join(System.tmp_dir!(), "self-check-canary-#{System.unique_integer()}.jsonl")
+      canary = Harness.TestTmp.dir("self-check-canary") <> ".jsonl"
       System.put_env("HARNESS_SELF_CHECK_EVIDENCE", canary)
       on_exit(fn -> System.delete_env("HARNESS_SELF_CHECK_EVIDENCE") end)
 
@@ -79,7 +79,7 @@ defmodule Harness.Mission.SelfCheckTest do
     end
 
     test "a set path records one JSON line per judged criterion" do
-      path = Path.join(System.tmp_dir!(), "self-check-evidence-#{System.unique_integer()}.jsonl")
+      path = Harness.TestTmp.dir("self-check-evidence") <> ".jsonl"
       Application.put_env(:harness, :self_check_evidence_path, path)
       System.put_env("HARNESS_SELF_CHECK_CLAUSES", "check_each,judged_by_hidden_checks")
 
@@ -105,7 +105,7 @@ defmodule Harness.Mission.SelfCheckTest do
   end
 
   test "the staged verdict wrapper records every criterion entry when a path is set" do
-    path = Path.join(System.tmp_dir!(), "self-check-evidence-#{System.unique_integer()}.jsonl")
+    path = Harness.TestTmp.dir("self-check-evidence") <> ".jsonl"
     Application.put_env(:harness, :self_check_evidence_path, path)
 
     verdict = %{
@@ -165,7 +165,7 @@ defmodule Harness.Mission.SelfCheckTest do
   end
 
   test "a recorded evidence file proposes and claims honestly" do
-    path = Path.join(System.tmp_dir!(), "self-check-evidence-#{System.unique_integer()}.jsonl")
+    path = Harness.TestTmp.dir("self-check-evidence") <> ".jsonl"
 
     planted = [:check_each, :judged_by_hidden_checks]
     others = Enum.reject(JudgePrompts.clauses_subsets(), &(&1 == planted))
