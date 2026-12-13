@@ -14,7 +14,7 @@ defmodule Harness.Induction.IR do
   posterior's probabilities gate nothing.
   """
 
-  @callback name() :: :laws | :judge_prompts | :failure_clusters
+  @callback name() :: :laws | :judge_prompts | :failure_clusters | :coder_prompts
   @callback space() :: module()
   @callback proposers() :: [module()]
   @callback scorer() :: module()

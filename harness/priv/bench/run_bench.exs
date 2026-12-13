@@ -52,7 +52,7 @@ limit_raw = System.get_env("HARNESS_BENCH_LIMIT")
 limit =
   if limit_raw && limit_raw =~ ~r/^\d+$/, do: String.to_integer(limit_raw), else: nil
 
-# Rep 4: runs start under a mission (the done-condition runs). The catalogue's
+# Mission mode: runs start under a mission (the done-condition runs). The catalogue's
 # check scripts are read from the pristine checkout, never from this worktree.
 mission_mode? = System.get_env("HARNESS_BENCH_MISSION") == "1"
 
@@ -238,7 +238,17 @@ defmodule Bench do
 
   # --- run one ticket -------------------------------------------------------
 
-  def run_ticket(run_key, prompt, expects, started_at, owner, mission_key, model, item_key \\ nil) do
+  def run_ticket(
+        run_key,
+        prompt,
+        expects,
+        started_at,
+        owner,
+        mission_key,
+        model,
+        item_key \\ nil,
+        check_kind \\ nil
+      ) do
     # The dispatch resolves the worktree through the run's subject
     # (run -> Harness.Mission.Workspace -> path); without it every tool call
     # degrades to workspace_unavailable. The bench's acceptance brought the
@@ -306,7 +316,7 @@ defmodule Bench do
 
           attrs =
             if item_key do
-              # Rep 4: the run starts under the ticket's approved mission.
+              # Mission mode: the run starts under the ticket's approved mission.
               {:ok, mission} =
                 case Harness.Bench.MissionArm.prepare(item_key, workspace, agent) do
                   {:ok, _} = ok -> ok
@@ -328,6 +338,14 @@ defmodule Bench do
 
           started
       end
+
+    # The success-pattern seed row: the matched template's prior (suggested
+    # envelope + expected mechanism distribution) as one intent-surface row.
+    # Proposal-only and best-effort: it writes nothing but the row (no prompt
+    # text, no meter), and a seed failure never fails the run it seeds.
+    if is_atom(check_kind) do
+      Harness.Induction.SuccessPatterns.seed_run(run.id, check_kind)
+    end
 
     # The mission arm has no person: a run the done-condition parked for review ends the ticket.
     final = Dev.Acceptance.watch(run, 10, terminal_blocked: if(item_key, do: [:review], else: []))
@@ -481,7 +499,8 @@ rows =
   for path <- ticket_files do
     ticket_id = path |> Path.basename() |> String.replace(~r/\.md$/, "")
     content = File.read!(path)
-    %{prompt: prompt, expect: expects} = Bench.parse_ticket(content)
+    parsed = Bench.parse_ticket(content)
+    %{prompt: prompt, expect: expects} = parsed
 
     if String.trim(prompt) == "" do
       IO.puts("#{ticket_id}: SKIP (empty prompt)")
@@ -499,7 +518,11 @@ rows =
             owner,
             mission_key,
             model,
-            if(mission_mode?, do: Harness.Bench.MissionArm.item_key(tickets_dir, ticket_id))
+            if(mission_mode?, do: Harness.Bench.MissionArm.item_key(tickets_dir, ticket_id)),
+            # S4: the seed-time goal shape is what the ticket DECLARES —
+            # `check: suite` is the suite kind, any check script is the
+            # script kind (the catalogue's rule).
+            if(parsed[:check] == "suite", do: :suite, else: :script)
           )
         rescue
           e ->

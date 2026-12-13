@@ -27,6 +27,101 @@ Per-slice contracts live in the slice docs (`2026-12-11-intent-record.md`,
 `2026-12-11-command-catalog.md`). Gating: the first apply_edit draw (ds95,
 below) landed before S1.
 
+---
+
+## Evidence bar — S2 verdict (2026-12-11)
+
+S2's decision rule, measured before the seam shipped: the
+journal-replay hit rate over the ds95/ds100 corpora (read-only, no fire;
+`scripts/observation-intent.sh`) lands in the 10–30% band on the rule's
+denominator (early observation calls, read/grep/glob, first 8 steps:
+ds95 0.1667, ds100 0.1818; reads-only 0.45/0.50). Verdict: the proposal
+path ships BEHIND `HARNESS_OBSERVATION_INTENT=1` — extractors, records
+(`observation.compile`, compiler_version) and the replay tooling ship
+regardless. 10/10 hand-verified predictions against the raw journal.
+obs_v1 (paths only) scored 0.0000; the module-reference vocabulary
+(obs_v2) is what earned the 10–30% band. A grep/glob-shaped vocabulary
+is the next candidate referent kind, and the evidence for it is the
+same replay, re-run.
+
+---
+
+## Evidence bar — S3 verdict (2026-12-11)
+
+S3's decision rule, stated before the rows: the induced-clause block
+ships default-ON only if resolution is equal-or-better at no material
+cost increase AND at least one clause-set ticket flips baseline-fail →
+resolve; otherwise it ships behind `HARNESS_CODER_CLAUSES=1` (default
+OFF, mechanism kept) or not at all. The draw: ds106, 11 tickets × 2 arms
+(harness = today's default without the block; harness-clauses =
+coder-bench-clauses, the replay's top three clauses as the
+`<!-- induced:1 -->` block). Data: resolution 9/11 vs 8/11 (the one flip
+f5-note-pin; zero regressions; h2/h6 env_blocked in both arms — 9
+comparable cells), but **+29% wall / +28% calls / +56% tokens** — the
+cost clause fails. Verdict: **the block ships behind
+`HARNESS_CODER_CLAUSES=1`, default OFF; the mechanism is kept but the
+default is not earned.** The kernel's proposal path earned its keep —
+the corpora replay (21 failed bench runs, no model call) produced five
+signature-grounded clauses with provenance, and the machinery (fenced
+block, byte-identical expiry round trip, `coder_prompt.clause` intent
+rows, `expire/2` over recorded draws) is in place for the next proposal.
+Small-sample caveat: one draw, 9 comparable cells; a larger draw at
+material-neutral cost is what a default-ON flip would take. Draw 1
+(ds105) was voided by an environment-reading test (the bench legitimately
+carries the cloud key in its env; asserting its absence poisoned every
+workspace suite) — the hermeticity guarantee lives in runtime.exs, never
+in environment peeking.
+---
+
+## Evidence bar — S4 verdict + the sequence close-out (2026-12-11)
+
+S4's decision rule, stated before the rows (committed before the draw
+existed): the seed-row path ships default-ON only if the patterns arm's
+resolution is equal-or-better AND a material speed/cost improvement shows
+(median wall of resolved tickets ≥10% lower, or materially fewer
+calls/tokens); ELSE, at equal-or-better resolution with no materially
+worse axis, it ships behind `HARNESS_SUCCESS_PATTERNS=1` (default OFF);
+ELSE the mechanism is kept but nothing flips.
+
+S4's draw (ds110, 11 tickets × 2 arms — the seed-row path rides only
+`harness-patterns`; leakcheck 0): the seeded arm resolved **7/11 vs the
+baseline's 9/11** (2 regressions — f5-note-pin, f7-note-bulk, both
+known-flaky check failures on a surface that writes nothing model-facing —
+0 wins), with no material speed difference (both-resolved median wall
+88 s vs 90 s, inside the ±10% band). Verdict per the rule stated before
+the rows: **not earned — the seed-row path ships behind
+`HARNESS_SUCCESS_PATTERNS=1`, default OFF; the mechanism is kept.** The
+prior is real (9 `success_pattern.seed` rows in the surface, one per
+seeded run) and the expiry checks stand (acceptance draw, nothing
+expires). A template set is recorded for the next proposal; earning a
+default means a draw where the prior demonstrably helps — which for a
+row that cannot steer a run was never the claim; the claim is a cheap,
+honest review surface, and it is one.
+
+### The S0–S4 sequence (close-out)
+
+| Slice | Mechanism | Verdict mechanism | Outcome |
+|---|---|---|---|
+| S1 Intent.Record | one journal unit per deterministic decision / explicit discretion fallback; the `(decision_point, run_id, seq)` surface; journal replay projects past corpora | standing left-shift ratio (deterministic vs discretion), no fire needed | landed on main `053a6d9`; the plane's one surface, every later slice writes rows into it |
+| S2 Observation intents | referent extractors over DECLARED inputs compile to kit queries; answers proposed as capped pre-model notes | journal-replay hit rate over ds95/ds100, rule stated before replay (10–30% band) | replay hit the band (0.17/0.18; reads-only 0.45/0.50); ships behind `HARNESS_OBSERVATION_INTENT=1`; extractors + `observation.compile` rows ship regardless |
+| S3 Induced coder prompts | failure-history clauses as a fenced block in the coder instructions; accepted only by an A/B draw | pre-stated rule over an 11-ticket × 2-arm draw (ds106); ds105 voided by an environment-reading test — the hermeticity lesson | 9/11 vs 8/11 at +29% wall / +56% tokens: cost clause fails; ships behind `HARNESS_CODER_CLAUSES=1` default OFF; mechanism kept |
+| S4 Success-pattern laws | templates mined from completed resolved runs (goal shape, check profile, mechanism distribution, envelope quartiles, provenance); the prior rides ONE Intent-surface row — never prompt text, never a meter | pre-stated rule over ds110 (11 × 2 arms); expiry = pure checks over recorded draws for both S3's clauses and S4's templates | worse resolution at neutral speed (7/11 vs 9/11, 2 regressions > 0 wins; medians 88s vs 90s): NOT earned — ships behind `HARNESS_SUCCESS_PATTERNS=1` default OFF; the row surface is real (9 seed rows in ds110) and both expiry checks stand |
+
+**Sequence verdict:** the intent plane holds its
+doctrine end to end — the kernel proposes from the harness's own
+journal, declarations decide (a pre-stated rule over a recorded draw, or a
+replay when no fire is needed), and nothing model-facing shipped without
+bench evidence. Two of four slices earned their proposal path (S2's
+replay band, S1's standing ratio); two earned the mechanism but not the
+default (S3 — the cost clause failed; S4 — worse resolution on a
+non-model-facing prior), each shipping behind an
+explicitly-named flag with the expiry check in place for the next
+proposal. The evidence bar's lessons are in the tree: purity makes
+replay measurement exact (S2, S4 mine with no fire); assertions about the
+bench environment read this app's config, never the process environment
+(S3's ds105); prompt text must earn its place in a draw, and a prior that
+cannot steer costs one row (S4).
+
 ### The command catalog rides the plane (2026-12-11)
 
 The command catalog landed (verdicts for it are in the results below) and lands on this plane in full: the census's verb
@@ -46,7 +141,8 @@ replay census (186/314 = 59.2% of ds95/ds100/ds106 shell calls
 declarable, 11 of 91 malformed heads legalized) is the method
 once more: the kernel's next proposal (migrate verbs, a scoped find/rm,
 an env-carrying mix form) is already sitting in the recorded failure
-history, admission only by measurement. The catalog's draws and verdict are in the results below.
+history, admission only by measurement. Sequence state: S0–S4 closed as
+above; the catalog's draws and verdict are in the results below.
 
 ---
 
