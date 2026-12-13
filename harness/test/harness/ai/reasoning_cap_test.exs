@@ -200,9 +200,10 @@ defmodule Harness.AI.ReasoningCapTest do
       assert out.headers == request(%{}).headers
     end
 
-    test "an OpenAI-compatible server (the local serve): chat_template_kwargs.enable_thinking=false" do
+    test "an OpenAI-compatible server (the local serve): reasoning_effort none, the switch it honours, and the template kwarg" do
       assert {:ok, hook} = ReasoningCap.thinking_off_hook(%{id: "q/q", provider: :openai})
       body = hook.(request(%{})).body |> Jason.decode!()
+      assert body["reasoning_effort"] == "none"
       assert body["chat_template_kwargs"] == %{"enable_thinking" => false}
       assert body["stream"] == true
     end
