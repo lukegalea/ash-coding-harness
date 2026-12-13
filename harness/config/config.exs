@@ -106,6 +106,12 @@ config :harness, :oban,
     # lease/recover triggers are scheduled jobs, not crontab entries.
     crontab: []
   ],
+  plugins: [
+    # A trigger's scheduler job is unique while `executing`, so one orphaned by a
+    # hard BEAM stop (the bench's one-shot scripts end with System.halt/1) switches
+    # that sweep off for every later BEAM on the database.
+    {Harness.Oban.SchedulerRescue, domains: [Harness.Domain]}
+  ],
   queues: [
     default: 4,
     step: 16,
