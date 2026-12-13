@@ -85,6 +85,27 @@ defmodule Harness.ModelCall do
       default(false)
     end
 
+    # The reasoning cap the call ran under (`Harness.AI.ReasoningCap`), whether it ended the
+    # stream, and the harness's own estimate of the reasoning the stream had produced.
+    attribute :reasoning_cap, :integer do
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+    end
+
+    attribute :cap_hit, :boolean do
+      public?(true)
+      writable?(true)
+      allow_nil?(false)
+      default(false)
+    end
+
+    attribute :reasoning_est, :integer do
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+    end
+
     attribute :started_at, :utc_datetime_usec do
       public?(true)
       writable?(true)
@@ -161,13 +182,13 @@ defmodule Harness.ModelCall do
       description("Open a journal row for a call in flight.")
       # Params, not arguments: Ash 3.37 arguments have no attribute mapping,
       # so the caller's %{caller:, model:, input:} map must hit accept.
-      accept([:caller, :model, :input, :attempt])
+      accept([:caller, :model, :input, :attempt, :reasoning_cap])
     end
 
     update :finalize do
       description("Close a row when the stream is consumed or the call fails.")
       # Params, not arguments (see `open`).
-      accept([:status, :output, :usage, :error, :stalled])
+      accept([:status, :output, :usage, :error, :stalled, :cap_hit, :reasoning_est])
       change(set_attribute(:completed_at, &DateTime.utc_now/0))
     end
 

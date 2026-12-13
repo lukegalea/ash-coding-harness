@@ -40,14 +40,19 @@ defmodule Harness.AgentRuntime do
   def loop_options(version, _run, caller) do
     case config() do
       {:ok, model, req_llm_opts} ->
-        if version.model_profile != @profile do
-          {:error, {:unknown_model_profile, version.model_profile}}
-        else
+        with :ok <- check_profile(version),
+             {:ok, cap} <- Harness.AI.ReasoningCap.for_version(version),
+             {:ok, thinking} <- Harness.AI.ReasoningCap.thinking_for_version(version),
+             :ok <- check_cap(cap || thinking, model) do
           {:ok,
            [
              model: model,
              req_llm: req_llm(),
-             req_llm_opts: Keyword.put(req_llm_opts, :caller, caller)
+             req_llm_opts:
+               req_llm_opts
+               |> put_cap(cap)
+               |> put_thinking(thinking)
+               |> Keyword.put(:caller, caller)
            ]}
         end
 
@@ -55,6 +60,24 @@ defmodule Harness.AgentRuntime do
         {:error, reason}
     end
   end
+
+  defp check_profile(%{model_profile: @profile}), do: :ok
+  defp check_profile(version), do: {:error, {:unknown_model_profile, version.model_profile}}
+
+  # A reasoning cap or thinking-off needs a provider path that has a switch for it; a run
+  # that asks for one the model cannot honour is refused up front, not run uncapped.
+  defp check_cap(nil, _model), do: :ok
+
+  defp check_cap(_cap, model) do
+    if Harness.AI.ReasoningCap.supported?(model),
+      do: :ok,
+      else: {:error, {:reasoning_cap_unsupported, model}}
+  end
+
+  defp put_cap(opts, nil), do: opts
+  defp put_cap(opts, cap), do: Keyword.put(opts, :reasoning_cap, cap)
+  defp put_thinking(opts, nil), do: opts
+  defp put_thinking(opts, thinking), do: Keyword.put(opts, :thinking, thinking)
 
   @impl true
   def around_step(run, fun), do: Harness.Memory.CompletionHook.around_step(run, fun)

@@ -62,6 +62,22 @@ defmodule Harness.AI.GuardedReqLLM do
 
   `transport:` names the module whose `stream_text/3` makes the request
   (default `ReqLLM`); it is the test seam.
+
+  ## Reasoning cap
+
+  A `:reasoning_cap` option (`Harness.AgentRuntime` passes the agent version's
+  `Harness.AI.ReasoningCap`; absent by default, and then nothing here changes) bounds how long a
+  model may reason before it acts. While draining an attempt the call counts the stream's
+  thinking chunks and bytes; when the estimate (`ReasoningCap.estimate/2`) reaches the cap the
+  stream is closed and the SAME call is made again with thinking switched off
+  (`ReasoningCap.thinking_off_hook/1`): a journaled `failed` row (`cap_hit: true`, error
+  "reasoning_cap") and the retry's row, same caller. The retry carries no cap, and does not
+  spend a stall attempt. Every row of a capped run records the cap it ran under and the
+  harness's reasoning estimate (`reasoning_cap`, `reasoning_est`).
+
+  A `thinking: :off` option (`HARNESS_REASONING=off`) is the same switch from the first attempt on:
+  every attempt carries the provider's thinking-off field (`ReasoningCap.thinking_off_hook/1`) and no
+  cap applies.
   """
   require Logger
 
@@ -101,6 +117,8 @@ defmodule Harness.AI.GuardedReqLLM do
   def stream_text(model, messages, opts) do
     caller = Keyword.get(opts, :caller)
     label = label(model)
+    {limit, opts} = Keyword.pop(opts, :reasoning_cap)
+    {thinking, opts} = Keyword.pop(opts, :thinking)
     # The pre-model seam (slice 3.2): project rules, fold, guard steering.
     # The journal row records what the model actually saw.
     messages = Harness.Loop.Context.prepare(messages, model, caller)
@@ -109,22 +127,57 @@ defmodule Harness.AI.GuardedReqLLM do
     # req_llm validates every key it receives and rejects unknowns, so it must
     # not be forwarded to the real ReqLLM.
     deadline = now_ms() + lease_budget_ms()
-    attempt(model, label, messages, req_opts(opts, caller), caller, 1, policy(), deadline)
+
+    attempt(
+      model,
+      label,
+      messages,
+      req_opts(opts, caller),
+      caller,
+      1,
+      policy(),
+      deadline,
+      cap_state(model, limit, thinking)
+    )
   end
 
-  defp attempt(model, label, messages, opts, caller, n, policy, deadline) do
-    last? = n >= policy.attempts
+  # nil: no cap. Otherwise the cap, whether this call already ran the thinking-off retry,
+  # how many such retries (they do not spend stall attempts), and the switch to send.
+  # `thinking: :off` (HARNESS_REASONING=off) is the same state entered at the first attempt: every attempt
+  # carries the thinking-off switch and no cap applies.
+  defp cap_state(_model, nil, nil), do: nil
 
-    case policy.transport.stream_text(
-           model,
-           messages,
-           attempt_opts(opts, n, policy, last?, deadline)
-         ) do
+  defp cap_state(model, limit, thinking)
+       when (is_nil(limit) or (is_integer(limit) and limit > 0)) and thinking in [nil, :off] do
+    case Harness.AI.ReasoningCap.thinking_off_hook(model) do
+      {:ok, hook} -> %{limit: limit, hook: hook, off?: thinking == :off, retries: 0}
+      {:error, reason} -> raise ArgumentError, "reasoning cap cannot run here: #{inspect(reason)}"
+    end
+  end
+
+  defp cap_retries(nil), do: 0
+  defp cap_retries(%{retries: retries}), do: retries
+
+  # The cap an attempt runs under: none once thinking is off.
+  defp active_limit(%{limit: limit, off?: false}), do: limit
+  defp active_limit(_), do: nil
+
+  defp with_thinking_off(opts, %{off?: true, hook: hook}),
+    do: Keyword.put(opts, :on_finch_request, hook)
+
+  defp with_thinking_off(opts, _cap), do: opts
+
+  defp attempt(model, label, messages, opts, caller, n, policy, deadline, cap) do
+    last? = n - cap_retries(cap) >= policy.attempts
+    limit = active_limit(cap)
+    request_opts = opts |> attempt_opts(n, policy, last?, deadline) |> with_thinking_off(cap)
+
+    case policy.transport.stream_text(model, messages, request_opts) do
       {:ok, %ReqLLM.StreamResponse{} = response} ->
-        record = open_record(caller, label, messages, n)
+        record = open_record(caller, label, messages, n, limit)
 
-        case drain(response) do
-          {:ok, chunks, content} ->
+        case drain(response, limit) do
+          {:ok, chunks, content, estimate} ->
             if not last? and retry_budget?(deadline) and truncated?(response) do
               ReqLLM.StreamResponse.close(response)
               fail_attempt(record, "truncated: finish_reason length", false)
@@ -134,11 +187,28 @@ defmodule Harness.AI.GuardedReqLLM do
                   "of #{policy.attempts}); asking again"
               )
 
-              attempt(model, label, messages, opts, caller, n + 1, policy, deadline)
+              attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
             else
-              finalize_stream(record, content)
+              finalize_stream(record, content, limit && estimate)
               {:ok, %{response | stream: chunks}}
             end
+
+          {:capped, estimate} ->
+            # The model has used its reasoning budget: stop the stream and ask the same call again
+            # with thinking off. Closing also stops the metadata handle.
+            ReqLLM.StreamResponse.close(response)
+            cap_attempt(record, estimate)
+
+            Logger.info(
+              "Harness.AI.GuardedReqLLM: reasoning reached the cap (#{caller}, attempt #{n}, ~#{estimate} of " <>
+                "#{limit} tokens); asking again with thinking off"
+            )
+
+            attempt(model, label, messages, opts, caller, n + 1, policy, deadline, %{
+              cap
+              | off?: true,
+                retries: cap.retries + 1
+            })
 
           {:raised, error, stacktrace} ->
             # The raw stream already unwound; closing stops its metadata handle.
@@ -152,7 +222,7 @@ defmodule Harness.AI.GuardedReqLLM do
                   "#{policy.attempts}, #{policy.stall} limit #{policy.stall_ms} ms); asking again"
               )
 
-              attempt(model, label, messages, opts, caller, n + 1, policy, deadline)
+              attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
             else
               :erlang.raise(:error, error, stacktrace)
             end
@@ -180,15 +250,35 @@ defmodule Harness.AI.GuardedReqLLM do
   # The raw stream's own terminal runs inside the reduce, so a stream that
   # reached its natural end is left to the ToolLoop's cleanup (the metadata
   # handle must outlive it, see the moduledoc). Chunks are accumulated in
-  # reverse and the output text as iodata.
-  defp drain(%ReqLLM.StreamResponse{stream: raw}) do
-    {chunks, text} =
-      Enum.reduce(raw, {[], []}, fn chunk, {chunks, text} ->
+  # reverse and the output text as iodata. Under a cap the thinking chunks
+  # and bytes are counted, and the reduce stops the moment the estimate
+  # reaches it: `{:capped, estimate}`.
+  defp drain(%ReqLLM.StreamResponse{stream: raw}, limit) do
+    drained =
+      Enum.reduce_while(raw, {[], [], 0, 0}, fn chunk,
+                                                {chunks, text, think_chunks, think_bytes} ->
         text = if chunk.type == :content, do: [text, chunk.text || ""], else: text
-        {[chunk | chunks], text}
+
+        {think_chunks, think_bytes} =
+          if chunk.type == :thinking,
+            do: {think_chunks + 1, think_bytes + byte_size(chunk.text || "")},
+            else: {think_chunks, think_bytes}
+
+        estimate = Harness.AI.ReasoningCap.estimate(think_chunks, think_bytes)
+
+        if limit && chunk.type == :thinking && estimate >= limit,
+          do: {:halt, {:capped, estimate}},
+          else: {:cont, {[chunk | chunks], text, think_chunks, think_bytes}}
       end)
 
-    {:ok, Enum.reverse(chunks), IO.iodata_to_binary(text)}
+    case drained do
+      {:capped, estimate} ->
+        {:capped, estimate}
+
+      {chunks, text, think_chunks, think_bytes} ->
+        {:ok, Enum.reverse(chunks), IO.iodata_to_binary(text),
+         Harness.AI.ReasoningCap.estimate(think_chunks, think_bytes)}
+    end
   rescue
     error -> {:raised, error, __STACKTRACE__}
   end
@@ -251,12 +341,21 @@ defmodule Harness.AI.GuardedReqLLM do
     end
   end
 
-  defp finalize_stream(nil, _content), do: :ok
+  defp finalize_stream(nil, _content, _estimate), do: :ok
 
-  defp finalize_stream(record, content) do
+  # `estimate` is nil for a call without a cap: its row is exactly what it was before the cap existed.
+  defp finalize_stream(record, content, estimate) do
+    params = %{status: :completed, output: %{:output_text => content, :parts => :sealed}}
+    params = if estimate, do: Map.put(params, :reasoning_est, estimate), else: params
+    Ash.update(record, params, action: :finalize, actor: @owner)
+  end
+
+  defp cap_attempt(nil, _estimate), do: :ok
+
+  defp cap_attempt(record, estimate) do
     Ash.update(
       record,
-      %{status: :completed, output: %{:output_text => content, :parts => :sealed}},
+      %{status: :failed, error: "reasoning_cap", cap_hit: true, reasoning_est: estimate},
       action: :finalize,
       actor: @owner
     )
@@ -273,9 +372,11 @@ defmodule Harness.AI.GuardedReqLLM do
     )
   end
 
+  # A non-streamed completion is never capped: the option is dropped, as `req_llm` rejects unknown keys.
   def completion(model, messages, opts) do
     caller = Keyword.get(opts, :caller)
     label = label(model)
+    opts = Keyword.drop(opts, [:reasoning_cap, :thinking])
 
     case ReqLLM.generate_text(model, messages, req_opts(opts, caller)) do
       {:ok, response} ->
@@ -308,7 +409,7 @@ defmodule Harness.AI.GuardedReqLLM do
   # `Harness.Telemetry` ties a model call to its run's trace and its
   # journal row, without guessing from process state.
   #
-  # A cloud model  also asks req_llm for raw payload capture, only so
+  # A cloud model also asks req_llm for raw payload capture, only so
   # the stop event carries the response's served model and provider
   # (`Harness.Model.Served`). The telemetry handler keeps those two strings and
   # drops the payload; nothing here stores or exports it.
@@ -349,13 +450,11 @@ defmodule Harness.AI.GuardedReqLLM do
     end
   end
 
-  defp open_record(caller, label, messages, attempt) do
-    case Ash.create(
-           ModelCall,
-           %{caller: caller, model: label, input: messages, attempt: attempt},
-           action: :open,
-           actor: @owner
-         ) do
+  defp open_record(caller, label, messages, attempt, limit \\ nil) do
+    params = %{caller: caller, model: label, input: messages, attempt: attempt}
+    params = if limit, do: Map.put(params, :reasoning_cap, limit), else: params
+
+    case Ash.create(ModelCall, params, action: :open, actor: @owner) do
       {:ok, record} ->
         record
 
