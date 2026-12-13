@@ -1,5 +1,5 @@
 defmodule Harness.Induction.CoderPromptsTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Harness.Induction.CoderPrompts
   alias Harness.Induction.CoderPrompts.{Evidence, Scorer, Space}
@@ -463,8 +463,7 @@ defmodule Harness.Induction.CoderPromptsTest do
 
   describe "the evidence reader" do
     test "read/1 skips malformed lines and keeps rows in file order" do
-      path =
-        Path.join(System.tmp_dir!(), "coder-prompts-evidence-#{System.unique_integer()}.jsonl")
+      path = Harness.TestTmp.dir("coder-prompts-evidence") <> ".jsonl"
 
       on_exit(fn -> File.rm(path) end)
 
