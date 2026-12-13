@@ -31,7 +31,8 @@ defmodule Harness.Model.Select do
       :model_id,
       :base_url,
       :api_key,
-      :provider_order
+      :provider_order,
+      :stall_limit_ms
     ]
 
     @type t :: %__MODULE__{
@@ -41,7 +42,8 @@ defmodule Harness.Model.Select do
             model_id: String.t(),
             base_url: String.t() | nil,
             api_key: String.t() | nil,
-            provider_order: [String.t()] | nil
+            provider_order: [String.t()] | nil,
+            stall_limit_ms: pos_integer() | nil
           }
   end
 
@@ -85,7 +87,8 @@ defmodule Harness.Model.Select do
          model_id: entry.model,
          base_url: base_url(entry, env),
          api_key: api_key,
-         provider_order: provider_order(entry, env)
+         provider_order: provider_order(entry, env),
+         stall_limit_ms: Map.get(entry, :stall_limit_ms)
        }}
     end
   end
