@@ -88,7 +88,7 @@
     "lib/harness/w421.ex",
     "lib/harness/w76.ex",
     "test/harness/w381.exs",
-    "priv/w139/w18/20261211220634w422.exs"
+    "priv/w139/w18/w422.exs"
    ]
   },
   "pass": false,
@@ -290,7 +290,7 @@
   "params": {
    "env": {
     "HARNESS_CLOUD_APPROVED": "openrouter",
-    "HARNESS_MODEL_KEY": "deepseek-v41-flash",
+    "HARNESS_MODEL_KEY": "example-model",
     "OPENROUTER_API_KEY": "sk-test-not-real"
    },
    "target": "test/harness/model/registry_test.exs"

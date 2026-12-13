@@ -8,10 +8,11 @@ defmodule Harness.Action.CatalogAliasTest do
   without guessing (`fs.grep` `path` for `paths`, `fs.ls` `paths` for `path`, `git.log` `path` for
   `paths` and `limit` for `count`). Everything else stays refused with the teaching error.
 
-  `test/fixtures/run_refusals.json` holds the 86 distinct argument shapes of those refusals (the
-  `count` field is how often each was recorded; long `code` strings are cut) and, per shape,
-  whether it passes the contract once the aliases are read. The label is worked out by hand from
-  the declarations, not by running the layer.
+  `test/fixtures/run_refusals.json` is a masked recording of the 86 distinct argument shapes of
+  those refusals: identifiers and paths are replaced by neutral tokens, while the verbs, the error
+  messages and the shapes are kept (the `count` field is how often each was recorded; long `code`
+  strings are cut). Per shape it also says whether the shape passes the contract once the aliases
+  are read; that label is worked out by hand from the declarations, not by running the layer.
   """
 
   use ExUnit.Case, async: true
