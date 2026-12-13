@@ -8,7 +8,7 @@ reconciliation changed. It was written on 2026-12-09.
 ## What was compared
 
 - The public line's `main` at `6fb2a68` and the private line's `main` at
-  `7392a6e`. The histories are unrelated; the comparison is between trees,
+  the time. The histories are unrelated; the comparison is between trees,
   not commits.
 - Method: a full tree diff between the two checkouts, then an
   identifier-token comparison of the 122 shared non-document source files
@@ -44,8 +44,7 @@ nothing there.
 
 ## Architecture decisions the public tree still honours
 
-Each line below names the private document that carries the full contract;
-the public tree implements it.
+Each line below names a contract the public tree implements.
 
 - The mission mechanism: goal, envelope, done-condition, evidence.
 - The native engine path, slices 3.x: `Harness.Execution.Runner` /
@@ -73,12 +72,11 @@ over the code:
   records, the two pure readers (`Harness.Tools.TestReport.parse/1`,
   `Harness.Bench.Suite.classify/1`), and the bench TSV's `check_detail`.
 - A cited plan document (`ash-synthesis`) was absent from every branch that
-  cited it when this record was written (2026-12-09); it was published on
-  upstream main on 2026-12-10 (commit `85121c4b`, "the Ash Synthesis
-  programme plan"). Its §6 B assigns this repository the consumer role —
+  cited it when this record was written (2026-12-09); it has since been
+  published upstream. It assigns this repository the consumer role —
   the kernel, Gate 0 and the ladder inherited, the harness's own IRs and
-  corpora owned here, releases through the gated-release flow — and its
-  §8 defines the pass bars the arms and counterexample work is held to.
+  corpora owned here, releases through the gated-release flow — and it
+  defines the pass bars the arms and counterexample work is held to.
   The contradiction is resolved; the bullets below stand.
 - The private line's working-origin rule versus this repository being the
   product: resolved to public-first, see *Working origin* above.
@@ -103,7 +101,5 @@ Recorded, deliberately not fixed:
 - `scripts/bench-lib.sh` allow-lists a script that does not exist here.
 - The compose `enterprise` service mounts a source tree outside this
   repository.
-- `HARNESS_BONSAI_URL` and `HARNESS_JUDGE_LOCAL_URL` are set in the dev
-  environment and read nowhere.
 - One migration file name carries an internal ticket id; it is not renamed
   because Ecto tracks migrations by file name.
