@@ -20,7 +20,7 @@
 # `run` replays the dumps (absolute paths) through the pure instruments and prints the report. It
 # runs where the harness compiles (the app container), in LIB's priv/bench/call_level.exs:
 #
-#   bin/devc.sh exec bash scripts/call-level.sh run --lib /workspace/.worktrees/<gate>/harness --tsv /tmp/gate-state/draw 10.tsv gate=/tmp/gate-state/gate.jsonl
+#   bin/devc.sh exec bash scripts/call-level.sh run --lib /workspace/harness --tsv /tmp/draw.tsv gate=/tmp/gate.jsonl
 #
 # Modes of `run` (default: every selected arm's instruments): `--pairs` the paired comparisons with
 # intervals, `--noise` the false-alarm rate of those intervals (same-interface arms compared pairwise),
