@@ -107,7 +107,7 @@ Recorded, deliberately not fixed:
 ## Sync state (2026-12-13)
 
 This tree carries the private line's product code through the lanes below.
-The private line's `main` at the time was `ca04bf0`.
+The private line's `main` at the time was `f3b39de`.
 
 Carried, one pull request each, each gated (compile with zero non-vendor
 warnings, format check, `ash.codegen --check`, the domain-map check, the full
@@ -121,6 +121,7 @@ suite) and each with a design note under `docs/design/`:
 | Reasoning cap and thinking-off | `Harness.AI.ReasoningCap`, `HARNESS_REASONING_CAP`, `HARNESS_REASONING`, three `model_calls` columns | `reasoning-cap.md` |
 | Paired arms | arm variants and `AB_INTERLEAVE` in `scripts/bench-ab.sh`, `Harness.Bench.Pool.Pairs` | `paired-arms.md` |
 | Run invariants | `Harness.RunInvariants`, asserted after every full-run test | `run-invariants.md` |
+| Economy variant | `HARNESS_ECONOMY=2` (economy-2); measured verdict keep economy-1 | `economy-pair.md` |
 | Vendor contracts and suite lints | `test/contracts/*` with `PinsTest`, `test/lint/*`; one defect fixed (`SchemaValidation` had no failure class) | `test-suite/contracts.md`, `test-suite/lint.md` |
 
 Not carried, on purpose:
@@ -130,6 +131,11 @@ Not carried, on purpose:
   decided whether this repository is the place for a business-domain exemplar.
 - **The finish-gate census** (`scripts/finish-census.*`): analysis of the private
   line's own journals and tickets, with a documented negative result.
+- **The run-invariants census and instrument controls**
+  (`scripts/run-invariants-census.sh`, `instrument-controls.sh`, the nightly
+  wrapper and thresholds): read the private line's live journals and run through
+  its host drivers. The in-repo half, `Harness.RunInvariants`, is carried
+  (`run-invariants.md`).
 - **Host-wired scripts** (fleet checks, container and dev-host wrappers, the
   private bench-driver wrappers): private-canonical by the table above.
 - **Architecture history**: handoffs, tickets, reviews.
