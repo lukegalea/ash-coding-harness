@@ -54,6 +54,8 @@ defmodule Harness.Execution.WakeAfterCommit do
       })
       when is_binary(run_id) do
     if invocation.status in @final and changeset.data.status not in @final do
+      # Chaos suite kill point (`Harness.Faults`): the commit is visible, the wake is not sent.
+      Harness.Faults.point(:after_invocation_commit_before_wake, %{run_id: run_id})
       AshAgent.Run.Enqueue.wake(Run, run_id, changeset.tenant)
     end
 

@@ -68,6 +68,20 @@ defmodule Harness.Lint.ProdObanConfigTest do
     assert Enum.all?(triggered_domains(), &(&1 in Keyword.fetch!(opts, :domains)))
   end
 
+  test "Lifeline and Pruner are configured (a job orphaned by a BEAM kill blocks its own re-enqueue)" do
+    plugins = Keyword.fetch!(prod_oban(), :plugins)
+
+    assert [{Oban.Lifeline, lifeline}] = Enum.filter(plugins, &match?({Oban.Lifeline, _}, &1)),
+           "config/config.exs :oban plugins lost Oban.Lifeline: a `Worker.Execute` job left `executing` by a " <>
+             "BEAM kill is unique over its invocation, so the run parks until its deadline (docs/design/test-suite/chaos.md); got #{inspect(plugins)}"
+
+    assert Keyword.has_key?(lifeline, :rescue_after),
+           "Lifeline without `rescue_after` runs on Oban's 1 h default: write the number down"
+
+    assert Enum.any?(plugins, &match?({Oban.Pruner, _}, &1)),
+           "no Oban.Pruner: `oban_jobs` grows with every minutely sweep, for ever"
+  end
+
   test "every queue a trigger names has a worker budget, and the sweeps are scheduled (the real boot path)" do
     # `require?: true` makes AshOban raise when a trigger's queue or its scheduler's queue is missing from
     # `queues:` or when no cron is configured; the application's own call does not ask.
@@ -101,6 +115,8 @@ defmodule Harness.Lint.ProdObanConfigTest do
 
     assert conf.testing == :disabled
     assert Enum.any?(conf.plugins, &match?({Harness.Oban.SchedulerRescue, _}, &1))
+    assert Enum.any?(conf.plugins, &match?({Oban.Lifeline, _}, &1))
+    assert Enum.any?(conf.plugins, &match?({Oban.Pruner, _}, &1))
     assert conf.peer != {Oban.Peers.Isolated, []}
   end
 end
