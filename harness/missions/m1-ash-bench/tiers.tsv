@@ -1,0 +1,16 @@
+# Difficulty tiers of the bench tickets (docs/design/bench-v3-and-instruments.md). ticket<TAB>tier<TAB>basis.
+# easy = a weak and a strong model both solve it every time drawn: the regression set, never retired.
+#   discriminating = the two models disagree, or one of them flips between draws. hard = neither solves it.
+# One weak-model draw: a tier is a reading of these draws, not a property proven by repeats.
+ticket	tier	basis
+f5-note-pin	hard	neither solves it: 27B failed it (draw 15, 7747044 tokens), DeepSeek 0/2
+f6-note-upsert	easy	27B solved it (draw 15, 757 s, 109 calls); DeepSeek 2/2
+f7-note-bulk	discriminating	27B failed it (draw 15, 503 s, 1287084 tokens) where DeepSeek solves 2/2
+f8-note-auditor	discriminating	27B solved it (draw 15) but DeepSeek flips between draws (1/2)
+f9-note-replies	discriminating	27B failed it (draw 15, 951 s, 7671966 tokens) where DeepSeek solves 2/2
+h1-pool-probe	easy	27B solved it (draw 15, 240 s, 26 calls); DeepSeek 2/2
+h2-exit-code	easy	27B solved it (draw 15, 262 s, 40 calls); DeepSeek 2/2
+h3-suite-classifier	discriminating	27B failed it (draw 15, 342 s, 1725597 tokens) where DeepSeek solves 2/2
+h4-ghost-workspace	easy	27B solved it (draw 15, 144 s, 19 calls); DeepSeek 2/2
+h5-oban-test-race	discriminating	27B solved it (draw 15) but DeepSeek flips between draws (1/2)
+h6-guard-journal-shape	easy	27B solved it (draw 15, 82 s, 22 calls); DeepSeek 2/2

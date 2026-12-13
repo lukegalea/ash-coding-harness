@@ -66,5 +66,50 @@
     api_key_env: "OPENROUTER_API_KEY",
     provider_order: nil,
     price: nil
+  },
+  # --- the weak-model bench entries ---------------------
+  # Chosen from OpenRouter's live model list and per-model endpoint list on
+  # 2026-12-12 (a read-only GET, no key). The bench needs a model that does
+  # NOT solve ~93% of the 25 tickets, in the local model's family. All three
+  # pin the serving providers (allow_fallbacks false, as an earlier flake
+  # showed default routing needs). `price:` is the DEARER of the pinned
+  # providers, so the cost guard is an upper bound; llm_db may lag these ids.
+  #
+  #   * "qwen38-27b": Qwen3.8 27B, the local model's family and size . Pinned to Near AI (fp8, 262k
+  #     context, $0.04 in / $1.35 out / $0.018 cached, prompt cache works) and
+  #     Chutes (fp8, $0.06 / $1.25 / $0.016), NOT the earlier pin
+  #     "Alibaba,DeepInfra" ($0.43 / $0.15 in, $2.55 / $1.9 out: 3-10 times
+  #     the price for the same weights). Tool calling confirmed on both.
+  #   * "weak-qwen35-9b": Qwen3.5 9B, the floor (one size class below),
+  #     262k context, tools on DeepInfra and Together (Together is $0.17 /
+  #     $0.25; the others in the list are $0.04-0.10 and some lack tools).
+  #   * "weak-qwen35-122b": Qwen3.5 122B-A10B, a mid-tier between the 27B and
+  #     DeepSeek; Alibaba is its only endpoint ($0.26 / $2.08, 262k, tools).
+  "qwen38-27b" => %{
+    cloud?: true,
+    provider: :openrouter,
+    model: "qwen/qwen3.8-27b",
+    llm_db: {:openrouter, "qwen/qwen3.8-27b"},
+    api_key_env: "OPENROUTER_API_KEY",
+    provider_order: ["Near AI", "Chutes"],
+    price: %{input: 0.06, cached_input: 0.018, output: 1.35}
+  },
+  "weak-qwen35-9b" => %{
+    cloud?: true,
+    provider: :openrouter,
+    model: "qwen/qwen3.5-9b",
+    llm_db: {:openrouter, "qwen/qwen3.5-9b"},
+    api_key_env: "OPENROUTER_API_KEY",
+    provider_order: ["DeepInfra", "Together"],
+    price: %{input: 0.17, cached_input: 0.17, output: 0.25}
+  },
+  "weak-qwen35-122b" => %{
+    cloud?: true,
+    provider: :openrouter,
+    model: "qwen/qwen3.5-122b-a10b",
+    llm_db: {:openrouter, "qwen/qwen3.5-122b-a10b"},
+    api_key_env: "OPENROUTER_API_KEY",
+    provider_order: ["Alibaba"],
+    price: %{input: 0.26, cached_input: 0.26, output: 2.08}
   }
 }

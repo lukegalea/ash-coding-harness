@@ -1,6 +1,6 @@
 defmodule Harness.Model.RegistryTest do
   @moduledoc """
-  The keyed model registry : selection by HARNESS_MODEL_KEY and the
+  The keyed model registry: selection by HARNESS_MODEL_KEY and the
   cloud gate, price and context from llm_db, cost arithmetic, the served
   provider and cloud fingerprint, the telemetry attributes and the scorecard
   figures they feed, and that a key's value never prints.
@@ -61,7 +61,10 @@ defmodule Harness.Model.RegistryTest do
       assert Enum.sort(for {k, %{cloud?: true}} <- entries(), do: k) == [
                "deepseek-v41-flash",
                "qwen38-2400b",
-               "sonnet-5-5"
+               "qwen38-27b",
+               "sonnet-5-5",
+               "weak-qwen35-122b",
+               "weak-qwen35-9b"
              ]
     end
 
@@ -142,6 +145,37 @@ defmodule Harness.Model.RegistryTest do
         )
 
       assert sel.provider_order == ["A", "B"]
+    end
+
+    test "the weak-model entries pin their providers, price what the pinned providers charge, and cost cents" do
+      for {key, order} <- [
+            {"qwen38-27b", ["Near AI", "Chutes"]},
+            {"weak-qwen35-9b", ["DeepInfra", "Together"]},
+            {"weak-qwen35-122b", ["Alibaba"]}
+          ] do
+        sel = Select.from_env!(Map.put(cloud_env(), "HARNESS_MODEL_KEY", key), entries())
+        assert sel.llm_provider == "openrouter"
+        assert sel.cloud?
+        assert sel.provider_order == order
+        assert %{input: i, cached_input: c, output: o} = Registry.price(key)
+        assert c <= i and i < 1.0 and o < 3.0
+        # a whole 25-ticket arm at DeepSeek's measured token volume stays under the spend guard
+        {:ok, est} = Cost.estimate(key, %{input: 24_000_000, cached: 0, output: 1_200_000})
+        assert est.usd < 10.0
+      end
+
+      # the pin can still be overridden per run
+      sel =
+        Select.from_env!(
+          Map.merge(cloud_env(), %{
+            "HARNESS_MODEL_KEY" => "qwen38-27b",
+            "HARNESS_PROVIDER_ORDER" => "Chutes"
+          }),
+          entries()
+        )
+
+      assert sel.provider_order == ["Chutes"]
+      assert sel.model_id == "qwen/qwen3.8-27b"
     end
 
     test "a cloud key without its API variable fails by name, never by value" do

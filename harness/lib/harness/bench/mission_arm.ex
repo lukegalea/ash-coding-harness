@@ -31,7 +31,7 @@ defmodule Harness.Bench.MissionArm do
 
   alias Harness.Mission.{Catalogue, Missions}
 
-  # Rep 3's `harness` arm (coder-bench-wall, dev/seeds.ex): no call limit that
+  # The `harness` arm (coder-bench-wall, dev/seeds.ex): no call limit that
   # binds, 100 M tokens, the omp arms' 45-minute wall cap.
   @envelope [max_tool_calls: 10_000, max_prompt_tokens: 100_000_000, deadline: 2_700]
 
