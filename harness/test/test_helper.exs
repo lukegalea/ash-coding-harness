@@ -34,6 +34,10 @@ defmodule Harness.TestTmp do
   end
 end
 
+# Properties every run must hold at rest, asserted after each full-run test (`Harness.RunInvariants.track/1`),
+# and the scripted model new full-run tests share.
+Code.require_file("support/run_invariants.exs", __DIR__)
+
 # The A/B bench hides harness/missions/m1-ash-bench from an agent's worktree
 # (scripts/bench-lib.sh). Tests tagged :needs_bench_dir read that directory: they test the
 # bench's own machinery, not the code a ticket is about. Without the directory they are
