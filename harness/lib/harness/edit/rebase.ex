@@ -6,7 +6,7 @@ defmodule Harness.Edit.Rebase do
   the run's applied-edit records (`Harness.Edit.PathLedger`).
 
   The digest guard is a hard gate against lost updates and stays one. In the
-  12-10..12 journals 26 of 38 stale refusals were *siblings*: several edits
+  bench journals 26 of 38 stale refusals were *siblings*: several edits
   of one file sent in one model turn, each carrying the digest of the one
   read the model had. The first edit moves the digest, so every later one is
   refused, and the model could not have held a digest that did not exist yet.

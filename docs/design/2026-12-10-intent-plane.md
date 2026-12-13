@@ -242,7 +242,7 @@ unambiguous renamed-replacement shapes and records them in `normalized`,
 and the teaching errors name the missing selector; the stale refusal still
 refuses, now carrying the file's fresh digest. 26% of the failures (4.5% of
 all calls) are proven fixed by replay (`test/fixtures/apply_edit_replay.json`
-holds the 50 real route-level rejections). One draw (draw 11): 9/11 resolved,
+holds masked recordings of 50 route-level rejections). One draw (draw 11): 9/11 resolved,
 the `old_text`-without-`new_text` class at 0 of 51 calls (it was 40 of
 558), one explicit deletion applied live; the overall failure rate was
 11/51 = 21.6%, not lower, because the remaining failures were mostly the
@@ -258,9 +258,9 @@ write of one file per workspace and records each applied edit;
 stands, under the same lock, only if its digest is the `before` of an edit
 this run applied to this path in this same step and nothing else touched the
 file since; every other stale call is refused as before, and the result of a
-rebased call names the siblings it followed (`rebased_over`). Replay of the
-15 real sibling groups (45 calls, 26 stale refusals): all 45 apply. Draw
-draw 17: 9/11 resolved, 0 of 28 `apply_edit` calls refused as stale (draw 11:
+rebased call names the siblings it followed (`rebased_over`). Replay of masked recordings of the
+15 sibling groups (45 calls, 26 stale refusals): all 45 apply. Draw 17:
+9/11 resolved, 0 of 28 `apply_edit` calls refused as stale (draw 11:
 7 of 51), 0 lost updates (the journals before: 2 groups); the rebase itself
 fired 0 times because the model sent no sibling edits in that draw, so the
 live rate of the new path is untested.

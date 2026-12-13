@@ -33,12 +33,7 @@ from collections import defaultdict
 
 IDLE_GAP_S = 30 * 60
 LIMITS_S = (30, 45, 60, 90, 120, 180)
-SINCE_1210 = int(dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc).timestamp())  # 2026-12-10 00:00Z
-# The draws named in docs/design/bench-v3-and-instruments.md, by the epoch in their run keys (bench-<ticket>-<epoch>).
-NAMED_DRAWS = [
-
-
-]
+RECENT_SINCE = int(dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc).timestamp())  # 2026-12-10 00:00Z
 
 
 def pct(values, p):
@@ -53,11 +48,6 @@ def pct(values, p):
 
 def fmt(x, nd=1):
     return "-" if x is None else f"{x:.{nd}f}"
-
-
-def run_epoch(row):
-    tail = (row.get("run_key") or "").rsplit("-", 1)[-1]
-    return int(tail) if tail.isdigit() and len(tail) == 10 else 0
 
 
 def load(path):
@@ -148,8 +138,7 @@ def main(argv):
 
     print("1. Per window (seconds; durations and times to first chunk of completed calls)")
     table(HEAD, [stat_row(names[w], [r for r in rows if win[r["run_key"]] == w]) for w in sorted(names)]
-          + [stat_row("ALL", rows), stat_row("since 12-10", [r for r in rows if r["started_at"] >= SINCE_1210])]
-          + [stat_row(name, [r for r in rows if lo <= run_epoch(r) <= hi]) for name, lo, hi in NAMED_DRAWS])
+          + [stat_row("ALL", rows), stat_row("recent", [r for r in rows if r["started_at"] >= RECENT_SINCE])])
     tails = [r["dur"] - r["ttft"] for r in rows
              if r["status"] == "completed" and r["dur"] is not None and r["ttft"] is not None]
     print(f"\n  after the first chunk (duration - ttft): p50 {fmt(pct(tails, 50), 2)}  "
@@ -181,24 +170,11 @@ def main(argv):
 
     print("\n4. Stall limits: healthy calls that would trip, and the wall saved (estimate)")
     done = [r for r in rows if r["status"] == "completed" and r["dur"] is not None]
-    post = [r for r in done if r["started_at"] >= SINCE_1210]
+    post = [r for r in done if r["started_at"] >= RECENT_SINCE]
     waits = [s["lost"] for s in st if s["lost"] is not None]
     count = lambda calls, n: f"{sum(r['dur'] > n for r in calls)} ({100 * sum(r['dur'] > n for r in calls) / max(len(calls), 1):.2f}%)"
-    table(("limit s", "healthy calls over it", "since 12-10", "wall saved over all stalls, s"),
+    table(("limit s", "healthy calls over it", "recent", "wall saved over all stalls, s"),
           [(n, count(done, n), count(post, n), fmt(sum(max(0.0, w - n) for w in waits), 0)) for n in LIMITS_S])
-
-    for name, lo, hi in NAMED_DRAWS:
-        members = [r for r in rows if lo <= run_epoch(r) <= hi]
-        if not members:
-            continue
-        mine = [s for s in st if s["row"] in members and s["lost"] is not None]
-        if not mine:
-            continue
-        waited = sum(s["lost"] for s in mine)
-        saved = sum(max(0.0, s["lost"] - limit_s) for s in mine)
-        print(f"\n  {name}: {len(members)} calls, {len({r['run_key'] for r in members})} runs, "
-              f"{len(mine)} stalled, {fmt(waited, 0)} s waited. With a {limit_s:.0f} s limit and the "
-              f"observed retries: {fmt(saved, 0)} s saved (ESTIMATE, not a measurement).")
 
 
 if __name__ == "__main__":

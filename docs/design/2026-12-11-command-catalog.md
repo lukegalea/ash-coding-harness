@@ -1,7 +1,7 @@
 # The command catalog — intent-level shell and the general contract
 
 ## Evidence
-Census over the post-12-10 bench corpora (~4.8k tool calls): shell = 1,080
+Census over the recent bench corpora (~4.8k tool calls): shell = 1,080
 calls, dominated by ~6 verbs (git status/diff/log/clean 217, mix
 format/ash.codegen/run 152, cd+ls 68, grep 16). A small typed catalog
 plausibly covers 70–80%. Today shell is a raw string through ShellGuard —

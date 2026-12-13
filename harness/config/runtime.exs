@@ -84,9 +84,9 @@ stream_opts = [
 # finished in this long is abandoned and asked again, twice, before the last
 # attempt carries only the call watchdog's limits. Cloud only. The census of
 # the journal (`scripts/model-call-census.sh`; docs/design/bench-v3-and-instruments.md):
-# of ~12,400 completed calls since 12-06, 47 took over 60 s (0.38%) and one of ~6,400 since 12-10
-# (p99 23 s, max 62 s); the slowest ever took 163 s, and every call over 60 s
-# was a long reasoning generation that finished. 16 streams of the draw 11 draw
+# of roughly 10,000 completed calls, under 0.5% took over 60 s, and about one in several thousand
+# of the recent ones (p99 23 s, max 62 s); the slowest ever took under 3 minutes, and every call over 60 s
+# was a long reasoning generation that finished. 16 streams of draw 11
 # stopped answering and were only asked again when the vendor's 300 s step
 # lease ran out. The two limited attempts spend at most 2 x 60 s, which leaves
 # the last attempt 180 s of that lease: more than the slowest call ever took.
