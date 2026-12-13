@@ -130,7 +130,7 @@ config :harness, :local_model,
   models: %{
     local_model => %{
       base_url: local_url,
-      revision: System.get_env("HARNESS_SPLASH_REVISION", "undeclared")
+      revision: System.get_env("HARNESS_LOCAL_REVISION", "undeclared")
     }
   }
 

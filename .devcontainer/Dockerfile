@@ -1,7 +1,7 @@
 # Ash Enterprise coding harness — devcontainer image.
 #
-# Reproduces the devenv.nix environment for machines without nix (the win11
-# Docker Desktop host). The toolchain pin MUST track devenv.nix:
+# Reproduces the devenv.nix environment for machines without nix (a Docker
+# Desktop host). The toolchain pin MUST track devenv.nix:
 #   Elixir 1.20.5 on OTP 28.5.0.9
 #
 # The pairing was validated against a known crash class before
