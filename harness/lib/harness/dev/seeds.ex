@@ -145,16 +145,25 @@ defmodule Harness.Dev.Seeds do
               %{"target" => "Harness.ToolCall.kit_read"},
               %{"target" => "Harness.ToolCall.kit_grep"},
               %{"target" => "Harness.ToolCall.kit_glob"},
-              %{"target" => "Harness.ToolCall.kit_edit"},
+              # The intent-level edit: ONE edit tool whose
+              # mechanism (symbol / heading / pointer / old_text) the
+              # harness routes deterministically (Harness.Edit.Route). It
+              # replaces the four explicit edit tools (edit /
+              # edit_symbol / edit_section / edit_json) in the default:
+              # the first draw routed 73 calls (82% text, 7% symbol) with zero
+              # steering, 9/11 tickets at equal accuracy, −16% wall and
+              # −12% calls vs the four-tool zoo — adopted
+              # on the same evidence bar as EditPolicy (a confirming fire,
+              # the second draw, guards the adoption; docs/design/intent-plane.md).
+              %{"target" => "Harness.ToolCall.kit_apply_edit"},
               %{"target" => "Harness.ToolCall.kit_write"},
-              %{"target" => "Harness.ToolCall.kit_shell"},
+              # The intent-level `run` replaces raw `shell` by default
+              # (the confirming draw earned it); HARNESS_ACTION_CATALOG=0
+              # keeps `shell`.
+              %{"target" => Harness.Action.Catalog.published_shell_tool()},
               %{"target" => "Harness.ToolCall.kit_test"},
               %{"target" => "Harness.ToolCall.kit_diagnostics"},
-              # Structured edits (engine 3.3): by symbol, section,
-              # JSON pointer, and AST codemod.
-              %{"target" => "Harness.ToolCall.kit_edit_symbol"},
-              %{"target" => "Harness.ToolCall.kit_edit_section"},
-              %{"target" => "Harness.ToolCall.kit_edit_json"},
+              # AST codemod across files (engine 3.3).
               %{"target" => "Harness.ToolCall.kit_rewrite"},
               %{"target" => "Harness.Note.record"},
               %{"target" => "Harness.ToolCall.ash_describe"},
@@ -217,7 +226,7 @@ defmodule Harness.Dev.Seeds do
           actor: owner
         )
 
-      {:ok, _published} =
+      {:ok, _published_version} =
         Ash.update(
           draft,
           %{authority: %{"type" => "requester"}},
@@ -229,7 +238,7 @@ defmodule Harness.Dev.Seeds do
 
   @doc false
   def instructions do
-    """
+    base = """
     You are the Ash harness agent, working in your mission's workspace (a
     full copy of the harness repository, with its vendor dependencies).
 
@@ -240,16 +249,25 @@ defmodule Harness.Dev.Seeds do
     - read: numbered lines, 300 at a time; long files open with an outline
       (modules, functions, headings) so you can jump with `offset`. Keep the
       `digest` it returns.
-    - edit: replace an exact snippet (old_text -> new_text); pass the digest
-      from your read. The result shows the changed lines and a diff: do not
-      re-read the file to confirm an edit.
+    - apply_edit: edit a file by intent — pass the path, the file's digest
+      (from your read, or from the result of your last edit of it), and
+      EXACTLY ONE selector; the harness applies it with the matching
+      mechanism. Do not send two edits to one file in the same turn: the
+      first changes the digest and the rest are refused as stale.
+      * symbol (Elixir): replace, insert beside, or delete a whole function,
+        @doc, attribute or DSL entity by its name path from read's outline
+        (e.g. "Harness.Note.priority/0", "Harness.Note@moduledoc"); it
+        formats and compile-checks, reverting a breaking edit.
+      * heading (Markdown): replace a section's body by heading path
+        ("Setup > Postgres"), append or prepend to it, insert a new section
+        after it, or delete it.
+      * pointer (JSON): set or delete by JSON pointer ("/a/0"); key order
+        and indentation are kept.
+      * old_text + new_text: a small in-line exact-text replace — send both
+        (new_text "" deletes); old_text must occur exactly once, or pass
+        replace_all. The result shows the changed lines and a diff:
+        do not re-read the file to confirm an edit.
     - write: create a new file (or overwrite one you read, with its digest).
-    - edit_symbol / edit_section / edit_json: edit by structure. Prefer
-      edit_symbol over edit for Elixir (replace or insert a whole function,
-      @doc, attribute or DSL entity by its name path from read's outline;
-      it formats and compile-checks, reverting a breaking edit) and
-      edit_section for Markdown (by heading path). edit_json sets or
-      deletes by JSON pointer. Use edit for small in-line changes.
     - rewrite: an AST codemod across files (pattern -> replacement). It
       previews first (match counts and sample diffs); apply: true writes.
     - test: run tests and get each failure's test, file:line and message.
@@ -261,7 +279,7 @@ defmodule Harness.Dev.Seeds do
       status/diff/log, ls...). No pipes. Long output comes back as head and
       tail plus an art: handle you can read.
     - ash_edit: edit one Ash DSL entity by name path (digest-guarded,
-      compile-gated); use edit for everything else.
+      compile-gated); use apply_edit for everything else.
 
     Daemon tools (ask about the workspace's Ash code as a compiled domain):
     - ash_describe, ash_search, ash_context, ash_validate: inspect the DSL.
@@ -281,5 +299,27 @@ defmodule Harness.Dev.Seeds do
     ash_describe rather than re-reading source files: it is more direct
     and keeps your token history small.
     """
+
+    shell_bullet = """
+    - shell: one allow-listed command (mix compile/format/ash.codegen, git
+      status/diff/log, ls...). No pipes. Long output comes back as head and
+      tail plus an art: handle you can read.
+    """
+
+    run_bullet = """
+    - run: the catalog — declare {verb, params}, never a string. Verbs:
+      git.status / git.diff / git.log / git.clean / git.commit,
+      mix.format / mix.codegen / mix.test / mix.eval / mix.migrate (env: dev|test),
+      fs.ls / fs.grep / fs.rm. No cd is needed: every verb runs where it
+      belongs. Paths are workspace-root-relative (mix verbs' paths under harness/).
+      A refused declaration names the verb's allowed values — read it and
+      re-declare. Long output comes back as head and tail plus an art:
+      handle you can read. git.push is reserved (no force field exists in
+      its shape; pushes gate to a person).
+    """
+
+    if Harness.Action.Catalog.published?(),
+      do: String.replace(base, shell_bullet, run_bullet),
+      else: base
   end
 end
