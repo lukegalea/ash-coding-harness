@@ -3,7 +3,9 @@
 Status: fire 1 complete (2026-12-12, stamps `ab-a-1797043818` /
 `ab-b-1797050019`). The crossover fire was invalidated by run-quality drift
 (below) and is superseded by the interleaved design. `check_each` alone was
-adopted as the default on 2026-12-12; the cost comparison is still open.
+adopted as the default on 2026-12-12. The interleaved fire (25 tickets, both
+variants each) is complete: no measurable difference in outcome or in cost
+(below).
 Designs propose; a person decides.
 
 ## Question
@@ -94,13 +96,78 @@ model-call counts to `census.jsonl` beside the evidence: a failure that is a
 stall reads differently from a failure that is an answer. The paired readout
 is `priv/bench/clause_ab_paired.exs`; the ranking report is unchanged.
 
+## Result (interleaved fire, 2026-12-13)
+
+Model: `deepseek/deepseek-v4.1-flash-1017` through OpenRouter. 25 tickets of
+`m1-ash-bench`, each run under variant A (all three clauses) and variant B
+(`check_each`) back to back, the starting arm alternating. A canary passed
+before every ticket and a stall census followed every run: no call ran past
+120 s, and the only failed calls were three 60-second timeouts in one arm
+(below). Judge off; the done-condition is deterministic.
+
+**Outcome: tied.** Resolved A 23/25, B 24/25. Every recorded self-check case
+(A 66, B 72) was met on the first pass with zero repairs, so the evidence
+cannot rank the variants on outcome. (The report's calibration scores,
+0.9524 for B against 0.9286 for A, count a run that never reached the judge
+as a missed case; they measure the failed runs, not the prompts.)
+
+**Cost: indistinguishable.** B over A, paired per ticket, with bootstrap 95%
+intervals over tickets:
+
+| Measure | Point | 95% interval |
+|---|---|---|
+| tokens, per-ticket median | 1.163 | 0.766 to 1.384 |
+| tokens, pooled | 0.895 | 0.755 to 1.085 |
+| tokens, geometric mean | 1.003 | 0.851 to 1.172 |
+| wall time, per-ticket median | 1.042 | 0.914 to 1.094 |
+
+B used fewer tokens on 11 of 25 tickets (sign test p = 0.69). Steps (median
+1.02) and tool calls (median 1.02) are level. The per-ticket variance is far
+larger than any arm effect: the ratio ran from 0.35 (`h2`, where A failed) to 1.98 (`l3`). The first
+partial readouts moved the median between 0.93 and 1.23 as pairs arrived;
+none of them was a finding.
+
+**Three pairs are not clean**, kept in the tallies above and reported here:
+
+- `h2-exit-code`, A failed: the loop guard (`no_progress_reading`) ended the
+  run after one final answer.
+- `h5-oban-test-race`, A failed: the same guard, after 42 tool calls and no
+  final answer. The self-check turn never ran, so the clause text cannot have
+  mattered; the two arms were identical until the failure.
+- `h6-guard-journal-shape`, B failed: the same guard, in a run that also had
+  three 60-second provider timeouts. The endpoint degraded for that arm only.
+
+Excluding all three, the 22 remaining pairs read tokens median 1.174, pooled
+0.960. The conclusion does not change.
+
+**What the fire did and did not do.**
+
+- It started on one base and ended on another: private-line snapshots
+  landed on `main` while it ran, and each ticket's workspace is cut from
+  `main` at its start. Both arms of a pair share a base; cross-ticket
+  comparisons mix bases.
+- It stopped once at ticket 10 when the provider account ran out of credits
+  (the canary refused the fire; nothing was written). It resumed with
+  `f7-note-bulk` re-run as a full pair.
+- Two instrument defects surfaced and were fixed during it: the census read
+  whole `model_calls` rows (pool timeout) and counted a stall in microseconds
+  against a millisecond threshold.
+
+**Reading.** The shorter prompt does not change resolve rate and does not
+change cost at this sample size. Nothing here argues against the default
+adopted on 2026-12-12 and nothing here is evidence for a saving. A cost claim
+would need a much larger sample than 25 tickets, because the per-ticket noise
+dominates; the observed interval is wide enough to hold a ±15% effect either
+way. The `no_progress_reading` guard ended 3 of 50 runs; whether it is too
+tight on investigation-heavy tickets is a separate question.
+
 ## Adopted: `check_each` alone is the default
 
 Adopted by the owner on 2026-12-12. `Harness.Mission.SelfCheck` defaults to
 `[:check_each]`; the full prompt stays expressible by naming all three
 clauses, and bench arms pass their subset explicitly, as this A/B already
-did. The basis is the outcome tie above; the cost delta stays unproven until
-the interleaved fire lands, and nothing about this adoption depends on it.
+did. The basis is the outcome tie; the interleaved fire (above) found no
+cost difference either way, and nothing about this adoption depends on one.
 
 ## What it took to measure honestly
 
@@ -120,7 +187,6 @@ Three defects made every recent fire measure nothing (all fixed, PRs #18,
 
 ## Next
 
-- Interleaved fire (`scripts/clause-ab-interleaved.sh`) → the cost comparison
-  the sequential fires could not give.
+- Done: the interleaved fire (above). No outcome or cost difference.
 - A judged arm (judge on, judged outcomes per variant) if a superiority
   claim is wanted; the judge-threshold arm still waits on a labelled corpus.
