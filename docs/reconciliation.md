@@ -107,7 +107,7 @@ Recorded, deliberately not fixed:
 ## Sync state (2026-12-13)
 
 This tree carries the private line's product code through the lanes below.
-The private line's `main` at the time was `f3b39de`.
+The private line's `main` at the time was `8955e38`.
 
 Carried, one pull request each, each gated (compile with zero non-vendor
 warnings, format check, `ash.codegen --check`, the domain-map check, the full
@@ -123,6 +123,14 @@ suite) and each with a design note under `docs/design/`:
 | Run invariants | `Harness.RunInvariants`, asserted after every full-run test | `run-invariants.md` |
 | Economy variant | `HARNESS_ECONOMY=2` (economy-2); measured verdict keep economy-1 | `economy-pair.md` |
 | Vendor contracts and suite lints | `test/contracts/*` with `PinsTest`, `test/lint/*`; one defect fixed (`SchemaValidation` had no failure class) | `test-suite/contracts.md`, `test-suite/lint.md` |
+| Real-engine layer | `Harness.EngineCase`, `test/engine/*`, `scripts/engine-tests.sh` | `test-suite/engine.md` |
+| Property and stateful tests | `test/properties/*`, `scripts/properties-nightly.sh`; one defect fixed (a reaped run left its unstarted tool calls `ready`) | `test-suite/properties.md` |
+| Chaos suite and the Lifeline fix | `test/chaos/*`, `Harness.Faults`, `scripts/chaos.sh`; `Oban.Lifeline` and `Oban.Pruner` in the production plugin list | `test-suite/chaos.md` |
+| Thinking-off correction | the local serve's switch is `reasoning_effort: "none"`; the template kwarg alone is ignored | `reasoning-cap.md` |
+
+Small private items not yet carried: the canary script passing the runtime's
+request options, and the progress-aware rerun guard behind
+`HARNESS_RERUN_GUARD=progress` (default off).
 
 Not carried, on purpose:
 
