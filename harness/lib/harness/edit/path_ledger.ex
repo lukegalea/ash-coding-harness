@@ -6,8 +6,8 @@ defmodule Harness.Edit.PathLedger do
   **Why a lock.** The tool calls of one model turn are separate governed
   invocations; each is its own job on the `execute` queue (16 workers), and
   Oban hands a whole turn's jobs to the queue in one fetch. Same-path
-  sibling edits therefore run *concurrently*: in the 12-06..12 journal every
-  one of 23 same-path sibling groups was fetched in one batch (identical
+  sibling edits therefore run *concurrently*: in the bench journals every
+  same-path sibling group was fetched in one batch (identical
   `attempted_at`, to the microsecond) and started before any of them
   finished. The edit mechanisms read the file, check the digest and write it
   with no lock between the check and the rename, so the digest guard is a

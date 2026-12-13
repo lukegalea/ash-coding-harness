@@ -1,14 +1,15 @@
 defmodule Harness.Tools.StaleSiblingReplayTest do
   @moduledoc """
-  The real same-turn sibling edits of the 12-10..12 journals replayed through
-  the kit.
+  Masked recordings of same-turn sibling edits replayed through the kit.
 
   `test/fixtures/stale_sibling_groups.json` holds every group of `apply_edit`
   calls that one model turn sent for one file with ONE digest and in which at
   least one call was refused as stale: 15 groups, 45 calls, 26 stale refusals
   (16 of them are the ones the apply_edit failure census counted; `scripts/edit_census.py
   siblings` regenerates it). Each call is the arguments as the router saw them
-  after the Ash cast. The journal keeps no file contents, so each group's file
+  after the Ash cast. The recordings are masked: identifiers and text are
+  replaced by neutral tokens, while the grouping, the outcomes and the order
+  are kept. The journal keeps no file contents, so each group's file
   is rebuilt from the calls themselves: every distinct `old_text` once, in
   filler. The calls then go out at once, as the turn's jobs did, each with its
   own invocation key and the group's one digest.
