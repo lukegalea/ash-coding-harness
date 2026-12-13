@@ -14,7 +14,7 @@ defmodule Harness.AI.GuardedReqLLM do
   the successful attempt's and still alive. A call that never gets a stream,
   or a failing `completion`, closes the row `:failed`.
 
-  ## Stalls
+  ## Stalls, and the step lease
 
   Draining inside `stream_text/3` is what makes a stalled call retryable: the
   caller has seen nothing of an attempt that fails, and a model call has no
@@ -23,17 +23,42 @@ defmodule Harness.AI.GuardedReqLLM do
   lost ~4800 s of a 6653 s wall to 16 streams that stopped answering; the run
   only moved on when the vendor's 300 s step lease expired (`claim_step`'s
   `lease_for`, not a client timeout: `stream_idle_timeout` is 900 s, and no
-  completed call in the journal ran longer than 163 s). With
-  `config :harness, #{inspect(__MODULE__)}, stall_ms: ms` every attempt but the
-  last carries req_llm's `total_timeout: ms`; an attempt that hits a timeout
-  closes its row `:failed` with `stalled: true`, and the request is made
-  again, up to `attempts` times (default 3). The last attempt carries only
-  the call watchdog's limits (whole call, stream idle; see below), so a
-  legitimately slow call still finishes.
-  Mind the lease: `stall_ms * (attempts - 1)` is spent before the last
-  attempt starts, and the step's 300 s lease runs from its claim, so the
-  slowest call that must still finish has to fit in what remains.
-  Without `stall_ms` there is one attempt and nothing else changes.
+  completed call in the journal ran longer than 163 s).
+
+  With `config :harness, #{inspect(__MODULE__)}, stall_ms: ms` every attempt but
+  the last carries a limit, and an attempt that hits a timeout closes its row
+  `:failed` with `stalled: true` and the request is made again, up to
+  `attempts` times (default 3). What the limit measures is `stall:`:
+
+    * `:total` (default; the cloud): req_llm's `total_timeout`, a limit on the
+      WHOLE attempt. It cuts a stream that is still emitting tokens, so it is
+      only right where a healthy call is short (cloud p99.9 41 s) and a stalled
+      stream is not silent: the 12-12 stalls outlived the idle timer, because
+      the provider kept the stream busy without finishing the call;
+    * `:idle` (the local 27B): req_llm's `stream_idle_timeout`, a limit on
+      INACTIVITY. Any content, thinking or tool-call chunk resets it, so a
+      stream that is still reasoning is never cut however long the turn takes
+      (one draw had a 955 s turn), and a call that has gone silent (a dead
+      connection, a server that lost the request) is asked again.
+
+  The last attempt carries no stall limit, so a legitimately slow call still
+  finishes.
+
+  **No attempt may outlive the step's lease** (`Harness.Execution.StepLease`). The vendor claims a step again when its lease expires, whether
+  or not the call is still alive: two live model calls for one step, and the
+  first one's answer is discarded. So the whole call, retries included, is
+  held to `lease - 30 s` from the moment `stream_text/3` starts: every attempt
+  carries `total_timeout: min(call limit, what is left)`, and no retry starts
+  when too little is left to be worth it. A call that does not fit raises and
+  leaves the lease to recover the step, as before.
+
+  A reply that stopped at the output cap (`finish_reason: :length`) is a
+  runaway generation, not an answer: in the journal all 5 of them (32,768
+  tokens, 6 to 15 minutes) were superseded by the lease's re-ask, which
+  answered in 3 to 6 s every time. The step lease no longer re-asks, so that
+  re-ask is made here: the attempt is closed `:failed` (`stalled: false`, error
+  `truncated`) and asked again while attempts and lease are left; the last
+  attempt's truncated reply goes to the caller as it always did.
 
   `transport:` names the module whose `stream_text/3` makes the request
   (default `ReqLLM`); it is the test seam.
@@ -45,20 +70,33 @@ defmodule Harness.AI.GuardedReqLLM do
   @owner Harness.Execution.Identity.owner_actor()
   @default_attempts 3
 
-  # A whole model call — retries included — dies at fifteen minutes; a stream
-  # that stops making semantic progress dies at two. The idle watchdog counts
-  # real tokens only (req_llm classifies provider keep-alive comments as
-  # non-semantic), so a healthy stream that is actually generating resets it
-  # continuously and never trips it — two minutes of silence means the model
-  # has stopped, not that it is thinking slowly. The totals are generous by
-  # design: the watchdog exists so a hung call cannot park a run forever, not
-  # to race a slow but working generation.
-  @default_total_timeout 15 * 60 * 1_000
+  # No call, retries included, runs past its step's lease less this margin
+  # (claiming the step, rebuilding the conversation and holding the budget
+  # happen between the claim and the first request). A retry needs at least
+  # `@min_attempt_ms` left to start.
+  @lease_margin_ms 30_000
+  @min_attempt_ms 5_000
+
+  # A stream that stops making semantic progress dies at two minutes (when the
+  # caller names no limit; the local and cloud runtime configs name 15). The
+  # idle watchdog counts real tokens only (req_llm classifies provider
+  # keep-alive comments as non-semantic, and thinking chunks as progress), so a
+  # healthy stream that is actually generating resets it continuously and never
+  # trips it. The whole-call limit defaults to the step lease (see the
+  # moduledoc), `config :harness, GuardedReqLLM, total_timeout:` lowers it: the
+  # watchdog exists so a hung call cannot park a run forever, not to race a
+  # slow but working generation.
   @default_stream_idle_timeout 2 * 60 * 1_000
 
   defp timeout(key, default) do
     Application.get_env(:harness, __MODULE__, []) |> Keyword.get(key, default)
   end
+
+  defp call_limit_ms, do: timeout(:total_timeout, max(lease_budget_ms(), 1_000))
+
+  defp lease_budget_ms, do: Harness.Execution.StepLease.ms() - @lease_margin_ms
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   def stream_text(model, messages, opts) do
     caller = Keyword.get(opts, :caller)
@@ -70,20 +108,37 @@ defmodule Harness.AI.GuardedReqLLM do
     # `:caller` is the harness' journaling metadata (stepper -> ToolLoop opts);
     # req_llm validates every key it receives and rejects unknowns, so it must
     # not be forwarded to the real ReqLLM.
-    attempt(model, label, messages, req_opts(opts, caller), caller, 1, policy())
+    deadline = now_ms() + lease_budget_ms()
+    attempt(model, label, messages, req_opts(opts, caller), caller, 1, policy(), deadline)
   end
 
-  defp attempt(model, label, messages, opts, caller, n, policy) do
+  defp attempt(model, label, messages, opts, caller, n, policy, deadline) do
     last? = n >= policy.attempts
 
-    case policy.transport.stream_text(model, messages, attempt_opts(opts, n, policy, last?)) do
+    case policy.transport.stream_text(
+           model,
+           messages,
+           attempt_opts(opts, n, policy, last?, deadline)
+         ) do
       {:ok, %ReqLLM.StreamResponse{} = response} ->
         record = open_record(caller, label, messages, n)
 
         case drain(response) do
           {:ok, chunks, content} ->
-            finalize_stream(record, content)
-            {:ok, %{response | stream: chunks}}
+            if not last? and retry_budget?(deadline) and truncated?(response) do
+              ReqLLM.StreamResponse.close(response)
+              fail_attempt(record, "truncated: finish_reason length", false)
+
+              Logger.warning(
+                "Harness.AI.GuardedReqLLM: model reply hit the output cap (#{caller}, attempt #{n} " <>
+                  "of #{policy.attempts}); asking again"
+              )
+
+              attempt(model, label, messages, opts, caller, n + 1, policy, deadline)
+            else
+              finalize_stream(record, content)
+              {:ok, %{response | stream: chunks}}
+            end
 
           {:raised, error, stacktrace} ->
             # The raw stream already unwound; closing stops its metadata handle.
@@ -91,13 +146,13 @@ defmodule Harness.AI.GuardedReqLLM do
             stalled? = stall?(error)
             fail_attempt(record, error, stalled?)
 
-            if stalled? and not last? do
+            if stalled? and not last? and retry_budget?(deadline) do
               Logger.warning(
                 "Harness.AI.GuardedReqLLM: model stream stalled (#{caller}, attempt #{n} of " <>
-                  "#{policy.attempts}, limit #{policy.stall_ms} ms); asking again"
+                  "#{policy.attempts}, #{policy.stall} limit #{policy.stall_ms} ms); asking again"
               )
 
-              attempt(model, label, messages, opts, caller, n + 1, policy)
+              attempt(model, label, messages, opts, caller, n + 1, policy, deadline)
             else
               :erlang.raise(:error, error, stacktrace)
             end
@@ -107,6 +162,19 @@ defmodule Harness.AI.GuardedReqLLM do
         fail_record(caller, label, messages, reason, n)
         {:error, reason}
     end
+  end
+
+  # A retry that has less than a few seconds of the step's lease left could not
+  # finish before the vendor claims the step again.
+  defp retry_budget?(deadline), do: deadline - now_ms() >= @min_attempt_ms
+
+  # The reply stopped at the output cap (`max_tokens`): a runaway, not an answer.
+  # A finished stream's metadata is ready; a handle that cannot say is not a reason to retry
+  # (the ToolLoop's own await reports it).
+  defp truncated?(response) do
+    ReqLLM.StreamResponse.finish_reason(response) == :length
+  rescue
+    _error -> false
   end
 
   # The raw stream's own terminal runs inside the reduce, so a stream that
@@ -138,12 +206,13 @@ defmodule Harness.AI.GuardedReqLLM do
 
     %{
       stall_ms: stall_ms,
+      stall: Keyword.get(cfg, :stall, :total),
       attempts: if(stall_ms, do: Keyword.get(cfg, :attempts, @default_attempts), else: 1),
       transport: Keyword.get(cfg, :transport, ReqLLM)
     }
   end
 
-  defp attempt_opts(opts, n, policy, last?) do
+  defp attempt_opts(opts, n, policy, last?, deadline) do
     opts =
       case Keyword.fetch(opts, :telemetry) do
         {:ok, telemetry} when is_list(telemetry) ->
@@ -163,9 +232,23 @@ defmodule Harness.AI.GuardedReqLLM do
           opts
       end
 
-    if policy.stall_ms && not last?,
-      do: Keyword.put(opts, :total_timeout, policy.stall_ms),
-      else: opts
+    # The whole attempt ends inside the step's lease; a non-last attempt also
+    # ends at the stall limit when that limit is a total one.
+    left = max(deadline - now_ms(), 1_000)
+    total = min(Keyword.get(opts, :total_timeout, left), left)
+
+    cond do
+      policy.stall_ms && not last? && policy.stall == :idle ->
+        opts
+        |> Keyword.put(:total_timeout, total)
+        |> Keyword.put(:stream_idle_timeout, policy.stall_ms)
+
+      policy.stall_ms && not last? ->
+        Keyword.put(opts, :total_timeout, min(policy.stall_ms, total))
+
+      true ->
+        Keyword.put(opts, :total_timeout, total)
+    end
   end
 
   defp finalize_stream(nil, _content), do: :ok
@@ -241,7 +324,7 @@ defmodule Harness.AI.GuardedReqLLM do
     # The caller may override either; the config may lower them.
     opts =
       opts
-      |> Keyword.put_new(:total_timeout, timeout(:total_timeout, @default_total_timeout))
+      |> Keyword.put_new(:total_timeout, call_limit_ms())
       |> Keyword.put_new(
         :stream_idle_timeout,
         timeout(:stream_idle_timeout, @default_stream_idle_timeout)

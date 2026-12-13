@@ -143,6 +143,13 @@ defmodule Harness.Execution do
       end
     end
 
+    # The step lease is the host's to set (`Harness.Execution.StepLease`): the
+    # vendor's `claim_step` takes 300 s whatever the model, and a local 27B turn
+    # of 16 minutes was claimed again while still decoding.
+    changes do
+      change(Harness.Execution.StepLease, on: [:update], where: [action_is(:claim_step)])
+    end
+
     # The five native introspection surfaces (programme direction item 6):
     # read-only projections of this BEAM's own loaded registry. Each is a
     # host-side action with a custom implementation; the read-kind effects
