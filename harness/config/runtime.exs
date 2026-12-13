@@ -349,6 +349,13 @@ config :harness,
        :reasoning,
        if(config_env() != :test, do: System.get_env("HARNESS_REASONING"))
 
+# The economy section's variant (`Harness.Loop.Economy`): unset is economy-1 (unchanged);
+# HARNESS_ECONOMY=2 drops its "Verify once, narrowly" and "Stop when the task is done" lines. Read when
+# the agent versions are seeded (the prompt is stored in the version). Test ignores the variable.
+config :harness,
+       :economy,
+       if(config_env() != :test, do: System.get_env("HARNESS_ECONOMY"))
+
 # The dynamic structured-edit steering note (`Harness.Loop.EditPolicy`,
 # appended by `Harness.AgentRuntime.prepare_messages/2`). Default OFF: a
 # three-arm fire (draw 2) found the nudge arm better than baseline on every
