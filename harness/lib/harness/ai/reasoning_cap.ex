@@ -155,8 +155,12 @@ defmodule Harness.AI.ReasoningCap do
   request body just before it is sent:
 
     * `:openrouter` -> `"reasoning": {"enabled": false}` (probed: 0 reasoning tokens on both pinned providers)
-    * `:openai` (an OpenAI-compatible server such as the local serve) -> `"chat_template_kwargs": {"enable_thinking": false}`
-      (the field `Harness.Model.Fingerprint` already sends to the local serve)
+    * `:openai` (an OpenAI-compatible server such as the local serve) -> `"reasoning_effort": "none"` AND
+      `"chat_template_kwargs": {"enable_thinking": false}`. Probed on the local serve: the
+      `chat_template_kwargs` switch (the one `Harness.Model.Fingerprint` sends, and the one this hook sent
+      alone before) is accepted and IGNORED, a streamed tool request still reasoned 3,000 of 3,000 tokens
+      and a capped call's retry reasoned 22,207 tokens; `reasoning_effort: "none"` is what turns its
+      thinking off (0 reasoning tokens, streamed with tools). The kwargs stay for servers that read them.
 
   Existing keys of those maps are kept; the rest of the body is untouched. A provider without a
   known switch has none: `{:error, {:reasoning_cap_unsupported, provider}}`.
@@ -165,9 +169,18 @@ defmodule Harness.AI.ReasoningCap do
           {:ok, (Finch.Request.t() -> Finch.Request.t())} | {:error, term()}
   def thinking_off_hook(model) do
     case provider(model) do
-      :openrouter -> {:ok, merge_hook(%{"reasoning" => %{"enabled" => false}})}
-      :openai -> {:ok, merge_hook(%{"chat_template_kwargs" => %{"enable_thinking" => false}})}
-      other -> {:error, {:reasoning_cap_unsupported, other}}
+      :openrouter ->
+        {:ok, merge_hook(%{"reasoning" => %{"enabled" => false}})}
+
+      :openai ->
+        {:ok,
+         merge_hook(%{
+           "reasoning_effort" => "none",
+           "chat_template_kwargs" => %{"enable_thinking" => false}
+         })}
+
+      other ->
+        {:error, {:reasoning_cap_unsupported, other}}
     end
   end
 

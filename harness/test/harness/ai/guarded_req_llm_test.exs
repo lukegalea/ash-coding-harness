@@ -467,9 +467,11 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert_receive {:request, second}, 2_000
       assert body(first)["messages"] != nil
       refute Map.has_key?(body(first), "chat_template_kwargs")
+      refute Map.has_key?(body(first), "reasoning_effort")
       assert body(second)["chat_template_kwargs"] == %{"enable_thinking" => false}
+      assert body(second)["reasoning_effort"] == "none"
       # the rest of the body is the same request
-      assert Map.delete(body(second), "chat_template_kwargs") == body(first)
+      assert Map.drop(body(second), ["chat_template_kwargs", "reasoning_effort"]) == body(first)
       # and the body's length header matched what was sent (the server read it all: it answered)
 
       assert [one, two] = rows(caller)
@@ -519,6 +521,7 @@ defmodule Harness.AI.GuardedReqLLMTest do
 
     for {provider, field, expected} <- [
           {:openai, "chat_template_kwargs", %{"enable_thinking" => false}},
+          {:openai, "reasoning_effort", "none"},
           {:openrouter, "reasoning", %{"enabled" => false}}
         ] do
       test "the request body the harness sends on the #{provider} path carries #{field} #{inspect(expected)}" do

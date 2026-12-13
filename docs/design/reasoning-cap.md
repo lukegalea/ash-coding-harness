@@ -19,8 +19,9 @@ $0.05 in total, no key in any argument list):
 - On OpenRouter's pinned Qwen providers the only `reasoning` field that changes
   anything is `reasoning.enabled=false`; a token budget or an effort level is
   accepted and ignored.
-- An OpenAI-compatible local serve documents no limit, only
-  `chat_template_kwargs.enable_thinking=false`.
+- An OpenAI-compatible local serve documents no limit. Its documented
+  `chat_template_kwargs.enable_thinking=false` is accepted and **ignored** (see
+  below); `reasoning_effort: "none"` is what turns its thinking off.
 
 So a token cap cannot be delegated. It has to be the harness's.
 
@@ -48,7 +49,16 @@ existing keys of those maps are kept:
 | Provider path | Field |
 |---|---|
 | OpenRouter | `"reasoning": {"enabled": false}` |
-| OpenAI-compatible serve | `"chat_template_kwargs": {"enable_thinking": false}` |
+| OpenAI-compatible serve | `"reasoning_effort": "none"` and `"chat_template_kwargs": {"enable_thinking": false}` |
+
+On the local serve the `chat_template_kwargs` field alone does nothing: it is
+accepted and ignored. A streamed tool request sent with it still reasoned 3,000 of
+3,000 tokens, and a capped call's retry reasoned 22,207 tokens, while
+`reasoning_effort: "none"` gave 0 reasoning tokens, streamed with tools. The kwarg
+stays for servers that read it. An earlier version of this hook sent only the
+kwarg, so on the local serve neither the cap's retry nor `HARNESS_REASONING=off`
+actually switched thinking off. `priv/bench/cap_smoke.exs` is a two-call smoke of
+the cap through the harness's own transport that prints the journaled rows.
 
 A provider with no known switch has none: a run that asks for a cap or
 thinking-off on one is refused when it starts (`{:reasoning_cap_unsupported,
