@@ -1,61 +1,3 @@
-defmodule Harness.Execution.NulToolCallTest.ScriptedModel do
-  @moduledoc """
-  Stands in for the guarded transport as a step's `req_llm:` module, answering with scripted tool
-  calls or text. Synthetic only; nothing reaches a network.
-
-    * `{:tools, [{id, name, arguments}]}`: the model calls those tools;
-    * `{:text, text}`: the model answers.
-  """
-  use Agent
-
-  def script!(replies) do
-    case Process.whereis(__MODULE__) do
-      nil -> {:ok, _} = Agent.start(fn -> replies end, name: __MODULE__)
-      _pid -> Agent.update(__MODULE__, fn _ -> replies end)
-    end
-
-    :ok
-  end
-
-  def stream_text(model, messages, _opts) do
-    reply =
-      Agent.get_and_update(__MODULE__, fn
-        [reply | rest] -> {reply, rest}
-        [] -> {{:text, "SYNTHETIC: the script ran out"}, []}
-      end)
-
-    {chunks, finish} =
-      case reply do
-        {:tools, calls} ->
-          chunks =
-            calls
-            |> Enum.with_index()
-            |> Enum.map(fn {{id, name, arguments}, i} ->
-              ReqLLM.StreamChunk.tool_call(name, arguments, %{id: id, index: i})
-            end)
-
-          {chunks, :tool_calls}
-
-        {:text, text} ->
-          {[ReqLLM.StreamChunk.text(text)], :stop}
-      end
-
-    {:ok, handle} =
-      ReqLLM.StreamResponse.MetadataHandle.start_link(fn ->
-        %{usage: %{input_tokens: 40, output_tokens: 8}, finish_reason: finish}
-      end)
-
-    {:ok,
-     %ReqLLM.StreamResponse{
-       stream: chunks,
-       metadata_handle: handle,
-       cancel: fn -> :ok end,
-       model: model,
-       context: ReqLLM.Context.new(messages)
-     }}
-  end
-end
-
 defmodule Harness.Execution.NulToolCallTest do
   @moduledoc """
   A NUL character (`\\u0000`) in a model's tool call used to fail the whole run: PostgreSQL cannot
@@ -73,7 +15,7 @@ defmodule Harness.Execution.NulToolCallTest do
 
   alias AshAgent.Run.Stepper
   alias Harness.Execution.{AgentVersion, Identity, Invocation, Run}
-  alias Harness.Execution.NulToolCallTest.ScriptedModel
+  alias Harness.TestSupport.ScriptedModel
   alias Harness.Repo
 
   @owner Identity.owner_actor()

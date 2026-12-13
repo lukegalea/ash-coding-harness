@@ -66,6 +66,7 @@ defmodule Harness.Execution.RunInvariantsTest do
 
     on_exit(fn ->
       cleanup(version.id, workspace_id)
+      Repo.query!("DELETE FROM oban_jobs WHERE worker = $1", [scheduler_worker()])
       File.rm_rf!(root)
     end)
 
@@ -202,6 +203,144 @@ defmodule Harness.Execution.RunInvariantsTest do
     )
 
     assert :terminal_open in codes(run)
+  end
+
+  describe "wake_gap (the engine's strict check; needs the run's model-call times)" do
+    test "a turn whose next model call followed within the limit, with no sweep in between, holds",
+         %{run: run} do
+      mid!(run)
+      t0 = shape_turn!(run, step_jobs: [{:completed, 10, 55}])
+      {:ok, _} = Stepper.step(Run, run.id, actor: @owner)
+      assert %{status: :completed} = Ash.get!(Run, run.id, actor: @owner)
+
+      assert [] == gap_codes(run, [at(t0, 60)])
+    end
+
+    test "a model call that began far after the turn closed is a gap, and says how far", %{
+      run: run
+    } do
+      done!(run)
+      t0 = shape_turn!(run, step_jobs: [])
+
+      assert [{:wake_gap, message}] =
+               RunInvariants.violations(run, wake_gap: true, model_calls: [at(t0, 12_000)])
+
+      assert message =~ ~r/next model call began 11\d{3} ms later \(limit 3000 ms\)/
+      assert [] == gap_codes(run, [at(t0, 12_000)], max_ms: 20_000)
+    end
+
+    test "a next step job inserted by the :step sweep is a lost wake-up the backstop healed, however soon",
+         %{run: run} do
+      done!(run)
+      t0 = shape_turn!(run, step_jobs: [{:completed, 900, 905}], sweep: {890, 910})
+
+      assert [{:wake_gap, message}] =
+               RunInvariants.violations(run, wake_gap: true, model_calls: [at(t0, 920)])
+
+      assert message =~ "inserted by the :step sweep"
+
+      # the same job outside any sweep's execution is an ordinary wake-up
+      Repo.query!("DELETE FROM oban_jobs WHERE worker = $1", [scheduler_worker()])
+      assert [] == gap_codes(run, [at(t0, 920)])
+    end
+
+    test "a waiting run whose only job predates the turn is not woken; one inserted after its last call started is",
+         %{run: run} do
+      mid!(run)
+      assert %{status: :waiting} = Ash.get!(Run, run.id, actor: @owner)
+      t0 = shape_turn!(run, step_jobs: [{:available, -500, nil}])
+
+      assert [{:wake_gap, message}] =
+               RunInvariants.violations(run, wake_gap: true, model_calls: [])
+
+      assert message =~ "inserted before its last call started"
+
+      shape_turn!(run, step_jobs: [{:available, 120, nil}], t0: t0)
+      assert [] == gap_codes(run, [])
+    end
+
+    test "without the run's model-call times the check refuses to guess", %{run: run} do
+      mid!(run)
+
+      assert_raise ArgumentError, ~r/model-call times/, fn ->
+        RunInvariants.violations(run, wake_gap: true)
+      end
+    end
+  end
+
+  defp gap_codes(run, model_calls, extra \\ []) do
+    run
+    |> RunInvariants.violations(wake_gap: extra == [] || extra, model_calls: model_calls)
+    |> Keyword.keys()
+  end
+
+  defp at(t0, ms), do: DateTime.add(t0, ms, :millisecond)
+  defp naive(at), do: DateTime.to_naive(at)
+
+  defp scheduler_worker, do: Oban.Worker.to_string(Harness.Execution.Run.AshOban.Scheduler.Step)
+
+  # Rewrites the run's job rows to a timeline anchored at t0 (a minute ago; milliseconds from t0): the turn's
+  # execute jobs ran 0..50, and each `{state, inserted, attempted}` step job is inserted/attempted at those
+  # offsets (attempted nil: never ran; completed 5 ms after it ran). `sweep: {from, to}` adds a finished
+  # `:step` scheduler job over that window. Returns t0.
+  defp shape_turn!(run, opts) do
+    t0 = Keyword.get_lazy(opts, :t0, fn -> DateTime.add(DateTime.utc_now(), -60, :second) end)
+    step = Oban.Worker.to_string(Harness.Execution.Run.AshOban.Worker.Step)
+    execute = Oban.Worker.to_string(Harness.Execution.Invocation.AshOban.Worker.Execute)
+    ids = Enum.map(invocations(run), & &1.id)
+
+    Repo.query!(
+      "DELETE FROM oban_jobs WHERE worker = ANY($1) AND (args->'primary_key'->>'id' = $2 OR args->'primary_key'->>'id' = ANY($3))",
+      [[step, execute], run.id, ids]
+    )
+
+    Repo.query!("DELETE FROM oban_jobs WHERE worker = $1", [scheduler_worker()])
+
+    insert_job = fn worker, id, state, inserted, attempted, completed ->
+      Repo.query!(
+        """
+        INSERT INTO oban_jobs (state, queue, worker, args, inserted_at, scheduled_at, attempted_at, completed_at, attempt, max_attempts)
+        VALUES ($1::oban_job_state, 'default', $2, $3, $4, $4, $5, $6, 1, 3)
+        """,
+        [
+          state,
+          worker,
+          %{"primary_key" => %{"id" => id}},
+          naive(inserted),
+          attempted && naive(attempted),
+          completed && naive(completed)
+        ]
+      )
+    end
+
+    for id <- ids, do: insert_job.(execute, id, "completed", at(t0, -5), at(t0, 0), at(t0, 50))
+
+    for {state, inserted, attempted} <- Keyword.get(opts, :step_jobs, []) do
+      state = to_string(state)
+      ran = attempted && at(t0, attempted)
+
+      insert_job.(
+        step,
+        run.id,
+        state,
+        at(t0, inserted),
+        ran,
+        if(state == "completed" and ran, do: at(t0, attempted + 5))
+      )
+    end
+
+    with {from, to} <- opts[:sweep] do
+      insert_job.(
+        scheduler_worker(),
+        "scheduler",
+        "completed",
+        at(t0, from),
+        at(t0, from),
+        at(t0, to)
+      )
+    end
+
+    t0
   end
 
   defp codes(run), do: run |> RunInvariants.violations() |> Keyword.keys() |> Enum.uniq()

@@ -22,7 +22,7 @@ defmodule Harness.TestTmp do
   A fresh scratch directory outside the project tree, removed when the test ends. Use it from a
   `setup` block instead of ExUnit's `@tag :tmp_dir`: that tag makes `harness/tmp/<Module>/<test>`
   inside the project directory and leaves it there, and in an agent's worktree those untracked
-  files put the mission's footprint criterion out of scope (mission arm: every ticket ran to
+  files put the mission's footprint criterion out of scope (rep 4, mission arm: every ticket ran to
   the cap while the agent chased files it never made).
   """
   @spec setup_dir(String.t()) :: String.t()
@@ -37,6 +37,12 @@ end
 # Properties every run must hold at rest, asserted after each full-run test (`Harness.RunInvariants.track/1`),
 # and the scripted model new full-run tests share.
 Code.require_file("support/run_invariants.exs", __DIR__)
+Code.require_file("support/scripted_model.exs", __DIR__)
+
+# Layer (b): runs driven by the real Oban engine (`Harness.EngineCase`, docs/design/test-suite/engine.md).
+# Everything beyond the gate's two smoke tests carries `@tag :engine` and is excluded here:
+#   mix test --only engine        (scripts/engine-tests.sh)
+Code.require_file("support/engine_case.exs", __DIR__)
 
 # The A/B bench hides harness/missions/m1-ash-bench from an agent's worktree
 # (scripts/bench-lib.sh). Tests tagged :needs_bench_dir read that directory: they test the
@@ -45,4 +51,4 @@ Code.require_file("support/run_invariants.exs", __DIR__)
 # in a hidden worktree is the same suite, and it is green before the agent acts.
 bench_dir? = File.dir?(Path.expand("../missions/m1-ash-bench", __DIR__))
 
-ExUnit.start(exclude: if(bench_dir?, do: [], else: [needs_bench_dir: true]))
+ExUnit.start(exclude: [engine: true] ++ if(bench_dir?, do: [], else: [needs_bench_dir: true]))

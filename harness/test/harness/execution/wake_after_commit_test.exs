@@ -1,61 +1,6 @@
-defmodule Harness.Execution.WakeAfterCommitTest.ScriptedModel do
-  @moduledoc """
-  Stands in for the guarded transport as a step's `req_llm:` module, answering with scripted tool
-  calls or text. Synthetic only; nothing reaches a network.
-  """
-  use Agent
-
-  def script!(replies) do
-    case Process.whereis(__MODULE__) do
-      nil -> {:ok, _} = Agent.start(fn -> replies end, name: __MODULE__)
-      _pid -> Agent.update(__MODULE__, fn _ -> replies end)
-    end
-
-    :ok
-  end
-
-  def stream_text(model, messages, _opts) do
-    reply =
-      Agent.get_and_update(__MODULE__, fn
-        [reply | rest] -> {reply, rest}
-        [] -> {{:text, "SYNTHETIC: the script ran out"}, []}
-      end)
-
-    {chunks, finish} =
-      case reply do
-        {:tools, calls} ->
-          chunks =
-            calls
-            |> Enum.with_index()
-            |> Enum.map(fn {{id, name, arguments}, i} ->
-              ReqLLM.StreamChunk.tool_call(name, arguments, %{id: id, index: i})
-            end)
-
-          {chunks, :tool_calls}
-
-        {:text, text} ->
-          {[ReqLLM.StreamChunk.text(text)], :stop}
-      end
-
-    {:ok, handle} =
-      ReqLLM.StreamResponse.MetadataHandle.start_link(fn ->
-        %{usage: %{input_tokens: 40, output_tokens: 8}, finish_reason: finish}
-      end)
-
-    {:ok,
-     %ReqLLM.StreamResponse{
-       stream: chunks,
-       metadata_handle: handle,
-       cancel: fn -> :ok end,
-       model: model,
-       context: ReqLLM.Context.new(messages)
-     }}
-  end
-end
-
 defmodule Harness.Execution.WakeAfterCommitTest do
   @moduledoc """
-  The lost wake-up behind a bench draw's parked runs: a model turn with
+  The lost wake-up behind a bench draw's parked runs (docs/design/parked-runs.md): a model turn with
   several tool calls whose invocations finish within milliseconds of each other. The vendor's
   `Wake` enqueues the run's `:step` job inside each invocation's transaction, and Oban answers
   "unique conflict" to every enqueue after the first (a job already waiting for the run, or, with
@@ -81,7 +26,7 @@ defmodule Harness.Execution.WakeAfterCommitTest do
 
   alias AshAgent.Invocation.Executor
   alias AshAgent.Run.Stepper
-  alias Harness.Execution.WakeAfterCommitTest.ScriptedModel
+  alias Harness.TestSupport.ScriptedModel
   alias Harness.Execution.{AgentVersion, Identity, Invocation, Run}
   alias Harness.Repo
 
