@@ -1,7 +1,6 @@
 defmodule Harness.Model.Fingerprint do
   @moduledoc """
   A behavioural fingerprint of each configured model, with no server change
-  (engine path §6.4).
 
   At start and hourly, a fixed canary set is sent to the model at
   temperature 0 (16 output tokens each, thinking off), and the outputs are

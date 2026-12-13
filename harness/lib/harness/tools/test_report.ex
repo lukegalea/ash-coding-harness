@@ -57,10 +57,8 @@ defmodule Harness.Tools.TestReport do
     else
       report
       |> Map.put(:compile_error, compile_error(lines))
-      |> Map.put(
-        :tail,
-        lines |> Enum.reject(&(&1 == "")) |> Enum.take(-@tail_lines) |> Enum.join("\n")
-      )
+      |> Map.put(:setup_error, setup_error(lines))
+      |> Map.put(:tail, tail(lines))
     end
   end
 
@@ -152,6 +150,52 @@ defmodule Harness.Tools.TestReport do
   end
 
   # --- no summary -----------------------------------------------------------
+
+  # ExUnit's `setup_all` failure invalidates every test in the module and the
+  # run ends with no summary (the unmigrated test database is the common
+  # case: the harness's own setup raises "run `mix ecto.migrate` first"). The
+  # first such error's message, without its stacktrace, so the model reads the
+  # cause (and the fix the message names) instead of a wall of warnings.
+  defp setup_error(lines) do
+    with i when is_integer(i) <-
+           Enum.find_index(lines, &String.contains?(&1, "failure on setup_all callback")),
+         [_ | rest] <- Enum.drop(lines, i),
+         j when is_integer(j) <- Enum.find_index(rest, &String.match?(&1, ~r/^\s*\*\* \(/)) do
+      rest
+      |> Enum.drop(j)
+      |> Enum.take_while(&(not String.match?(&1, ~r/^\s*stacktrace:/)))
+      |> Enum.take(6)
+      |> Enum.join("\n")
+      |> String.trim()
+    else
+      _ -> nil
+    end
+  end
+
+  # The output's last lines, with compiler-warning blocks dropped (a block is
+  # `warning: ...` through its `└─ location` line or the next blank line):
+  # on this tree a run that never reached the tests ends in dependency
+  # warnings only, which say nothing about why. Falls back to the raw tail
+  # when the filter would leave nothing.
+  defp tail(lines) do
+    lines = Enum.reject(lines, &(&1 == ""))
+    kept = lines |> drop_warning_blocks([]) |> Enum.take(-@tail_lines)
+    chosen = if kept == [], do: Enum.take(lines, -@tail_lines), else: kept
+    Enum.join(chosen, "\n")
+  end
+
+  defp drop_warning_blocks([], acc), do: Enum.reverse(acc)
+
+  defp drop_warning_blocks([line | rest], acc) do
+    if String.match?(line, ~r/^\s*warning: /) do
+      rest
+      |> Enum.drop_while(&(not String.match?(&1, ~r/^\s*└─/)))
+      |> Enum.drop(1)
+      |> drop_warning_blocks(acc)
+    else
+      drop_warning_blocks(rest, [line | acc])
+    end
+  end
 
   # The first compile error's lines (`** (CompileError) ...` or
   # `error: ...` with its location), so a run that never reached the tests

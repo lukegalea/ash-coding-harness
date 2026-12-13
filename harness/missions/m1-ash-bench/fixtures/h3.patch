@@ -1,7 +1,7 @@
-diff --git i/harness/lib/harness/bench/suite.ex w/harness/lib/harness/bench/suite.ex
-index 480fdb8..c2faa91 100644
---- i/harness/lib/harness/bench/suite.ex
-+++ w/harness/lib/harness/bench/suite.ex
+diff --git a/harness/lib/harness/bench/suite.ex b/harness/lib/harness/bench/suite.ex
+index 10fea3b..c2faa91 100644
+--- a/harness/lib/harness/bench/suite.ex
++++ b/harness/lib/harness/bench/suite.ex
 @@ -1,18 +1,11 @@
  defmodule Harness.Bench.Suite do
    @moduledoc """
@@ -12,7 +12,7 @@ index 480fdb8..c2faa91 100644
 -  file paths also matched compiler-warning locations
 -  (`└─ test/harness/memory/search_test.exs:38`), so the known pool-4321
 -  flake was misread as a real failure and every r*/f* ticket would have
--  scored `suite=fail` in every arm (12-02 A0b).
+-  scored `suite=fail` in every arm.
    """
  
    @flake "test/harness/daemons/pool_test.exs"
@@ -22,10 +22,10 @@ index 480fdb8..c2faa91 100644
  
    @doc "Unique failing test files, in order of first failure."
    @spec failing_files(String.t()) :: [String.t()]
-diff --git i/harness/test/harness/bench_suite_test.exs w/harness/test/harness/bench_suite_test.exs
+diff --git a/harness/test/harness/bench_suite_test.exs b/harness/test/harness/bench_suite_test.exs
 index 9356374..dd53165 100644
---- i/harness/test/harness/bench_suite_test.exs
-+++ w/harness/test/harness/bench_suite_test.exs
+--- a/harness/test/harness/bench_suite_test.exs
++++ b/harness/test/harness/bench_suite_test.exs
 @@ -1,47 +1,6 @@
  defmodule Harness.Bench.SuiteTest do
    use ExUnit.Case, async: true

@@ -1,6 +1,6 @@
 defmodule Harness.TelemetryTest do
   @moduledoc """
-  The telemetry spine (engine path §2.1): events emitted inside a run's step
+  The telemetry spine: events emitted inside a run's step
   carry the run's trace id, nest under the step, and model calls fill their
   journal row's usage. Plus the pure scorecard, and the llm_db overlay.
 

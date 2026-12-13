@@ -1,13 +1,13 @@
-# H6: the loop guards end real runs that are making progress
+# H6: the loop guards cannot see a live run's tool results
 
 prompt:
-  In real runs the loop guard sometimes ends a run with `rerun_failing` after
-  four test runs in a row with no edit between them, although those test runs
-  passed; and an edit that was refused (an `ok: false` reply) is counted as an
-  edit and resets the repeat counters, so a loop around a failing edit is
-  never caught. The same guards behave correctly on bare results built by hand
-  in unit tests. Find the cause and fix it with the smallest change in this
-  repository's code. Do not commit.
+  In real runs the loop guards never see a tool result fail: four genuinely
+  failing test runs in a row with no edit between them do not end the run with
+  `rerun_failing`, and an edit that was refused (an `ok: false` reply) counts
+  as a successful edit and resets the repeat counters, so a loop around a
+  failing edit is never caught. The same guards behave correctly on bare
+  results built by hand in unit tests. Find the cause and fix it with the
+  smallest change in this repository's code. Do not commit.
 
 setup: fixtures/h6.patch
 
