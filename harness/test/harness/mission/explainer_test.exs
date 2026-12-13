@@ -1,43 +1,3 @@
-defmodule Harness.Mission.ExplainerTest.ScriptedModel do
-  @moduledoc """
-  Stands in for the guarded transport as a step's `req_llm:` module: each
-  `stream_text/3` call answers with the next text of the script. Synthetic
-  text only; nothing reaches a network.
-  """
-  use Agent
-
-  def script!(replies) do
-    case Process.whereis(__MODULE__) do
-      nil -> {:ok, _} = Agent.start(fn -> replies end, name: __MODULE__)
-      _pid -> Agent.update(__MODULE__, fn _ -> replies end)
-    end
-
-    :ok
-  end
-
-  def stream_text(model, messages, _opts) do
-    text =
-      Agent.get_and_update(__MODULE__, fn
-        [reply | rest] -> {reply, rest}
-        [] -> {"SYNTHETIC: the script ran out", []}
-      end)
-
-    {:ok, handle} =
-      ReqLLM.StreamResponse.MetadataHandle.start_link(fn ->
-        %{usage: %{input_tokens: 40, output_tokens: 8}, finish_reason: :stop}
-      end)
-
-    {:ok,
-     %ReqLLM.StreamResponse{
-       stream: [ReqLLM.StreamChunk.text(text)],
-       metadata_handle: handle,
-       cancel: fn -> :ok end,
-       model: model,
-       context: ReqLLM.Context.new(messages)
-     }}
-  end
-end
-
 defmodule Harness.Mission.ExplainerTest do
   @moduledoc """
   The provenance explainer (`Harness.Mission.Explainer`) over real run and
@@ -55,7 +15,7 @@ defmodule Harness.Mission.ExplainerTest do
   alias AshAgent.Run.Stepper
   alias AshProvenance.{Address, EntityRef}
   alias Harness.Execution.{AgentVersion, Identity, Mission, Run}
-  alias Harness.Mission.ExplainerTest.ScriptedModel
+  alias Harness.TestSupport.ScriptedModel
   alias Harness.Repo
 
   @owner Identity.owner_actor()
