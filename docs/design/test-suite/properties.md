@@ -13,7 +13,7 @@ opens with what it is for.
 |---|---|
 | `Harness.Edit.RebaseProperties` | **Convergence:** N non-overlapping sibling edits of one file, applied one after the other in any permutation, each call holding any digest of the chain, are rebased over exactly the edits applied since its digest, in order. Near misses built from a group that rebases by one change each (a damaged chain, another turn, an overlap, an ambiguous or missing selector, `replace_all`, mixed selector kinds, no call identity) are each refused for the intended reason. |
 | `Harness.Edit.PathLedgerProperties` | **Concurrent, through the real kit** (`InVm` → `Kit` → `PathLedger` → `Rebase` → the mechanism → the file system): one task per call, all released by one message so they overlap as a turn's jobs do. Every call lands, the file is the fold of the `ok` results, and a digest is never accepted twice. The interleaving is the scheduler's, so each claim is written to hold for every interleaving and a red run is a defect. |
-| `Harness.ToolCall.CastProperties` | For every string the model can send as `new_text` (empty, whitespace of every width, text, multi-byte, NUL, glued): the Ash cast never turns it into `nil`; a missing or null one stays missing; the router takes it as the replacement; through the kit an empty one deletes. |
+| `Harness.ToolCall.CastProperties` | For every string the model can send as `new_text` (empty, whitespace of every width, text, multi-byte, NUL, glued): the Ash cast never turns it into `nil` and never changes it; a missing or null one stays missing; the router takes it as the replacement; through the kit the file ends up with exactly those bytes and an empty one deletes. For every string sent as `kit_write`'s `content` (NUL aside: the vendor refuses it before the cast): the file is exactly the content, including the empty file. |
 | `Harness.Mission.ChecksProperties` | For every byte string (arbitrary bytes, and strings built from NUL, lone continuation bytes, truncated multi-byte sequences, a quote and a backslash, with filler sized to put the output cap before, at and after a character boundary), what a check prints reaches the verdict as valid text within the cap. |
 | `Harness.Loop.ResultShapeProperties` | The dispatch envelope comes back whole from every shape the journal stores: the bare text, and the invocation's stored `{"value": "<json string>"}` written with the vendor's own digest writer. |
 | `Harness.Properties.RunMachineTest` (**nightly**) | A model of a run's life (`queued`, `waiting`, `running`, terminal, and the invocations of each turn) beside the real run, driven by generated command sequences (step, execute, a claim that dies, an expired lease, recover, cancel, a deadline). The machine stops at the first divergence and prints the shrunk sequence. |
@@ -79,6 +79,7 @@ edited and restored from a backup:
 |---|---|
 | `:reap_deadline` without `CancelInvocations` (the defect the machine found) | the reaper example is red: the unstarted calls are `[:ready, :ready]`, expected `[:cancelled, :cancelled]` |
 | `allow_empty?: true` removed from `apply_edit`'s `new_text` | three `CastProperties` properties are red (the empty replacement survives the cast; the router takes it; through the kit it deletes) |
+| `trim?: false` removed from `kit_write`'s `content` | the write property, the trailing-newline and indent examples and `AshCastTest` are red (the file loses its newline and first-line indent) |
 
 Mutations of the rebase rules, the path lock, the checks output and the result
 shape were not re-run here.
@@ -114,5 +115,6 @@ shape were not re-run here.
   under concurrency, and the lock's timeout is not generated.
 - A property explores 40 to 500 cases of a fixed seed in the gate: a bug that needs a
   rarer input waits for a nightly seed.
-- `kit_write`'s `content` cannot be `""` and is trimmed, and the zoo `kit_edit`'s
-  `new_text` cannot be `""`: the Ash cast gap recorded in `contracts.md`.
+- Only the text arguments of `kit_write`, `kit_edit` and `apply_edit` are generated through the
+  cast end to end; the sources of a symbol or section edit and `ash_edit`'s `body` keep their bytes
+  by the same constraint (`AshCastTest` lists them) but are not driven through their tools here.

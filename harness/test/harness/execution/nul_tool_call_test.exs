@@ -107,6 +107,29 @@ defmodule Harness.Execution.NulToolCallTest do
     assert %{status: :completed} = reload(run)
   end
 
+  test "a NUL in a file's content is still refused for the NUL, now that the content is neither trimmed nor required non-empty",
+       %{key: key} do
+    ScriptedModel.script!([
+      {:tools,
+       [
+         {"call_write", "write",
+          %{"input" => %{"path" => "a.txt", "content" => "x" <> @nul <> "\n"}}}
+       ]},
+      {:text, "SYNTHETIC: done"}
+    ])
+
+    run = start!(key)
+    assert {:ok, status} = step(run)
+    assert status in [:waiting, :queued]
+
+    [row] = invocations(run)
+    assert row.status == :rejected
+    assert row.error_code =~ "NUL"
+
+    assert {:ok, :completed} = step(run)
+    assert %{status: :completed} = reload(run)
+  end
+
   defp publish!(key) do
     {:ok, draft} =
       Ash.create(
@@ -115,7 +138,10 @@ defmodule Harness.Execution.NulToolCallTest do
           key: key,
           instructions: "SYNTHETIC: look for files.",
           model_profile: "default",
-          toolset: [%{"target" => "Harness.ToolCall.kit_glob"}],
+          toolset: [
+            %{"target" => "Harness.ToolCall.kit_glob"},
+            %{"target" => "Harness.ToolCall.kit_write"}
+          ],
           limits: %{
             max_steps: 20,
             max_tool_calls: 20,
