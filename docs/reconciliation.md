@@ -25,22 +25,37 @@ reconciliation changed. It was written on 2026-12-09.
 
 | Concern | Canonical | Evidence |
 |---|---|---|
-| Product code (`harness/lib`, `harness/test`, `harness/config`, `harness/missions`, `harness/priv`, `scripts/bench-*.sh`, `gate-worktree.sh`, `variant-bench.sh`) | Public; the private line holds the unsanitised original | identical apart from rename tokens across the 122 shared files |
+| Product code (`harness/lib`, `harness/test`, `harness/config`, `harness/missions`, `harness/priv`, `scripts/bench-*.sh`, `gate-worktree.sh`, `variant-bench.sh`) and the design notes that describe it | **Public, and only public** (from 2026-12-14; see "Working origin") | identical apart from rename tokens across the 122 shared files when this record was written |
 | Vendor pins (`vendor/PINS.md`) and `harness/mix.exs` | Both, identical | the four SHAs and the dependency list match |
 | `harness/mix.lock` | Public since this record (it was one line behind) | `ash_provenance` synced here |
 | Environment and host wiring: deployment topology, endpoints, docker hosts, the 31 host-wired scripts | Private | public carries only localhost, env-driven defaults |
 | Architecture history: design contracts, handoffs, research, review, tickets | Private | the public tree is what they describe |
-| Public-hygiene leak sweep (`scripts/moat-check.sh`) | Private tooling | it gates a push of this repository |
+| Public-hygiene gate | Public: `scripts/leak-gate.sh`, run on every pull request by CI and on every push by a hook (`docs/design/leak-gate.md`); the name list it needs is a secret held outside the repository | it gates a push of this repository |
 | Licence and REUSE | Public (MIT, `REUSE.toml`) | public-only file |
 
 ## Working origin
 
-For work started in this repository — including the symbolic-induction
-programme — the public repository is the working origin. This replaces the
-private line's stated rule (the private line as working origin, sanitised
-snapshots published out) for that work. How product changes reach the
-private line remains the private line's decision; this record writes
-nothing there.
+**Since 2026-12-14 this repository is the only origin of product code.** Every
+change to the harness's code, tests, configuration, mission fixtures, bench
+scripts and the design notes about them is authored here, reviewed here, and
+gated here. Nothing is ported from the private line any more: two origins
+meant a port step, and the port step is where errors entered (a private
+profile name left in a test, a lookup keyed by a private name, a threshold
+counting private fixtures).
+
+The private line becomes an overlay. It keeps what must not be public:
+handoffs, journals and tickets; fleet and host-wired scripts; the real
+configuration for its serves; the private domain terms; its unsanitised
+history. It takes this repository as its upstream, as it takes any
+dependency, and authors no product code of its own. How it does that is the
+private line's decision; this record writes nothing there, and until the
+private line acts, its copy of the product code is a stale mirror, not a
+rival.
+
+What keeps a public origin safe is the leak gate: no change reaches `main`
+without passing `scripts/leak-gate.sh` in CI (`docs/design/leak-gate.md`).
+The earlier rule, a sanitising step on the way out, is gone with the second
+origin.
 
 ## Architecture decisions the public tree still honours
 
@@ -104,10 +119,13 @@ Recorded, deliberately not fixed:
 - One migration file name carries an internal ticket id; it is not renamed
   because Ecto tracks migrations by file name.
 
-## Sync state (2026-12-13)
+## Sync state (closed 2026-12-14)
 
 This tree carries the private line's product code through the lanes below.
-The private line's `main` at the time was `8955e38`.
+The private line's `main` when porting stopped was `1119bfb`; its last code was
+`8955e38`, and the commits after that touch a private handoff document only.
+**This was the last sync.** From here changes are made in this repository only
+(see "Working origin"); this section records where porting ended.
 
 Carried, one pull request each, each gated (compile with zero non-vendor
 warnings, format check, `ash.codegen --check`, the domain-map check, the full
@@ -128,38 +146,39 @@ suite) and each with a design note under `docs/design/`:
 | Chaos suite and the Lifeline fix | `test/chaos/*`, `Harness.Faults`, `scripts/chaos.sh`; `Oban.Lifeline` and `Oban.Pruner` in the production plugin list | `test-suite/chaos.md` |
 | Thinking-off correction | the local serve's switch is `reasoning_effort: "none"`; the template kwarg alone is ignored | `reasoning-cap.md` |
 
-Small private items not yet carried: the canary script passing the runtime's
-request options, and the progress-aware rerun guard behind
+Small private items that were not carried. They are no longer ports: if wanted,
+each is an ordinary change made here. The canary script passing the runtime's
+request options; the progress-aware rerun guard behind
 `HARNESS_RERUN_GUARD=progress` (default off).
 
-Not carried, on purpose:
+Where the rest goes, now that there is one origin:
 
 - **The invoice-reconciliation mission** (`Harness.Exemplar.*`, its migration and
-  snapshots): a second mission domain on the same engine, held until it is
-  decided whether this repository is the place for a business-domain exemplar.
-- **The finish-gate census** (`scripts/finish-census.*`): analysis of the private
-  line's own journals and tickets, with a documented negative result.
-- **The run-invariants census and instrument controls**
-  (`scripts/run-invariants-census.sh`, `instrument-controls.sh`, the nightly
-  wrapper and thresholds): read the private line's live journals and run through
-  its host drivers. The in-repo half, `Harness.RunInvariants`, is carried
+  snapshots): code, so it belongs here if it belongs anywhere. Whether a
+  business-domain exemplar is wanted in this repository is a product decision
+  that is still open; nothing ports until it is made.
+- **The finish-gate census** (`scripts/finish-census.*`) and the **run-invariants
+  census and instrument controls** (`scripts/run-invariants-census.sh`,
+  `instrument-controls.sh`, the nightly wrapper and thresholds): they read the
+  private line's own journals and tickets through its host drivers, so they stay
+  in the overlay. The in-repo half, `Harness.RunInvariants`, is here
   (`run-invariants.md`).
 - **Host-wired scripts** (fleet checks, container and dev-host wrappers, the
-  private bench-driver wrappers): private-canonical by the table above.
-- **Architecture history**: handoffs, tickets, reviews.
+  private bench-driver wrappers): the overlay.
+- **Architecture history**: handoffs, tickets, reviews: the overlay.
 
-Two things the next sync should not repeat:
+Two things the porting taught, kept because they apply to any change:
 
 - **A path that merges cleanly can still be wrong.** A lookup of the local
   model's registry entry by a private key would have fallen back silently to a
   constant that equalled the registry's value, passing every existing test. The
   port found it by reading, and the test now uses a registry whose local key and
   idle limit differ from the defaults.
-- **Two sweeps, not one.** The domain-term sweep (`scripts/moat-check.sh`)
-  checks private domain terms only; it does not see hosts, addresses, model ids
-  of a private serve, internal ticket ids or journal prose. Those need their own
-  scan over the **whole diff** (added lines, plus the PR body), not over the
-  files one expects to be affected: one private model-id prefix reached `main`
-  that way and was removed by a follow-up. Run the domain-term sweep against the
-  pushed branch's remote ref, and a positive control (a scratch branch with a
-  planted private string) before trusting a zero.
+- **One sweep over the whole diff, with a positive control.** The domain-term
+  sweep alone does not see hosts, addresses, model ids of a private serve,
+  internal ticket ids or journal prose, and a scan of the files one expects to
+  be affected misses the rest: one private model-id prefix reached `main` that
+  way and was removed by a follow-up (its commit is still in history). The leak
+  gate (`docs/design/leak-gate.md`) scans added lines, added file names, every
+  commit message and the PR text together, and ships its own planted-leak
+  self-test, so a zero is never trusted without a positive control.
