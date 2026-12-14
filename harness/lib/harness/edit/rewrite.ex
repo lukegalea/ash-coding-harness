@@ -14,6 +14,7 @@ defmodule Harness.Edit.Rewrite do
   alias AshAgentTools.Kit
   alias ExAST.Rewriter
   alias Harness.Edit.Validate
+  alias Harness.Mission.PathScope
 
   @default_paths ["lib/**/*.ex", "test/**/*.exs"]
   @max_files 500
@@ -35,7 +36,13 @@ defmodule Harness.Edit.Rewrite do
 
     with {:ok, files} <- files(root, opts[:paths] || @default_paths),
          {:ok, plans} <- plan_all(root, files, pattern, replacement, opts) do
-      if dry_run, do: {:ok, preview(plans)}, else: apply_all(root, plans, opts)
+      if dry_run do
+        {:ok, preview(plans)}
+      else
+        # The files it would change, not those it looked at.
+        with :ok <- PathScope.check(opts[:scope], Enum.map(plans, & &1.rel)),
+             do: apply_all(root, plans, opts)
+      end
     end
   end
 

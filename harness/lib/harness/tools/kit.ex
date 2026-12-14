@@ -23,6 +23,7 @@ defmodule Harness.Tools.Kit do
   alias Harness.Edit.PathLedger
   alias Harness.Edit.Rebase
   alias Harness.Edit.Route
+  alias Harness.Mission.PathScope
   alias Harness.Tools.Local
   alias Harness.Tools.ShellGuard
 
@@ -140,7 +141,8 @@ defmodule Harness.Tools.Kit do
   defp run(root, "shell", args) do
     command = arg(args, "command")
 
-    with :ok <- ShellGuard.check(root, command) do
+    with :ok <- PathScope.check_command(args["__write_scope"], command),
+         :ok <- ShellGuard.check(root, command) do
       Kit.Shell.run(root, command, timeout: arg(args, "timeout"))
     end
   end
@@ -185,6 +187,7 @@ defmodule Harness.Tools.Kit do
       [
         paths: arg(args, "paths") || ["#{@project}/lib/**/*.ex", "#{@project}/test/**/*.exs"],
         dry_run: arg(args, "apply") != true,
+        scope: args["__write_scope"],
         inside: arg(args, "inside"),
         not_inside: arg(args, "not_inside")
       ]
