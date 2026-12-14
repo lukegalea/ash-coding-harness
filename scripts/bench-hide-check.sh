@@ -85,7 +85,7 @@ for id in $ids; do
   [ "$(git -C "$WT" reflog | wc -l)" -le 1 ] && ok "$id: the reflog holds at most the baseline commit" || bad "$id: the reflog has history"
   [ "$(git -C "$WT" worktree list | wc -l)" = 1 ] && ok "$id: no other worktree is known" || bad "$id: other worktrees are listed"
   # Every historic commit of the shared repository is unreachable. The pre-fixture commit, the
-  # commits that added the check scripts and the fixtures (the ones the ds17 run found), and the
+  # commits that added the check scripts and the fixtures (the ones an earlier run found), and the
   # ten newest.
   hist=$(printf '%s\n' "$PRE" a6320e7 f060ad3 dd736aa $(git -C "$ROOT" rev-list --max-count=10 HEAD) | sort -u)
   reach=""
