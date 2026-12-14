@@ -28,13 +28,14 @@ defmodule Harness.AgentRuntime do
   # names the defaults: edit, write, test, run_tests, read, grep, glob, list_files).
   # `failed?` is `Harness.Loop.ResultShape`'s: the journal wraps results as
   # `{"value": "<json string>"}`, which the package's default does not read.
-  @loop_tools [
-    edit: ~w(ash_edit),
-    read:
-      ~w(repo_file_read_file repo_file_list_files ash_describe ash_search ash_context ash_validate
-         ash_can ash_forbidden ash_rules ash_transitions ash_processes ash_process_instance
-         ash_decisions memory_search handle_peek handle_grep trace_query trace_summary)
-  ]
+  #
+  # The EDIT class is derived from the tool declarations (`Harness.Loop.ToolClasses`: every tool whose
+  # effects declaration is a workspace mutation), never listed here: the guards reset their counts at
+  # the last successful edit-class call, and a hand-kept list that missed `apply_edit` made all three
+  # reset-by-edit guards count straight through the run's edits.
+  @loop_read ~w(repo_file_read_file repo_file_list_files ash_describe ash_search ash_context ash_validate
+                ash_can ash_forbidden ash_rules ash_transitions ash_processes ash_process_instance
+                ash_decisions memory_search handle_peek handle_grep trace_query trace_summary)
 
   @impl true
   def loop_options(version, _run, caller) do
@@ -108,14 +109,52 @@ defmodule Harness.AgentRuntime do
     messages = Harness.Loop.CompactionWriter.write(run, messages)
     observe_compaction(messages)
 
-    AshAgent.Loop.prepare_messages(messages,
+    loop_opts = [
       context_window:
         Application.get_env(:harness, :loop, [])[:context_window] || @context_window,
-      guards: [tools: @loop_tools, failed?: &Harness.Loop.ResultShape.failed?/2]
-    )
+      guards: guard_options()
+    ]
+
+    AshAgent.Loop.prepare_messages(messages, loop_opts)
+    |> uphold_rerun_kill(messages, loop_opts)
     |> add_edit_policy_note(messages, run)
     |> add_observation_note(run)
   end
+
+  # `config :harness, :rerun_guard` (`HARNESS_RERUN_GUARD=progress`), default off: the package's
+  # `rerun_failing` guard as it is. On: a kill is upheld only when the last four failing reruns show one failing
+  # set and one output (`Harness.Loop.RerunProgress`); a failure that moved lets the run continue (the guard is
+  # asked again before every call). That reaches the chains the edit class cannot: a workspace change by a
+  # tool that is not an edit (`shell`, `run`) between the reruns.
+  defp progress_guard?, do: Application.get_env(:harness, :rerun_guard) == :progress
+
+  defp guard_options do
+    [
+      tools: [edit: Harness.Loop.ToolClasses.edit_tools(), read: @loop_read],
+      failed?: &Harness.Loop.ResultShape.failed?/2
+    ]
+  end
+
+  defp uphold_rerun_kill(
+         {:fail, :permanent, "rerun_failing", _reason} = fail,
+         messages,
+         loop_opts
+       ) do
+    if progress_guard?() and not Harness.Loop.RerunProgress.stalled?(messages) do
+      :telemetry.execute([:harness, :loop, :rerun_progress], %{overruled: 1}, %{})
+
+      Logger.info(
+        "harness rerun_guard: rerun_failing overruled, the failing tests or their output changed"
+      )
+
+      guards = Keyword.update!(loop_opts, :guards, &Keyword.put(&1, :reruns, {2, 1_000_000}))
+      AshAgent.Loop.prepare_messages(messages, guards)
+    else
+      fail
+    end
+  end
+
+  defp uphold_rerun_kill(other, _messages, _loop_opts), do: other
 
   defp add_edit_policy_note({:ok, prepared}, messages, run) do
     if Application.get_env(:harness, :edit_policy, false) do

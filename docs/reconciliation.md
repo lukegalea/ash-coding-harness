@@ -146,16 +146,16 @@ suite) and each with a design note under `docs/design/`:
 | Chaos suite and the Lifeline fix | `test/chaos/*`, `Harness.Faults`, `scripts/chaos.sh`; `Oban.Lifeline` and `Oban.Pruner` in the production plugin list | `test-suite/chaos.md` |
 | Thinking-off correction | the local serve's switch is `reasoning_effort: "none"`; the template kwarg alone is ignored | `reasoning-cap.md` |
 | Business exemplar | `Harness.Exemplar.*`: a non-coding mission (invoice reconciliation) on the same engine, its migration, snapshots, hermetic tests, `priv/exemplars/`; dev and test support, never in the coder toolset. Its host-wired fire script stays in the overlay; `run.exs` is the portable entry point | `2026-12-12-business-exemplar.md` |
-
-Small private items that were not carried. They are no longer ports: if wanted,
-each is an ordinary change made here. The canary script passing the runtime's
-request options; the progress-aware rerun guard behind
-`HARNESS_RERUN_GUARD=progress` (default off).
+| Loop guards | `Harness.Loop.ToolClasses` (the edit class from the tool declarations: a defect fix), `Harness.Loop.RerunProgress` behind `HARNESS_RERUN_GUARD=progress` (default off), the canary passing the runtime's request options, a prefix-stability test | `loop-guards.md` |
 
 Where the rest goes, now that there is one origin:
 
 - **The invoice-reconciliation mission**: carried (see the table). The recorded
   result rows came with it and were not re-run here.
+- **The bench v3 corpus** (`harness/missions/m1-ash-bench`: tickets h7 to h14, f10 to f13 and x1
+  to x2, with their checks and fixtures): marked work in
+  progress and not yet proven on the private line, so it was not carried. It is product data, so
+  it is finished and proven here: whoever continues it does so in this repository.
 - **The finish-gate census** (`scripts/finish-census.*`) and the **run-invariants
   census and instrument controls** (`scripts/run-invariants-census.sh`,
   `instrument-controls.sh`, the nightly wrapper and thresholds): they read the

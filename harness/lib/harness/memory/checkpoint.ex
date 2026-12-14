@@ -219,15 +219,14 @@ defmodule Harness.Memory.Checkpoint do
     |> textify()
   end
 
-  @edit_tools MapSet.new(
-                ~w(ash_edit edit write write_file apply_patch patch create_file str_replace_editors)
-              )
   @test_tools MapSet.new(~w(run_tests mix_test mix_test_async test))
 
   defp changes_of(digest) do
+    edit_tools = MapSet.new(Harness.Loop.ToolClasses.edit_tools())
+
     Enum.flat_map(digest, fn step ->
       for tool <- step.tools,
-          MapSet.member?(@edit_tools, tool.name) or tool.name == nil,
+          MapSet.member?(edit_tools, tool.name) or tool.name == nil,
           path <- tool.files,
           path not in ~w(README.md LICENSE) do
         path
