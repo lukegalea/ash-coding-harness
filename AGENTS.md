@@ -64,4 +64,4 @@ defect class in generated code:
 - API keys and customer data never enter commits or transcripts.
 - Stop only processes you started, by PID. Never `pkill -f` or `killall`.
 - Public diffs carry no private infrastructure detail: no host addresses, no
-  internal ticket ids, no journal prose. The leak gate (`scripts/leak-gate.sh`, `docs/design/leak-gate.md`) runs in CI on every pull request and is a required check; install the local pre-push hook once per clone with `scripts/install-hooks.sh`.
+  internal ticket ids, no journal prose. The leak gate (`scripts/leak-gate.sh`, `docs/design/leak-gate.md`) and the harness gate (`.github/workflows/gate.yml`) run in CI on every pull request and are both required checks; install the local pre-push hook once per clone with `scripts/install-hooks.sh`.
