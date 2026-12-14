@@ -1,37 +1,3 @@
-defmodule Harness.Exemplar.LoopTest.ScriptedModel do
-  @moduledoc "A step's `req_llm:` stand-in: each `stream_text/3` answers the next text of the script. Synthetic."
-  use Agent
-
-  def script!(replies) do
-    case Process.whereis(__MODULE__) do
-      nil -> {:ok, _} = Agent.start(fn -> replies end, name: __MODULE__)
-      _pid -> Agent.update(__MODULE__, fn _ -> replies end)
-    end
-  end
-
-  def stream_text(model, messages, _opts) do
-    text =
-      Agent.get_and_update(__MODULE__, fn
-        [reply | rest] -> {reply, rest}
-        [] -> {"SYNTHETIC: the script ran out", []}
-      end)
-
-    {:ok, handle} =
-      ReqLLM.StreamResponse.MetadataHandle.start_link(fn ->
-        %{usage: %{input_tokens: 40, output_tokens: 8}, finish_reason: :stop}
-      end)
-
-    {:ok,
-     %ReqLLM.StreamResponse{
-       stream: [ReqLLM.StreamChunk.text(text)],
-       metadata_handle: handle,
-       cancel: fn -> :ok end,
-       model: model,
-       context: ReqLLM.Context.new(messages)
-     }}
-  end
-end
-
 defmodule Harness.Exemplar.LoopTest do
   @moduledoc """
   The reconciliation mission through the real step loop with a scripted model: a final answer
@@ -44,7 +10,7 @@ defmodule Harness.Exemplar.LoopTest do
 
   alias AshAgent.Run.Stepper
   alias Harness.Exemplar.{Agent, Criteria, Missions, Proposal, Rules, Seed}
-  alias Harness.Exemplar.LoopTest.ScriptedModel
+  alias Harness.TestSupport.ScriptedModel
   alias Harness.Execution.{Identity, Run}
   alias Harness.Mission.Judge
   alias Harness.Repo
@@ -140,6 +106,7 @@ defmodule Harness.Exemplar.LoopTest do
 
     {:ok, mission} = Missions.define_and_approve(ctx.invoice, ctx.version)
     {:ok, run} = Missions.start(mission, ctx.invoice)
+    Harness.RunInvariants.track(run)
 
     # 1: the first final answer gets the self-check turn, which lists every criterion's wording
     assert {:ok, :queued} = Stepper.step(Run, run.id, actor: @owner)
