@@ -60,8 +60,11 @@ re-set the secret from it.
 
 ## Required check
 
-`leak-gate` is a required status check on `main`: a pull request cannot merge
-until it is green.
+`leak-gate` and `gate` are required status checks on `main`, enforced for admins: a pull
+request cannot merge until both are green. `gate` (`.github/workflows/gate.yml`) is the
+harness's own gate: format, a compile with no non-vendor warnings, `ash.codegen --check`,
+`ash_agent.domain_map --check` and the full `mix test` against Postgres with pgvector, on the
+runner's Elixir 1.20.5 and OTP 28. Both were proven with a throwaway PR that failed them.
 
 ## What it does not do
 
