@@ -45,7 +45,9 @@ defmodule Harness.Exemplar.DomainTest do
         first = Enum.min_by(scenario.target.lines, & &1.position)
         Harness.Exemplar.Rules.expected(scenario.contract.clauses, first) == decided
       end) ||
-        flunk("no seed in #{start}..#{start + 999} gives a first line decided #{inspect(decided)}")
+        flunk(
+          "no seed in #{start}..#{start + 999} gives a first line decided #{inspect(decided)}"
+        )
 
     recs = seed |> Seed.build() |> Seed.insert!()
     on_exit(fn -> cleanup(recs) end)
