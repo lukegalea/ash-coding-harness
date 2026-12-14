@@ -17,6 +17,11 @@ defmodule Harness.Lint.ToolCeilingTest do
   both with a factor of 1.5, after `@overhead_s` for what runs outside the timeout (the path ledger's
   120 s wait, the claim and the commit).
 
+  The same derived numbers hold `Harness.Execution.InvocationLease` to account: the lease a claim takes for
+  each long tool must equal what the tool really runs for (its own `timeout -k`) plus the margin, so a tool
+  that is given more time, or a lease that is given less, fails here; and `rescue_after` must stay strictly
+  above the largest lease the derivation can produce, with the margin again on top.
+
   Synchronous: it swaps `PATH` for the length of a test.
   """
   use ExUnit.Case, async: false
@@ -25,6 +30,7 @@ defmodule Harness.Lint.ToolCeilingTest do
 
   alias AshAgentTools.Kit
   alias Harness.Action.Run
+  alias Harness.Execution.InvocationLease
   alias Harness.Mission.WorkspaceOps
   alias Harness.Model.Stall
 
@@ -77,25 +83,37 @@ defmodule Harness.Lint.ToolCeilingTest do
     div(Oban.Period.to_milliseconds(Keyword.fetch!(opts, :rescue_after)), 1000)
   end
 
+  # Every tool that can run for minutes, called as the model could call it (a timeout of 1e9 s where the call
+  # takes one), with the invocation target and declared kind its lease is derived for.
+  defp long_calls(ws) do
+    %{
+      "shell tool" =>
+        {fn -> Kit.Shell.run(ws, "ls", timeout: @huge) end, "kit_shell", %{"timeout" => @huge}},
+      "run tool" =>
+        {fn -> Run.run(ws, %{"verb" => "git.status", "timeout" => @huge}) end, "kit_run",
+         %{"timeout" => @huge}},
+      "test tool" => {fn -> WorkspaceOps.run_tests(ws, []) end, "kit_test", %{}},
+      "diagnostics tool" =>
+        {fn -> Kit.Diagnostics.run(ws, project: "harness") end, "kit_diagnostics", %{}}
+    }
+  end
+
+  # {name => seconds a call can last} (the `timeout`'s seconds and its `-k` grace), as the tool started it.
+  defp ceilings(ws, log) do
+    for {name, {fun, _action, _args}} <- long_calls(ws), into: %{} do
+      started = timeouts(log, fun)
+
+      assert length(started) == 1,
+             "#{name} did not start exactly one `timeout`: #{inspect(started)}"
+
+      [{grace, secs}] = started
+      {name, secs + grace}
+    end
+  end
+
   test "the tools' own timeouts put the longest tool call at 1810 s, and Lifeline's window is above it with margin",
        %{ws: ws, log: log} do
-    calls = %{
-      "shell tool" => fn -> Kit.Shell.run(ws, "ls", timeout: @huge) end,
-      "run tool" => fn -> Run.run(ws, %{"verb" => "git.status", "timeout" => @huge}) end,
-      "test tool" => fn -> WorkspaceOps.run_tests(ws, []) end
-    }
-
-    ceilings =
-      for {name, fun} <- calls, into: %{} do
-        started = timeouts(log, fun)
-
-        assert length(started) == 1,
-               "#{name} did not start exactly one `timeout`: #{inspect(started)}"
-
-        [{grace, secs}] = started
-        {name, secs + grace}
-      end
-
+    ceilings = ceilings(ws, log)
     longest_tool_s = ceilings |> Map.values() |> Enum.max()
     window_s = rescue_after_s()
 
@@ -123,5 +141,28 @@ defmodule Harness.Lint.ToolCeilingTest do
     assert rescue_after_s() >= @factor * longest_lease_s,
            "a step may run for its whole lease (#{longest_lease_s} s); Lifeline's rescue_after " <>
              "(#{rescue_after_s()} s) is not #{@factor}x it"
+  end
+
+  test "each long tool's invocation lease is what the tool runs for plus the margin, and Lifeline's window is strictly above the largest",
+       %{ws: ws, log: log} do
+    ceilings = ceilings(ws, log)
+
+    for {name, {_fun, action, args}} <- long_calls(ws) do
+      assert InvocationLease.lease_ms(action, args, :execute) ==
+               ceilings[name] * 1000 + InvocationLease.margin_ms(),
+             "the lease derived for #{action} (#{InvocationLease.lease_ms(action, args, :execute)} ms) is not the " <>
+               "#{ceilings[name]} s the #{name} can run plus the margin: a tool's cap or its `timeout -k` moved " <>
+               "(Harness.Execution.InvocationLease)"
+    end
+
+    largest = InvocationLease.max_lease_ms()
+    longest_derived = ceilings |> Map.values() |> Enum.max() |> Kernel.*(1000)
+
+    assert largest >= longest_derived + InvocationLease.margin_ms()
+
+    assert rescue_after_s() * 1000 > largest + InvocationLease.margin_ms(),
+           "Lifeline's rescue_after (#{rescue_after_s()} s) is not above the largest invocation lease " <>
+             "(#{div(largest, 1000)} s) plus the margin (#{div(InvocationLease.margin_ms(), 1000)} s): a live tool call " <>
+             "could be rescued before its lease lapses"
   end
 end

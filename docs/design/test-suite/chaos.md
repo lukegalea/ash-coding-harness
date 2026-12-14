@@ -45,9 +45,27 @@ An `:execute` job a hard BEAM stop left `executing` is unique over its record (A
 | MCP, daemon, memory | about 120 s | the client's `receive_timeout` |
 | step | the step lease: 1800 s local, `max(300 s, 4 x limit + 30 s)` cloud | `Harness.Model.Stall` |
 
-`ToolCeilingTest` (gate) derives the 1810 from the tools themselves and requires `rescue_after` to be at least 1.5 x (ceiling + 300 s overhead) and 1.5 x the longest step lease, so a change to a tool cap or a registry stall limit fails the gate.
+`ToolCeilingTest` (gate) derives the 1810 from the tools themselves and requires `rescue_after` to be at least 1.5 x (ceiling + 300 s overhead) and 1.5 x the longest step lease, so a change to a tool cap or a registry stall limit fails the gate. It also requires `rescue_after` to be strictly above the largest invocation lease plus its margin (below).
 
 If a live job is rescued anyway: Lifeline sets it `available` and the live worker is not told; a queue runs `:execute` a second time on the same invocation. Its claim takes an `executing` row over only when the lease has expired and the tool is repeatable (reads and searches: yes; `shell`, `run`, `test`, `diagnostics`: no, pinned by `AshAgentTest`), so the second run of a long tool is a no-op. `SlowToolTest` shows both sides with a real `test` call. Residual risk: a command that leaves a background child holding its output pipe can outlive its `timeout` past an hour; being non-repeatable, its rescue is a no-op, and the cost is a parked job until the deadline.
+
+### The invocation lease follows the call
+
+Lifeline is the second clock a tool call runs against. The first is the **invocation lease**: the vendor's claim takes a lease of 300 s and nothing renews it while the tool runs, and the minutely `:reconcile` sweep reads an `executing` row whose lease has passed as the work of a dead worker. A tool that may be repeated (a read, a search) is queued again; any other is marked `outcome_unknown` and waits for a person, whether or not its process is still working. `shell` and `run` may run for 1810 s and `test` for 960 s, so a live call that outlived five minutes was declared unknown while it ran, the run waited on a resolution nobody was there to give, and the call's own completion was refused by the lease fence when it arrived (the host's late-completion path closes the row afterwards only when the call ended cleanly). `Harness.Engine.InvocationLeaseTest` shows both halves on the real engine (its control is the expired-lease case; the vendor's 300 s lease is what the first test fails against).
+
+There is no universal lease. `Harness.Execution.InvocationLease` is a change on the invocation's `:claim` that sets the lease from **that call**'s own tool and arguments (the vendor's `:execute` claims without a claim option, and its verifier requires the trigger to run it, so the host sets the lease where the claim writes it):
+
+| the call | its lease |
+|---|---|
+| `shell`, `run` | the requested `timeout` (default 600 s), clamped to the tool's 1800 s ceiling, plus the 10 s of its `timeout -k`, plus the margin |
+| `test`, `diagnostics`, `ash_edit` | the tool's own cap (900 s, 900 s, 900 s) plus its grace (60 s, 10 s, 30 s), plus the margin |
+| every other tool | by its declared kind: `read`, `search` 120 s; `edit` 300 s (the path ledger's 120 s wait and a format check); anything else 300 s; plus the margin |
+
+The margin is 60 s (`config :harness, Harness.Execution.InvocationLease, margin_ms:`): the claim, the workspace lookup before the tool starts and the journal commit after it. The largest lease is therefore 1870 s, well inside Lifeline's 3600 s.
+
+A `timeout` above the tool's ceiling is **refused**, not clamped: the call returns a tool failure that says what the ceiling is (the tool's timeout is at most 1800 s), what to send instead (1800 s or less, or no `timeout` for the default of 600 s) and what to do when the work needs longer (split it into steps that each fit). The model may ask for any time up to the ceiling. The lease of a call that is refused is the ceiling's, because the claim comes before the dispatch.
+
+`ToolCeilingTest` holds the table to the tools: the lease derived for each long tool must equal the seconds that tool really starts its `timeout` for, plus the margin; and `rescue_after` must stay strictly above `Harness.Execution.InvocationLease.max_lease_ms/0` plus the margin, so a longer tool or a longer margin fails the gate until Lifeline's window is derived again. A worker that dies mid-call now leaves its non-repeatable call unreconciled for the call's own bound instead of five minutes; that is the price of not declaring a live call unknown.
 
 `Oban.Pruner` is there because `oban_jobs` takes thousands of rows a day from the minutely sweeps alone and nothing deleted one; 7 days keeps a `discarded` job readable for a post-mortem.
 
@@ -73,5 +91,5 @@ It needs Postgres reachable as `Harness.Repo` is in the test environment (it cre
 - A lost wake-up in a live system: the real-engine layer keeps the sweeps off for that.
 - A stalled model stream without a crash: `:after_model_chunk` kills the whole BEAM, not just the stream.
 - A database, network or clock fault; two live BEAMs contending for one run; a kill while a mission is mid-flight; the executor's `outcome_unknown` and approval paths; a longer run than the one 3-call turn.
-- A kill of a long tool call (a `mix test` dying with its BEAM): the scenario kills a `glob`, which is repeatable; `SlowToolTest` covers a live long call instead.
+- A kill of a long tool call (a `mix test` dying with its BEAM): the scenario kills a `glob`, which is repeatable; `SlowToolTest` covers a live long call instead. The scenario time-travels the invocation leases (`expire_invocation_leases!`), so the per-call lease does not lengthen it.
 - Known, not fixed: a BEAM stopped after the model's answer is journaled and before it is counted leaves `step_count` and `tool_call_count` low (the stepper writes the message and the counts in separate transactions). The `:after_record_step_before_enqueue` test asserts that defect and prints `CHAOS KNOWN_DEFECT ...` so it cannot be mistaken for health.

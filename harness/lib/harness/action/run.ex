@@ -53,6 +53,13 @@ defmodule Harness.Action.Run do
   @max_timeout 1800
 
   @doc """
+  The `timeout` of the shell tools, in seconds: `{default, ceiling}`. The kit's shell has the same
+  pair (`AshAgentTools.Kit.Shell`); `Harness.Lint.ToolCeilingTest` holds both to what they run.
+  """
+  @spec timeout_bounds() :: {pos_integer(), pos_integer()}
+  def timeout_bounds, do: {@default_timeout, @max_timeout}
+
+  @doc """
   Runs one `run` call against the workspace at `root`.
 
   `args` is the dispatched argument map (string keys): `"verb"`, `"params"`,
