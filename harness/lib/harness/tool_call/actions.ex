@@ -33,12 +33,16 @@ defmodule Harness.ToolCall.Actions do
         if tool in Harness.Loop.Handles.tools() do
           Harness.Loop.Handles.run(tool, args, run_id_of(input))
         else
-          case workspace(input) do
-            {:error, reason} ->
-              {:error, {:workspace_unavailable, reason}}
+          # A timeout above the tool's ceiling is refused with a teaching error, before the
+          # tool starts (the invocation's lease follows the ceiling, never the request).
+          with :ok <- Harness.Execution.InvocationLease.check(tool, args) do
+            case workspace(input) do
+              {:error, reason} ->
+                {:error, {:workspace_unavailable, reason}}
 
-            {:ok, path} ->
-              resolve_executor().execute(path, tool, run_args(tool, args, input))
+              {:ok, path} ->
+                resolve_executor().execute(path, tool, run_args(tool, args, input))
+            end
           end
         end
       rescue

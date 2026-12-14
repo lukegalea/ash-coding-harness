@@ -320,9 +320,20 @@ defmodule Harness.Mission.WorkspaceOps do
     |> shell_test(argv)
   end
 
+  @test_timeout_s 900
+  @test_grace_s 60
+
+  @doc """
+  What bounds a test run: `{seconds, grace}`, the `timeout -k <grace> <seconds>` the run is
+  started under. The longest the call can last is the sum
+  (`Harness.Execution.InvocationLease` derives the invocation's lease from it).
+  """
+  @spec test_budget() :: {pos_integer(), pos_integer()}
+  def test_budget, do: {@test_timeout_s, @test_grace_s}
+
   defp shell_test(dir, argv) do
     words = Enum.map_join(["mix", "test" | argv], " ", &quote_shell/1)
-    command = "timeout -k 60 900 sh -c #{quote_shell(words)}"
+    command = "timeout -k #{@test_grace_s} #{@test_timeout_s} sh -c #{quote_shell(words)}"
 
     case run(dir, command, 4000) do
       {:ok, out} -> {:ok, 0, out}

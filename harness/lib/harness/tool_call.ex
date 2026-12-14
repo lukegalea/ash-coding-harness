@@ -951,7 +951,7 @@ defmodule Harness.ToolCall do
       end
 
       argument :timeout, :integer do
-        description("Optional: seconds (default 600).")
+        description("Optional: seconds (default 600, at most 1800; a larger value is refused).")
       end
     end
 
@@ -975,7 +975,7 @@ defmodule Harness.ToolCall do
       end
 
       argument :timeout, :integer do
-        description("Optional: seconds (default 600).")
+        description("Optional: seconds (default 600, at most 1800; a larger value is refused).")
       end
     end
 

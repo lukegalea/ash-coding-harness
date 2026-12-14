@@ -61,6 +61,7 @@ manual mode (a waiting job from before the turn is always there), which is why
 | `ConcurrentEditsTest` | 3 and 6 sibling `apply_edit`s of one 0.8 MB file on the real `execute` queue, 3 and 5 rounds: the file ends with every edit, all results `ok`, `rebased_over` lengths exactly `0..K-1` | `:engine` | the lost update |
 | `StallAndLeaseTest` | a held model call outlasts a 1 s lease: the claim holds the host's lease (not 300 s), `sweep(:recover)` re-claims, the second claim answers, the first answer is dropped: one journaled step, two claims | **gate (smoke)** | `StepLease`, the `:recover` sweep |
 | | the same stall inside a covering lease is not re-claimed; an expired lease with no sweep is left alone | `:engine` | the harness's own "backstops off" |
+| `InvocationLeaseTest` | a `test` call that has run for ten minutes (the stand-in `mix` is held by the test; the row's lease moved 600 s into the past) holds a lease of at least 960 s and is left alone by the `:reconcile` sweep: one claim, one start of the tool, one recorded result; control: the same call with its lease expired is declared `outcome_unknown` while the tool still runs | `:engine` | `InvocationLease` on the claim |
 | `RunawayLengthTest` | through `GuardedReqLLM` (the production model path, `transport:` = the script): a `:length` reply is re-asked inside one claim, bounded at 3, last one kept; no re-ask without a stall limit | `:engine` | the runaway re-ask |
 
 ## How to run
