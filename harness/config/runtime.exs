@@ -367,6 +367,18 @@ config :harness,
        :edit_policy,
        config_env() != :test and System.get_env("HARNESS_EDIT_POLICY") in ~w(1 true)
 
+# The progress-aware rerun guard (`Harness.Loop.RerunProgress`): HARNESS_RERUN_GUARD=progress
+# upholds the package's `rerun_failing` kill only when the failing set and the output of the last four reruns
+# are unchanged (a workspace change by a tool that is not edit-class, `shell` or `run`, between the reruns does
+# not reset the package's count). Edit-class tools, `apply_edit` included, are derived from the tool declarations
+# for every run (`Harness.Loop.ToolClasses`), switch or not.
+# Default unset: the package's guard, unchanged. Test ignores the variable; tests set the config.
+config :harness,
+       :rerun_guard,
+       if(config_env() != :test,
+         do: if(System.get_env("HARNESS_RERUN_GUARD") == "progress", do: :progress)
+       )
+
 # The S2 observation compiler's proposed answers (`Harness.Intent.Observation`,
 # appended by `Harness.AgentRuntime.prepare_messages/2`). The journal-replay
 # hit rate over the draw 4/draw 5 corpora (docs/design/intent-plane.md) put it in

@@ -12,6 +12,12 @@ cfg = Application.get_env(:harness, Harness.AgentRuntime, [])
 model = Keyword.fetch!(cfg, :model)
 transport = Keyword.get(cfg, :req_llm, Harness.AI.GuardedReqLLM)
 
+# The runtime's own request options (`Harness.AgentRuntime` hands them to every call of a run): the local
+# model's `base_url` and key, the cloud model's key and provider pin. Without them the canary asks the
+# provider's default endpoint, which a local arm has no key for (every local interleaved
+# fire would have aborted on its first canary).
+base_opts = Keyword.get(cfg, :req_llm_opts, [])
+
 finish = fn handle ->
   if is_pid(handle) do
     try do
@@ -34,9 +40,11 @@ call = fn n ->
     case transport.stream_text(
            model,
            [ReqLLM.Context.user("Reply with the single word: ok (#{n})")],
-           caller: :canary,
-           total_timeout: 45_000,
-           stream_idle_timeout: 20_000
+           Keyword.merge(base_opts,
+             caller: :canary,
+             total_timeout: 45_000,
+             stream_idle_timeout: 20_000
+           )
          ) do
       {:ok, %ReqLLM.StreamResponse{stream: stream, metadata_handle: handle}} ->
         text = Enum.reduce(stream, "", fn chunk, acc -> acc <> (Map.get(chunk, :text) || "") end)

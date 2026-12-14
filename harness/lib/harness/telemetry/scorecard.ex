@@ -23,8 +23,6 @@ defmodule Harness.Telemetry.Scorecard do
 
   alias Harness.Telemetry.Span
 
-  @edit_tools ~w(ash_edit edit write write_file edit_file)
-
   @doc "The scorecard of the run `run_id`."
   @spec for_run(String.t()) :: map()
   def for_run(run_id) do
@@ -80,7 +78,8 @@ defmodule Harness.Telemetry.Scorecard do
           calls |> Enum.map(&((&1.duration_ms || 0) * 1000)) |> Enum.sum()
       end
 
-    first_edit = Enum.find_index(calls, &(&1.tool in @edit_tools))
+    edit_tools = Harness.Loop.ToolClasses.edit_tools()
+    first_edit = Enum.find_index(calls, &(&1.tool in edit_tools))
 
     %{
       spans: length(spans),
