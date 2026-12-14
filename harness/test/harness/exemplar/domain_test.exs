@@ -162,9 +162,15 @@ defmodule Harness.Exemplar.DomainTest do
 
     test "a line changed afterwards leaves the old digest stale until it is assembled again",
          ctx do
-      [first | _] = decide_all!(ctx)
+      decided = decide_all!(ctx)
       {:ok, p} = assemble(ctx)
-      {:ok, _} = reject(first, "3.1")
+
+      # A line that is not already rejected under clause 3.1: rejecting one that is, with the same
+      # text, changes nothing, and which line comes first depends on the database's row order.
+      changed = Enum.find(decided, &(&1.cited_clause != "3.1"))
+      assert changed, "the seed has no line that is not already rejected under 3.1"
+
+      {:ok, _} = reject(changed, "3.1")
       refute Fence.digest(ctx.target.id) == p.digest
       {:ok, again} = assemble(ctx)
       assert again.digest == Fence.digest(ctx.target.id)
