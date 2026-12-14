@@ -67,6 +67,15 @@ llm_provider =
   (model_selection && model_selection.llm_provider) ||
     Map.get(selection_env, "HARNESS_LLM_PROVIDER", "openai")
 
+# The per-call output cap (`max_tokens`). 32,768 unless HARNESS_MAX_TOKENS names another (a reply that stops at
+# the cap is asked again by `Harness.AI.GuardedReqLLM`). The test suite ignores the variable (hermetic).
+max_tokens =
+  case if(config_env() != :test, do: System.get_env("HARNESS_MAX_TOKENS")) do
+    nil -> 32_768
+    "" -> 32_768
+    value -> String.to_integer(value)
+  end
+
 stream_opts = [
   # Bounded output (the plan's cap) and an idle timeout that survives a
   # cold model load (some serves unload after idle;
@@ -75,7 +84,7 @@ stream_opts = [
   # a 27B thinks for minutes at a time under load, and a 5-minute
   # token gap is normal there. The run's own deadline is the outer bound;
   # this only kills streams that truly stop making semantic progress.
-  max_tokens: 32_768,
+  max_tokens: max_tokens,
   stream_idle_timeout: 900_000,
   connect_timeout: 30_000
 ]
