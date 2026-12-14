@@ -50,6 +50,37 @@
     },
     {
       "adrs": [],
+      "domain": "Harness.Exemplar.Domain",
+      "edges": [],
+      "id": "business-exemplar",
+      "mission": "A non-coding business mission on the same engine: invoice reconciliation. Dev and test support, never in the coder toolset; its data is generated. An agent proposes decisions for an invoice's lines under real policies, the mission's criteria (seven deterministic, one judged) decide whether it is done, and the result is a proposal a person approves.",
+      "name": "Business exemplar",
+      "packages": [
+        "ash_agent",
+        "ash_acceptance"
+      ],
+      "plane": "execution",
+      "terms": [
+        {
+          "term": "Contract",
+          "definition": "A vendor contract: the clauses an invoice's lines are checked against. No action changes it."
+        },
+        {
+          "term": "Invoice",
+          "definition": "A vendor invoice against a contract: open, held, or reconciled by an approved proposal only."
+        },
+        {
+          "term": "LineItem",
+          "definition": "One invoice line. The agent proposes a decision for it; the decision takes effect only under an approved proposal."
+        },
+        {
+          "term": "Proposal",
+          "definition": "The result of a reconciliation mission: a draft, submitted with the mission verdict's check, approved or rejected by a person, applied behind a freshness fence."
+        }
+      ]
+    },
+    {
+      "adrs": [],
       "domain": "Harness.Telemetry.SpanStore",
       "edges": [],
       "id": "span-store",

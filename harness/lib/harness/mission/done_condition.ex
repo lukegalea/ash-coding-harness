@@ -19,6 +19,10 @@ defmodule Harness.Mission.DoneCondition do
   A harness check is never attested to a release: it ran in the worktree, not in
   a CI run.
 
+  A mission whose goal is the business exemplar's (`Harness.Exemplar.Criteria`) is
+  served by `Harness.Exemplar.DoneCondition` for its evidence, its lease and its
+  failed-probe reasons; every other stage, and the judge, are this module's.
+
   A run with no workspace adds nothing, so a criterion that reads checks or
   changes is `unknown` and the run waits on a person: unknown never passes.
 
@@ -39,6 +43,7 @@ defmodule Harness.Mission.DoneCondition do
   use AshAgent.Mission.DoneCondition
 
   alias AshAgent.Mission.DoneCondition, as: Staged
+  alias Harness.Exemplar.DoneCondition, as: Exemplar
   alias Harness.Mission.{Catalogue, Checks, Journeys, Evidence, SelfCheck}
 
   # Journey criteria are the journeys stage's: the staged check sees the others (a
@@ -56,6 +61,11 @@ defmodule Harness.Mission.DoneCondition do
         output,
         Keyword.put(opts, :journey_criteria, journeys)
       )
+
+    verdict =
+      if Exemplar.exemplar?(mission),
+        do: Exemplar.enrich(verdict, run, mission),
+        else: verdict
 
     {:ok, verdict}
   end
@@ -111,6 +121,10 @@ defmodule Harness.Mission.DoneCondition do
   """
   @impl true
   def lease_for(run, mission) do
+    if Exemplar.exemplar?(mission), do: Exemplar.lease_for(), else: coding_lease_for(run, mission)
+  end
+
+  defp coding_lease_for(run, mission) do
     case workspace(run) && specs(mission) do
       specs when is_list(specs) and specs != [] ->
         length(specs) * Checks.cap_ms() + @lease_margin_ms
@@ -121,7 +135,13 @@ defmodule Harness.Mission.DoneCondition do
   end
 
   @impl true
-  def evidence_opts(run, mission, _opts) do
+  def evidence_opts(run, mission, opts) do
+    if Exemplar.exemplar?(mission),
+      do: Exemplar.evidence_opts(run, mission, opts),
+      else: coding_evidence_opts(run, mission)
+  end
+
+  defp coding_evidence_opts(run, mission) do
     case workspace(run) do
       nil ->
         []

@@ -18,6 +18,7 @@ flowchart LR
 
   subgraph execution["Execution"]
     ctx_harness["Harness<br/>14 resources"]
+    ctx_business-exemplar["Business exemplar<br/>4 resources"]
   end
   subgraph observability["Observability"]
     ctx_span-store["Span store<br/>1 resources"]
@@ -35,6 +36,7 @@ flowchart LR
 | Context | Plane | Domain | Mission |
 |---|---|---|---|
 | [Harness](#harness) | Execution | `Harness.Domain` | The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes. |
+| [Business exemplar](#business-exemplar) | Execution | `Harness.Exemplar.Domain` | A non-coding business mission on the same engine: invoice reconciliation. Dev and test support, never in the coder toolset; its data is generated. An agent proposes decisions for an invoice's lines under real policies, the mission's criteria (seven deterministic, one judged) decide whether it is done, and the result is a proposal a person approves. |
 | [Span store](#span-store) | Observability | `Harness.Telemetry.SpanStore` | The span store's own domain, kept apart from the harness domain so the telemetry capture never observes its own writes. |
 
 <!-- domain-map:contexts:end -->
@@ -83,6 +85,37 @@ The one domain of the harness, kept small on purpose: one tenant, one owner. Its
 
 <!-- domain-map:context:harness:end -->
 
+
+### Business exemplar
+
+<a name="business-exemplar"></a>
+
+<!-- domain-map:context:business-exemplar:start -->
+
+Plane: **Execution** · Domain: `Harness.Exemplar.Domain` · Packages: `ash_agent`, `ash_acceptance`
+
+A non-coding business mission on the same engine: invoice reconciliation. Dev and test support, never in the coder toolset; its data is generated. An agent proposes decisions for an invoice's lines under real policies, the mission's criteria (seven deterministic, one judged) decide whether it is done, and the result is a proposal a person approves.
+
+**Ubiquitous language**
+
+| Term | Meaning |
+|---|---|
+| **Contract** | A vendor contract: the clauses an invoice's lines are checked against. No action changes it. |
+| **Invoice** | A vendor invoice against a contract: open, held, or reconciled by an approved proposal only. |
+| **LineItem** | One invoice line. The agent proposes a decision for it; the decision takes effect only under an approved proposal. |
+| **Proposal** | The result of a reconciliation mission: a draft, submitted with the mission verdict's check, approved or rejected by a person, applied behind a freshness fence. |
+
+**Resources** — 4 introspected
+
+| Resource | Description | Aggregates | Calculations |
+|---|---|---|---|
+| `Harness.Exemplar.Contract` | — | 0 | 0 |
+| `Harness.Exemplar.Invoice` | — | 0 | 0 |
+| `Harness.Exemplar.LineItem` | — | 0 | 1 |
+| `Harness.Exemplar.Proposal` | — | 0 | 0 |
+
+
+<!-- domain-map:context:business-exemplar:end -->
 
 ### Span store
 

@@ -145,6 +145,7 @@ suite) and each with a design note under `docs/design/`:
 | Property and stateful tests | `test/properties/*`, `scripts/properties-nightly.sh`; one defect fixed (a reaped run left its unstarted tool calls `ready`) | `test-suite/properties.md` |
 | Chaos suite and the Lifeline fix | `test/chaos/*`, `Harness.Faults`, `scripts/chaos.sh`; `Oban.Lifeline` and `Oban.Pruner` in the production plugin list | `test-suite/chaos.md` |
 | Thinking-off correction | the local serve's switch is `reasoning_effort: "none"`; the template kwarg alone is ignored | `reasoning-cap.md` |
+| Business exemplar | `Harness.Exemplar.*`: a non-coding mission (invoice reconciliation) on the same engine, its migration, snapshots, hermetic tests, `priv/exemplars/`; dev and test support, never in the coder toolset. Its host-wired fire script stays in the overlay; `run.exs` is the portable entry point | `2026-12-12-business-exemplar.md` |
 
 Small private items that were not carried. They are no longer ports: if wanted,
 each is an ordinary change made here. The canary script passing the runtime's
@@ -153,10 +154,8 @@ request options; the progress-aware rerun guard behind
 
 Where the rest goes, now that there is one origin:
 
-- **The invoice-reconciliation mission** (`Harness.Exemplar.*`, its migration and
-  snapshots): code, so it belongs here if it belongs anywhere. Whether a
-  business-domain exemplar is wanted in this repository is a product decision
-  that is still open; nothing ports until it is made.
+- **The invoice-reconciliation mission**: carried (see the table). The recorded
+  result rows came with it and were not re-run here.
 - **The finish-gate census** (`scripts/finish-census.*`) and the **run-invariants
   census and instrument controls** (`scripts/run-invariants-census.sh`,
   `instrument-controls.sh`, the nightly wrapper and thresholds): they read the
