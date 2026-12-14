@@ -90,6 +90,26 @@ defmodule Harness.ToolCall do
     identity(:run_seq, [:run_id, :seq])
   end
 
+  # Ash's string cast trims every argument that does not say `trim?: false` and turns
+  # an empty (or, trimmed, a whitespace-only) one into nil unless `allow_empty?: true`.
+  # That is right for an identifier (a path, a name, a selector) and wrong for text that
+  # lands in a file: `kit_write` lost the trailing newline and the first line's
+  # indent of every file and could not write an empty one, and a deletion through
+  # `new_text: ""` was a missing argument. So the arguments whose bytes are
+  # a file's, or the replacement of a snippet, keep exactly what the model sent:
+  #
+  #   * `@exact_text`: text that is matched or spliced as sent (`old_text`, a symbol's
+  #     `new_source`, a section's `content`, an entity's `body`). It is not allowed to be
+  #     empty: the tool that takes it says what is missing (`mode: delete` deletes).
+  #   * `@exact_text_or_empty`: text whose empty string is a value: the whole content of a
+  #     file (an empty file), the replacement of a snippet (a deletion).
+  #
+  # `old_text` is exact too: trimming only one of a replacement's two sides moves the
+  # whitespace between them (an `old_text` ending in a newline against a trimmed
+  # `new_text` joined two lines).
+  @exact_text [trim?: false]
+  @exact_text_or_empty [trim?: false, allow_empty?: true]
+
   actions do
     defaults([:read])
 
@@ -272,7 +292,7 @@ defmodule Harness.ToolCall do
 
       argument(:name_path, :string, allow_nil?: false)
       argument(:op, :string)
-      argument(:body, :string)
+      argument(:body, :string, constraints: @exact_text)
       argument(:anchor, :string)
       argument(:position, :string)
 
@@ -332,8 +352,8 @@ defmodule Harness.ToolCall do
 
       transaction?(false)
       argument(:path, :string, allow_nil?: false)
-      argument(:old_text, :string, allow_nil?: false)
-      argument(:new_text, :string, allow_nil?: false)
+      argument(:old_text, :string, allow_nil?: false, constraints: @exact_text)
+      argument(:new_text, :string, allow_nil?: false, constraints: @exact_text_or_empty)
       argument(:digest, :string)
       argument(:replace_all, :boolean)
       run(Harness.ToolCall.Actions.KitEdit)
@@ -383,16 +403,16 @@ defmodule Harness.ToolCall do
       argument(:path, :string, allow_nil?: false)
       argument(:digest, :string)
       argument(:symbol, :string)
-      argument(:new_source, :string)
+      argument(:new_source, :string, constraints: @exact_text)
       argument(:heading, :string)
-      argument(:content, :string)
+      argument(:content, :string, constraints: @exact_text)
       argument(:mode, :string)
       argument(:pointer, :string)
       argument(:value, :string)
-      argument(:old_text, :string)
+      argument(:old_text, :string, constraints: @exact_text)
       # `allow_empty?`: the Ash string cast turns "" into nil, and "" is the
       # documented way to delete.
-      argument(:new_text, :string, constraints: [allow_empty?: true])
+      argument(:new_text, :string, constraints: @exact_text_or_empty)
       argument(:replace_all, :boolean)
       run(Harness.ToolCall.Actions.KitApplyEdit)
     end
@@ -404,7 +424,7 @@ defmodule Harness.ToolCall do
 
       transaction?(false)
       argument(:path, :string, allow_nil?: false)
-      argument(:content, :string, allow_nil?: false)
+      argument(:content, :string, allow_nil?: false, constraints: @exact_text_or_empty)
       argument(:digest, :string)
       run(Harness.ToolCall.Actions.KitWrite)
     end
@@ -487,7 +507,7 @@ defmodule Harness.ToolCall do
       transaction?(false)
       argument(:path, :string, allow_nil?: false)
       argument(:symbol, :string, allow_nil?: false)
-      argument(:new_source, :string)
+      argument(:new_source, :string, constraints: @exact_text)
       argument(:mode, :string)
       argument(:digest, :string)
       run(Harness.ToolCall.Actions.KitEditSymbol)
@@ -503,7 +523,7 @@ defmodule Harness.ToolCall do
       transaction?(false)
       argument(:path, :string, allow_nil?: false)
       argument(:heading, :string, allow_nil?: false)
-      argument(:content, :string)
+      argument(:content, :string, constraints: @exact_text)
       argument(:mode, :string)
       argument(:digest, :string)
       run(Harness.ToolCall.Actions.KitEditSection)

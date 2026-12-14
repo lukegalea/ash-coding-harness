@@ -16,8 +16,13 @@ defmodule Harness.ToolCall.ApplyEditCastTest do
     assert %{new_text: ""} = cast(path: "a.ex", old_text: "dead()", new_text: "")
   end
 
-  test "a whitespace-only new_text is also the empty string (a deletion), not nil" do
-    assert %{new_text: ""} = cast(path: "a.ex", old_text: "dead()", new_text: " \n")
+  test "a whitespace-only new_text is kept as sent (the replacement is exact), not nil" do
+    assert %{new_text: " \n"} = cast(path: "a.ex", old_text: "dead()", new_text: " \n")
+  end
+
+  test "the snippet and its replacement keep their indentation and newlines" do
+    assert %{old_text: "  dead()\n", new_text: "  live()\n"} =
+             cast(path: "a.ex", old_text: "  dead()\n", new_text: "  live()\n")
   end
 
   test "a missing new_text stays missing, distinct from an empty one" do

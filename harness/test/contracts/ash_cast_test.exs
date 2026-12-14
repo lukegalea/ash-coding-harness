@@ -8,10 +8,13 @@ defmodule Harness.Contracts.AshCastTest do
   the router's input by hand, below the cast. This file pins the cast itself (the table, so a bump that
   changes a default is loud) and asserts what the tool actions' arguments do with it.
 
-  Two findings of the first contract pass are pinned as KNOWN GAPS rather than fixed here (they change
-  what a model may send, which belongs to the tool surface's owner): `kit_write`'s `content` is trimmed
-  (a file written through the tool never ends in a newline) and cannot be empty. Each test says so in its
-  name; when the tool surface changes them on purpose these tests are the ones to update.
+  The tool surface answers the cast for the text that lands in a file: `kit_write`'s `content`, the
+  replacement and the matched snippet of an edit, the source of a symbol or a section. Those arguments say
+  `trim?: false` (and, where the empty string is a value, `allow_empty?: true`): the bytes the model sends
+  are the bytes the tool gets, so a file written through the tool keeps its trailing newline and first-line
+  indent and can be empty, and a deletion through `new_text: ""` is not a missing argument. Identifiers
+  (paths, names, selectors) keep the default trim. `the tool actions' arguments` below says which is which;
+  a text argument added to a tool must be named in it.
 
   After a bump, read Ash's changelog, run `mix test --only contract`, then update `pins/0`.
   Pure: no database.
@@ -67,35 +70,122 @@ defmodule Harness.Contracts.AshCastTest do
     defp arguments(action, args),
       do: Ash.ActionInput.for_action(Harness.ToolCall, action, Map.new(args))
 
-    test "apply_edit's new_text survives empty and whitespace-only, so a deletion reaches the router" do
+    defp string_arguments do
+      for action <- Ash.Resource.Info.actions(Harness.ToolCall),
+          action.type == :action,
+          argument <- action.arguments,
+          argument.type in [Ash.Type.String, :string],
+          do: {action.name, argument}
+    end
+
+    test "apply_edit's new_text survives empty and whitespace-only exactly, so a deletion reaches the router" do
       assert %{new_text: ""} =
                arguments(:kit_apply_edit, path: "a.ex", old_text: "dead()", new_text: "").arguments
 
-      assert %{new_text: ""} =
+      assert %{new_text: " \n"} =
                arguments(:kit_apply_edit, path: "a.ex", old_text: "dead()", new_text: " \n").arguments
     end
 
-    test "apply_edit's new_text is the only declared way to send the empty string" do
+    test "the string arguments that may be \"\" are the replacement of an edit and the content of a file, and only those" do
       empty_ok =
-        for action <- Ash.Resource.Info.actions(Harness.ToolCall),
-            action.type == :action,
-            argument <- action.arguments,
-            argument.type in [Ash.Type.String, :string],
+        for {action, argument} <- string_arguments(),
             argument.constraints[:allow_empty?] == true,
-            do: {action.name, argument.name}
+            do: {action, argument.name}
 
-      assert empty_ok == [{:kit_apply_edit, :new_text}],
+      assert Enum.sort(empty_ok) ==
+               [{:kit_apply_edit, :new_text}, {:kit_edit, :new_text}, {:kit_write, :content}],
              "the tool arguments that may be \"\": #{inspect(empty_ok)}. A new one is fine, but name it here: " <>
                "every other string argument turns \"\" into nil ."
     end
 
-    test "KNOWN GAP: kit_write trims its content, so a written file never keeps a trailing newline" do
-      input = arguments(:kit_write, path: "a.ex", content: "  def x, do: 1\n")
-      assert input.arguments.content == "def x, do: 1"
+    test "the string arguments that keep their bytes are the text that lands in a file, and only those" do
+      exact =
+        for {action, argument} <- string_arguments(),
+            argument.constraints[:trim?] == false,
+            do: {action, argument.name}
+
+      assert Enum.sort(exact) ==
+               Enum.sort([
+                 {:kit_write, :content},
+                 {:kit_edit, :old_text},
+                 {:kit_edit, :new_text},
+                 {:kit_apply_edit, :old_text},
+                 {:kit_apply_edit, :new_text},
+                 {:kit_apply_edit, :new_source},
+                 {:kit_apply_edit, :content},
+                 {:kit_edit_symbol, :new_source},
+                 {:kit_edit_section, :content},
+                 {:ash_edit, :body}
+               ]),
+             "the tool arguments that are not trimmed: #{inspect(exact)}. Text that lands in a file must be here " <>
+               "(trim?: false), and an identifier (a path, a name, a selector) must not."
     end
 
-    test "KNOWN GAP: kit_write cannot write an empty file, the cast makes content nil and it is required" do
-      refute arguments(:kit_write, path: ".keep", content: "").valid?
+    test "kit_write keeps its content's trailing newline" do
+      input = arguments(:kit_write, path: "a.ex", content: "def x, do: 1\n")
+      assert input.valid?
+      assert input.arguments.content == "def x, do: 1\n"
+    end
+
+    test "kit_write keeps its content's leading whitespace and its blank lines" do
+      content = "  def x, do: 1\n\n\n    # indented\n"
+      assert arguments(:kit_write, path: "a.ex", content: content).arguments.content == content
+    end
+
+    test "kit_write accepts the empty string: an empty file can be written" do
+      input = arguments(:kit_write, path: ".keep", content: "")
+      assert input.valid?
+      assert input.arguments.content == ""
+    end
+
+    test "kit_write keeps whitespace-only content as it is" do
+      for content <- [" ", "\n", "\n\n", "\t \n", "   \n  "] do
+        input = arguments(:kit_write, path: "a.txt", content: content)
+        assert input.valid?, "#{inspect(content)} was refused"
+        assert input.arguments.content == content
+      end
+    end
+
+    test "kit_write still requires its content: a missing or null one is not an empty file" do
+      refute arguments(:kit_write, path: "a.ex").valid?
+      refute arguments(:kit_write, path: "a.ex", content: nil).valid?
+    end
+
+    test "kit_edit's new_text may be empty (a deletion) and keeps its bytes; its old_text keeps its too" do
+      input = arguments(:kit_edit, path: "a.ex", old_text: "  dead()\n", new_text: "")
+      assert input.valid?
+      assert %{old_text: "  dead()\n", new_text: ""} = input.arguments
+
+      input = arguments(:kit_edit, path: "a.ex", old_text: "x", new_text: "  y\n")
+      assert input.arguments.new_text == "  y\n"
+    end
+
+    test "kit_edit still requires its new_text: a missing one is not a deletion" do
+      refute arguments(:kit_edit, path: "a.ex", old_text: "x").valid?
+    end
+
+    test "the sources of a symbol or a section keep their indentation and newlines" do
+      source = "  def x do\n    1\n  end\n"
+
+      assert arguments(:kit_edit_symbol, path: "a.ex", symbol: "A.x/0", new_source: source).arguments.new_source ==
+               source
+
+      assert arguments(:kit_edit_section, path: "a.md", heading: "Setup", content: "    code\n").arguments.content ==
+               "    code\n"
+    end
+
+    test "an identifier is still trimmed: a path, a symbol, a selector, a digest" do
+      args =
+        arguments(:kit_apply_edit,
+          path: " a.ex\n",
+          symbol: "  A.x/0 ",
+          heading: " Setup ",
+          digest: "sha256:abc\n",
+          new_source: "x"
+        ).arguments
+
+      assert %{path: "a.ex", symbol: "A.x/0", heading: "Setup", digest: "sha256:abc"} = args
+      assert arguments(:kit_write, path: " a.ex\n", content: "x").arguments.path == "a.ex"
     end
   end
 end
