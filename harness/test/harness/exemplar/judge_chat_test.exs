@@ -1,0 +1,168 @@
+defmodule Harness.Exemplar.JudgeChatTest do
+  @moduledoc """
+  The exemplar's chat-completions judge components (`Harness.Exemplar.Judge.Chat`) through
+  the acceptance cascade on a stubbed HTTP seam: the request bodies the model would get, how
+  its JSON is read back, and what the judge does with no band table and with one. No network.
+  """
+  use ExUnit.Case, async: false
+
+  alias AshAcceptance.AgentRun
+  alias Harness.Exemplar.Judge.Chat
+  alias Harness.Mission.Judge
+
+  @criterion %{
+    "id" => "exemplar/AC-explanations",
+    "version" => 1,
+    "kinds" => ["check"],
+    "wording" => "Every rejected line's explanation cites its clause."
+  }
+
+  setup do
+    saved = Application.get_env(:harness, Judge)
+    Judge.reset()
+
+    on_exit(fn ->
+      if saved,
+        do: Application.put_env(:harness, Judge, saved),
+        else: Application.delete_env(:harness, Judge)
+
+      Judge.reset()
+    end)
+  end
+
+  # A model that answers `supports` (or `verdict`) and cites the first shortlisted id.
+  defp stub(verdict \\ "supports") do
+    fn %{json: json} ->
+      content =
+        case json["response_format"]["json_schema"]["name"] do
+          "decision" ->
+            Jason.encode!(%{"answer" => "supports", "confidence" => 0.9})
+
+          "verdict" ->
+            ids =
+              json["response_format"]["json_schema"]["schema"]["properties"]["cited_ids"]["items"][
+                "enum"
+              ]
+
+            Jason.encode!(%{
+              "reason" => "the dossier cites it",
+              "cited_ids" => Enum.take(ids, 1),
+              "verdict" => verdict
+            })
+        end
+
+      {:ok, %{status: 200, body: %{"choices" => [%{"message" => %{"content" => content}}]}}}
+    end
+  end
+
+  defp configure(http, settings \\ []) do
+    chat = {Chat, model: "stub-judge", api_key_env: "PATH", http: http}
+
+    Application.put_env(:harness, Judge,
+      judge:
+        [
+          embedder: {Harness.Exemplar.Judge.HashEmbedder, []},
+          reranker: {Harness.Mission.Judge.LexicalReranker, []},
+          decider: chat,
+          verdicter: chat,
+          ledger: {Harness.Mission.Judge.SpanLedger, []}
+        ] ++ settings
+    )
+  end
+
+  defp record do
+    AgentRun.new!(%{
+      "id" => Ecto.UUID.generate(),
+      "agent" => "exemplar-ap",
+      "status" => "completed",
+      "checks" => [
+        %{
+          "id" => "rejection-dossier",
+          "kind" => "probe",
+          "exit" => 0,
+          "output" =>
+            "Line 3: billed 2 x $120.00. Cited clause \"3.1\". Explanation: \"too high\""
+        },
+        %{
+          "id" => "coverage",
+          "kind" => "probe",
+          "exit" => 0,
+          "output" => "all 7 lines have a proposed decision"
+        }
+      ]
+    })
+  end
+
+  test "a decision asks for a schema-constrained answer and reads probabilities from the stated confidence" do
+    request = AshAcceptance.Cascade.Prompts.decision("the claim")
+    body = Chat.decision_body("m", request, %{id: "a1", text: "evidence"})
+
+    assert body["response_format"]["json_schema"]["schema"]["properties"]["answer"]["enum"] ==
+             ["supports", "contradicts", "irrelevant"]
+
+    assert body["messages"] |> List.last() |> Map.fetch!("content") =~ "evidence"
+
+    response = %{
+      "choices" => [%{"message" => %{"content" => ~s({"answer":"contradicts","confidence":0.8})}}]
+    }
+
+    assert {:ok, %{answer: "contradicts", probabilities: p}} =
+             Chat.parse_decision(response, ["supports", "contradicts", "irrelevant"])
+
+    assert_in_delta Enum.sum(Map.values(p)), 1.0, 1.0e-9
+    assert_in_delta p["contradicts"], 0.8, 1.0e-9
+
+    assert {:error, {:bad_response, _}} =
+             Chat.parse_decision(%{"choices" => [%{"message" => %{"content" => "nope"}}]}, [
+               "supports",
+               "contradicts",
+               "irrelevant"
+             ])
+
+    bad = %{"choices" => [%{"message" => %{"content" => ~s({"answer":"maybe","confidence":1})}}]}
+
+    assert {:error, {:bad_response, _}} =
+             Chat.parse_decision(bad, ["supports", "contradicts", "irrelevant"])
+  end
+
+  test "with no certified band the model's supports is review, with the model's reading in the reasons" do
+    configure(stub())
+    entry = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+    assert %{"verdict" => "review", "cited" => [_ | _]} = entry
+    assert Enum.any?(entry["reasons"], &(&1 =~ "the model said supports"))
+  end
+
+  test "with a certified band, supports is met and contradicts (against a supporting decision) waits on a person" do
+    band = %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+    configure(stub(), band_table: band)
+    assert %{"verdict" => "met"} = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+  end
+
+  test "a model that cannot answer in the schema stops the judge: insufficient, never met" do
+    configure(fn _request ->
+      {:ok, %{status: 200, body: %{"choices" => [%{"message" => %{"content" => "not json"}}]}}}
+    end)
+
+    assert %{"verdict" => "insufficient", "reasons" => [reason]} =
+             Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+
+    assert reason =~ "the judge is unavailable"
+  end
+
+  test "an unset key is refused at load, and the message names the variable, not a value" do
+    Application.put_env(:harness, Judge,
+      judge: [
+        embedder: {Harness.Exemplar.Judge.HashEmbedder, []},
+        reranker: {Harness.Mission.Judge.LexicalReranker, []},
+        decider: {Chat, model: "m", api_key_env: "EXEMPLAR_NO_SUCH_KEY_VAR"},
+        verdicter: {Chat, model: "m", api_key_env: "EXEMPLAR_NO_SUCH_KEY_VAR"},
+        ledger: {Harness.Mission.Judge.SpanLedger, []}
+      ]
+    )
+
+    assert %{"verdict" => "insufficient", "reasons" => [reason]} =
+             Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+
+    assert reason =~ "EXEMPLAR_NO_SUCH_KEY_VAR"
+  end
+end

@@ -28,7 +28,8 @@ config :ash, default_string_length_count: :codepoints
 config :ash, custom_types: [harness_term: Harness.Type.HarnessTerm]
 
 # The one domain of the harness (silences Ash's config-inclusion warning).
-config :harness, ash_domains: [Harness.Domain, Harness.Telemetry.SpanStore]
+config :harness,
+  ash_domains: [Harness.Domain, Harness.Telemetry.SpanStore, Harness.Exemplar.Domain]
 
 # The model registry: llm_db's catalogue (models.dev,
 # OpenRouter and provider APIs, refreshed upstream) plus this overlay for the

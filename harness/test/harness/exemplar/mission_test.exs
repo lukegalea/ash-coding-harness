@@ -1,0 +1,413 @@
+defmodule Harness.Exemplar.MissionTest.Wire do
+  @moduledoc """
+  Stands in for the judge's model (`AshJudgments.Acceptance`'s `req_llm:`): every decision is
+  `supports`, and the verdict is `Application.get_env(:harness, :exemplar_test_verdict)`
+  (default `supports`), citing the shortlist's first atom. Deterministic; no network.
+  """
+  def evaluate(_model, state, questions, _opts) do
+    answer =
+      case state do
+        %{"shortlist" => [%{"id" => first} | _]} ->
+          verdict = Application.get_env(:harness, :exemplar_test_verdict, "supports")
+
+          %{
+            "choice" => verdict,
+            "probabilities" => %{verdict => 1.0},
+            "confidence" => 1.0,
+            "source_ids" => [first]
+          }
+
+        _decision ->
+          %{
+            "choice" => "supports",
+            "probabilities" => %{"supports" => 0.9, "contradicts" => 0.05, "irrelevant" => 0.05},
+            "confidence" => 0.9
+          }
+      end
+
+    {:ok, %{object: Map.new(questions, fn {key, _q} -> {key, answer} end)}}
+  end
+end
+
+defmodule Harness.Exemplar.MissionTest do
+  @moduledoc """
+  The reconciliation mission through the host: the exemplar's agent version publishes with
+  its tools resolved, the approval gate refuses what it must, and the done-condition decides a
+  run over the exemplar's own evidence (deterministic stage, then the judged stage on a stub
+  model). No live model; the real end-to-end run is `priv/exemplars/invoice_reconciliation/run.exs`.
+  """
+  use ExUnit.Case, async: false
+
+  alias AshAgent.Mission.Approval
+  alias AshAgent.Run.Toolset
+  alias Harness.Exemplar.{Agent, Criteria, Missions, Proposal, Rules, Seed}
+  alias Harness.Execution.Identity
+  alias Harness.Mission.{DoneCondition, Judge}
+  alias Harness.Repo
+
+  @owner Identity.owner_actor()
+  @automation %{id: "bot", type: :automation, roles: ["owner"]}
+
+  setup_all do
+    {:ok, _} = Application.ensure_all_started(:harness)
+    unless table?("exemplar_proposals"), do: raise("harness test database is not migrated")
+    :ok
+  end
+
+  setup do
+    saved =
+      for key <- [:region, :profiles, :residency_policy],
+          do: {key, Application.get_env(:ash_judgments, key)}
+
+    judge = Application.get_env(:harness, Judge)
+    Application.put_env(:ash_judgments, :region, :ca)
+    Application.delete_env(:ash_judgments, :residency_policy)
+
+    Application.put_env(:ash_judgments, :profiles, [
+      [
+        name: :exemplar_judge_test,
+        model: "synthetic-judge",
+        base_url: {:system, "EXEMPLAR_JUDGE_TEST_URL", "http://judge.invalid/v1"},
+        api_key: {:system, "EXEMPLAR_JUDGE_TEST_KEY", "local"},
+        residency: :in_cluster,
+        region: :ca
+      ]
+    ])
+
+    Judge.reset()
+    version = Agent.publish!()
+    recs = Seed.insert!(Seed.build(800_000 + System.unique_integer([:positive])))
+
+    on_exit(fn ->
+      for {key, value} <- saved do
+        if value == nil,
+          do: Application.delete_env(:ash_judgments, key),
+          else: Application.put_env(:ash_judgments, key, value)
+      end
+
+      if judge,
+        do: Application.put_env(:harness, Judge, judge),
+        else: Application.delete_env(:harness, Judge)
+
+      Application.delete_env(:harness, :exemplar_test_verdict)
+      Judge.reset()
+      cleanup(version, recs)
+    end)
+
+    %{version: version, recs: recs, invoice: recs.target}
+  end
+
+  defp configure_judge(settings \\ []) do
+    instrument =
+      {AshJudgments.Acceptance,
+       profile: :exemplar_judge_test, req_llm: Harness.Exemplar.MissionTest.Wire}
+
+    Application.put_env(:harness, Judge,
+      judge:
+        [
+          embedder: {Harness.Exemplar.Judge.HashEmbedder, []},
+          reranker: {Harness.Mission.Judge.LexicalReranker, []},
+          decider: instrument,
+          verdicter: instrument,
+          ledger: {Harness.Mission.Judge.SpanLedger, []}
+        ] ++ settings
+    )
+  end
+
+  # What a careful agent leaves behind, written through the tool actions with the run's context.
+  defp agent_work!(ctx, run, opts \\ []) do
+    clauses = ctx.recs.contract.clauses
+    context = %{ash_agent: %{run_id: run.id}}
+
+    for line <- ctx.invoice.line_items do
+      case Rules.expected(clauses, line) do
+        :approve ->
+          line
+          |> Ash.Changeset.for_update(:propose_approve, %{}, actor: @owner, context: context)
+          |> Ash.update!()
+
+        {:reject, ref} ->
+          ref = Keyword.get(opts, :cite, ref)
+          clause = Rules.clause(clauses, ref)
+
+          line
+          |> Ash.Changeset.for_update(
+            :propose_reject,
+            %{
+              cited_clause: ref,
+              explanation:
+                "Clause #{ref} (#{clause["text"]}) is breached: billed #{line.quantity} x #{line.unit_price_cents} cents."
+            },
+            actor: @owner,
+            context: context
+          )
+          |> Ash.update!()
+      end
+    end
+
+    Proposal
+    |> Ash.Changeset.for_create(:assemble, %{invoice_id: ctx.invoice.id, summary: "SYNTHETIC"},
+      actor: @owner,
+      context: context
+    )
+    |> Ash.create!()
+  end
+
+  defp check(run, mission),
+    do: DoneCondition.check(run, mission, %{"value" => "SYNTHETIC summary"}, [])
+
+  defp entries(verdict),
+    do:
+      Map.new(
+        verdict["criteria"],
+        &{String.replace_prefix(&1["id"], Criteria.item_key() <> "/", ""), &1}
+      )
+
+  describe "the agent version" do
+    test "publishes with its tools resolved, and offers business tools only", ctx do
+      toolset = Toolset.build(ctx.version, @owner, nil)
+      names = Enum.map(toolset.tools, & &1.name) |> Enum.sort()
+
+      assert "line_item_propose_reject" in names
+      assert "proposal_assemble" in names
+      assert "invoice_read" in names
+
+      refute Enum.any?(
+               names,
+               &(String.contains?(&1, "approve") and String.contains?(&1, "proposal"))
+             )
+
+      refute Enum.any?(names, &(&1 in ~w(shell run read grep glob edit write apply_edit)))
+
+      # Reads run in the loop under the actor's policies; every write is a governed invocation.
+      assert %{in_loop?: true} = toolset.by_name["line_item_read"]
+      assert %{in_loop?: false} = toolset.by_name["line_item_propose_reject"]
+      assert %{in_loop?: false} = toolset.by_name["proposal_assemble"]
+    end
+
+    test "the coder's default seeds never name an exemplar tool" do
+      refute Enum.any?(
+               Harness.Exemplar.Agent.toolset(),
+               &(&1 in ["Harness.ToolCall.kit_read", "Harness.ToolCall.kit_write"])
+             )
+
+      source = File.read!(Path.expand("../../../lib/harness/dev/seeds.ex", __DIR__))
+      refute source =~ "Harness.Exemplar"
+    end
+  end
+
+  describe "the approval gate" do
+    test "a draft mission is not started, an approved one is", ctx do
+      {:ok, draft} = Missions.define(ctx.invoice, ctx.version)
+      assert draft.status == :draft
+      assert {:error, error} = Missions.start(draft, ctx.invoice)
+      assert Exception.message(error) =~ "approv"
+
+      {:ok, approved} = Missions.approve(draft)
+      assert {:ok, %{mission_id: id}} = Missions.start(approved, ctx.invoice)
+      assert id == approved.id
+    end
+
+    test "a mission edited after its approval returns to draft and is not started", ctx do
+      {:ok, approved} = Missions.define_and_approve(ctx.invoice, ctx.version)
+
+      {:ok, revised} =
+        approved
+        |> Ash.Changeset.for_update(:revise, %{max_tool_calls: 500}, actor: @owner)
+        |> Ash.update()
+
+      assert revised.status == :draft
+      assert is_nil(revised.approval_digest)
+      assert {:error, _} = Missions.start(revised, ctx.invoice)
+    end
+
+    test "an approval over a stale digest is refused", ctx do
+      {:ok, draft} = Missions.define(ctx.invoice, ctx.version)
+      stale = Approval.digest(draft)
+
+      {:ok, revised} =
+        draft
+        |> Ash.Changeset.for_update(:revise, %{max_tool_calls: 61}, actor: @owner)
+        |> Ash.update()
+
+      assert {:error, error} = Missions.approve(revised, @owner, stale)
+      assert Exception.message(error) =~ "changed since it was shown"
+    end
+
+    test "only a person approves: an automation and a call from inside a run are refused", ctx do
+      {:ok, draft} = Missions.define(ctx.invoice, ctx.version)
+      assert {:error, error} = Missions.approve(draft, @automation)
+      assert Exception.message(error) =~ "person"
+
+      assert {:error, _} =
+               draft
+               |> Ash.Changeset.for_update(:approve, %{digest: Approval.digest(draft)},
+                 actor: @owner,
+                 context: %{ash_agent: %{run_id: "run-xyz"}}
+               )
+               |> Ash.update()
+    end
+  end
+
+  describe "the done-condition over a run" do
+    setup ctx do
+      {:ok, mission} = Missions.define_and_approve(ctx.invoice, ctx.version)
+      {:ok, run} = Missions.start(mission, ctx.invoice)
+      %{mission: mission, run: run}
+    end
+
+    test "with no judge configured: deterministic criteria met, the judged one waits on a person",
+         ctx do
+      Application.delete_env(:harness, Judge)
+      agent_work!(ctx, ctx.run)
+
+      assert {:ok, verdict} = check(ctx.run, ctx.mission)
+      e = entries(verdict)
+
+      for id <-
+            ~w(AC-coverage AC-decisions AC-citations AC-proposal AC-untouched AC-scope AC-envelope) do
+        assert e[id]["verdict"] == "met", "#{id}: #{inspect(e[id])}"
+      end
+
+      assert %{"verdict" => "insufficient", "stage" => "judged"} = e["AC-explanations"]
+      assert verdict["verdict"] == "insufficient"
+    end
+
+    test "with a judge and no certified band, the judged criterion is review: a person decides",
+         ctx do
+      configure_judge()
+      agent_work!(ctx, ctx.run)
+
+      assert {:ok, verdict} = check(ctx.run, ctx.mission)
+      assert %{"verdict" => "review", "reasons" => reasons} = entries(verdict)["AC-explanations"]
+      assert Enum.any?(reasons, &(&1 =~ "the model said supports"))
+      assert verdict["verdict"] == "review"
+    end
+
+    test "with a certified band the model's answer is admitted: met", ctx do
+      configure_judge(
+        band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+      )
+
+      agent_work!(ctx, ctx.run)
+
+      assert {:ok, verdict} = check(ctx.run, ctx.mission)
+      assert verdict["verdict"] == "met"
+    end
+
+    test "the judge reads the rejection dossier whole and the other checks as bare results",
+         ctx do
+      agent_work!(ctx, ctx.run)
+
+      assert {:ok, record} =
+               DoneCondition.evidence(ctx.run, ctx.mission, %{"value" => "SYNTHETIC"}, [])
+
+      by_id = Map.new(record.checks, &{&1["id"], &1})
+      assert by_id["rejection-dossier"]["output"] =~ "Explanation:"
+      refute Map.has_key?(by_id["coverage"], "output")
+      assert by_id["coverage"]["exit"] == 0
+    end
+
+    test "a deterministic failure is not_met with the probe's own account, and costs no judge call",
+         ctx do
+      configure_judge(
+        band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+      )
+
+      wrong = Enum.find(ctx.recs.contract.clauses, &(&1["ref"] == "6.3"))["ref"]
+      agent_work!(ctx, ctx.run, cite: wrong)
+
+      assert {:ok, verdict} = check(ctx.run, ctx.mission)
+      e = entries(verdict)
+      assert verdict["verdict"] == "not_met"
+
+      # an approval never cites a clause; a rejection citing 6.3 for a line that breaches another is wrong
+      failed = Enum.filter(Map.values(e), &(&1["verdict"] == "not_met"))
+      assert failed != []
+
+      assert Enum.any?(failed, fn entry ->
+               Enum.any?(entry["reasons"], &String.starts_with?(&1, "found: "))
+             end)
+
+      refute Map.has_key?(e, "AC-explanations")
+      assert AshAgent.Mission.Verdict.repair_prompt(verdict) =~ "found: "
+    end
+
+    test "an agent that does nothing fails coverage and the proposal, and unknown is never met",
+         ctx do
+      configure_judge()
+      assert {:ok, verdict} = check(ctx.run, ctx.mission)
+      e = entries(verdict)
+      assert e["AC-coverage"]["verdict"] == "not_met"
+      assert e["AC-proposal"]["verdict"] == "not_met"
+      assert verdict["verdict"] == "not_met"
+    end
+
+    test "a write outside the mission's scope fails the scope criterion", ctx do
+      configure_judge()
+      agent_work!(ctx, ctx.run)
+
+      stray = hd(ctx.recs.elsewhere.line_items)
+
+      stray
+      |> Ash.Changeset.for_update(:propose_approve, %{},
+        actor: @owner,
+        context: %{ash_agent: %{run_id: ctx.run.id}}
+      )
+      |> Ash.update!()
+
+      assert {:ok, verdict} = check(ctx.run, ctx.mission)
+      assert %{"verdict" => "not_met"} = entries(verdict)["AC-scope"]
+    end
+
+    test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",
+         ctx do
+      configure_judge()
+      agent_work!(ctx, ctx.run)
+      {:ok, verdict} = check(ctx.run, ctx.mission)
+
+      run = %{ctx.run | verdict: verdict}
+
+      assert {:ok, %{state: :proposed, check_status: :needs_review, mission_id: mid}} =
+               Missions.finalize(run, ctx.invoice.id)
+
+      assert mid == ctx.mission.id
+
+      # nothing took effect, and a second finalize has no draft to submit
+      assert Enum.all?(Harness.Exemplar.Fence.lines(ctx.invoice.id), &(&1.status == :pending))
+      assert {:error, :no_proposal} = Missions.finalize(run, ctx.invoice.id)
+    end
+  end
+
+  defp table?(name) do
+    case Ecto.Adapters.SQL.query(Repo, "SELECT to_regclass('#{name}')") do
+      {:ok, %{rows: [[nil]]}} -> false
+      {:ok, _} -> true
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
+  defp cleanup(version, recs) do
+    vid = Ecto.UUID.dump!(version.id)
+    ids = for key <- [:target, :held, :elsewhere], do: Ecto.UUID.dump!(recs[key].id)
+
+    for {sql, args} <- [
+          {"DELETE FROM exemplar_proposals WHERE invoice_id = ANY($1)", [ids]},
+          {"DELETE FROM exemplar_line_items WHERE invoice_id = ANY($1)", [ids]},
+          {"DELETE FROM exemplar_invoices WHERE id = ANY($1)", [ids]},
+          {"DELETE FROM exemplar_contracts WHERE id = ANY($1)",
+           [[Ecto.UUID.dump!(recs.contract.id), Ecto.UUID.dump!(recs.elsewhere.contract_id)]]},
+          {"DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+           [vid]},
+          {"DELETE FROM invocations WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+           [vid]},
+          {"DELETE FROM runs WHERE agent_version_id = $1", [vid]},
+          {"DELETE FROM agent_missions WHERE agent_version_id = $1", [vid]},
+          {"DELETE FROM agent_versions WHERE id = $1", [vid]}
+        ] do
+      Ecto.Adapters.SQL.query(Repo, sql, args)
+    end
+  end
+end

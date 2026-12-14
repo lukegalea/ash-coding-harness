@@ -1,0 +1,363 @@
+defmodule Harness.Exemplar.Runner do
+  @moduledoc """
+  One end-to-end run of the reconciliation mission, as a script drives it
+  (`priv/exemplars/invoice_reconciliation/run.exs`): seed a scenario, define and approve
+  the mission, run the agent to the done-condition, hand the result to a person as a
+  proposal, and record what the run left behind. Not part of the test suite: it calls a
+  real model.
+
+  `run_once/2` returns one row (a map with string keys, JSON-encodable):
+
+    * the **run**: status, what it waited on, mission verdict, repairs, model calls, tokens,
+      tool calls, wall time, and the model-call rows' count and list-price cost;
+    * the **criteria**: each one's verdict, stage and reasons, deterministic ones apart from the
+      judged one, with the judge's own reading (`model_verdict`, probabilities) and, when asked
+      (`:judge_repeats`), the same judge run again over the same evidence;
+    * the **proposal** the run left (state, `check_status`, counts), submitted with the verdict
+      and **not** approved or applied;
+    * the **gates**: that the approval gates refuse what they must (a draft mission, a mission
+      edited after its approval, an approval by an automation, a proposal approved from inside a
+      run, by an automation, or over lines that moved since it was assembled);
+    * the **proof**: the `mission.evidence` spans on the run's trace, the judge ledger spans, and
+      the provenance explanation of the proposal (`Harness.Mission.Explainer`).
+  """
+
+  require Ash.Query
+
+  alias Harness.Exemplar.{Agent, Checks, Criteria, Evidence, Fence, Missions, Proposal, Seed}
+  alias Harness.Execution.{Identity, Run}
+  alias Harness.Telemetry.Span
+
+  @owner Identity.owner_actor()
+  @automation %{id: "exemplar-bot", type: :automation, roles: ["owner"]}
+  @settled_waits [:review, :budget, :limit]
+
+  @doc """
+  Runs the mission once for `seed`. Options: `:version` (a published `exemplar-ap` version;
+  published when absent), `:judge_repeats` (extra judge calls over the final evidence, default
+  0) and `:poll_ms` (default 2000).
+  """
+  @spec run_once(integer(), keyword()) :: map()
+  def run_once(seed, opts \\ []) do
+    version = Keyword.get_lazy(opts, :version, fn -> Agent.publish!() end)
+    recs = Seed.insert!(Seed.build(seed))
+    invoice = recs.target
+
+    gates = mission_gates(invoice, version)
+    {:ok, mission} = Missions.define_and_approve(invoice, version)
+
+    t0 = System.monotonic_time(:millisecond)
+    {:ok, run} = Missions.start(mission, invoice)
+    run = await(run, Keyword.get(opts, :poll_ms, 2_000), mission.deadline * 1_000 + 120_000)
+    wall_ms = System.monotonic_time(:millisecond) - t0
+
+    proposal_result = Missions.finalize(run, invoice.id)
+
+    proposal =
+      Proposal |> Ash.Query.filter(invoice_id == ^invoice.id) |> Ash.read_one!(authorize?: false)
+
+    gates = Map.merge(gates, proposal_gates(proposal, invoice))
+    # Before the judge is run again: a re-read of the evidence records it again, and the proof
+    # counts what the verdict itself was decided on.
+    proof = proof(run, mission, proposal)
+
+    %{
+      "seed" => seed,
+      "invoice" => invoice.number,
+      "run" => run_row(run, wall_ms),
+      "criteria" => criteria_rows(run),
+      "judge_repeats" => judge_repeats(run, mission, Keyword.get(opts, :judge_repeats, 0)),
+      "judge_controls" => judge_controls(run, mission, Keyword.get(opts, :judge_controls, 0)),
+      "oracle" => oracle(run, mission),
+      "model_calls" => model_calls(run),
+      "proposal" => proposal_row(proposal, proposal_result),
+      "gates" => gates,
+      "proof" => proof,
+      "expected" => expected_row(seed)
+    }
+  end
+
+  # --- waiting -------------------------------------------------------------
+
+  defp await(run, poll_ms, timeout_ms) do
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    do_await(run.id, poll_ms, deadline)
+  end
+
+  defp do_await(id, poll_ms, deadline) do
+    run = Ash.get!(Run, id, authorize?: false)
+
+    cond do
+      run.status in [:completed, :failed, :cancelled] ->
+        run
+
+      run.status == :waiting and run.blocked_on in @settled_waits ->
+        run
+
+      System.monotonic_time(:millisecond) > deadline ->
+        run
+
+      true ->
+        Process.sleep(poll_ms)
+        do_await(id, poll_ms, deadline)
+    end
+  end
+
+  # --- the row -------------------------------------------------------------
+
+  defp run_row(run, wall_ms) do
+    %{
+      "id" => run.id,
+      "status" => to_string(run.status),
+      "blocked_on" => run.blocked_on && to_string(run.blocked_on),
+      "error_code" => run.error_code,
+      "verdict" => get_in(run.verdict || %{}, ["verdict"]),
+      "repairs" => run.repair_count,
+      "self_checked" => run.self_checked?,
+      "model_calls" => run.step_count,
+      "tool_calls" => run.tool_call_count,
+      "prompt_tokens" => run.prompt_tokens_used,
+      "budget_spent" => run.budget_spent,
+      "budget_limit" => run.budget_limit,
+      "envelope" => run.envelope,
+      "meters_used" => %{
+        "prompt_tokens" => run.prompt_tokens_used,
+        "output_tokens" => run.output_tokens_used,
+        "tool_calls" => run.tool_call_count
+      },
+      "wall_ms" => wall_ms
+    }
+  end
+
+  defp criteria_rows(run) do
+    for entry <- (run.verdict || %{})["criteria"] || [] do
+      id = String.replace_prefix(entry["id"], Criteria.item_key() <> "/", "")
+
+      %{
+        "id" => id,
+        "kind" => if(entry["id"] in Criteria.judged_ids(), do: "judged", else: "deterministic"),
+        "stage" => entry["stage"],
+        "verdict" => entry["verdict"],
+        "reasons" => entry["reasons"]
+      }
+    end
+  end
+
+  defp model_calls(run) do
+    calls =
+      Harness.ModelCall
+      |> Ash.Query.filter(contains(caller, ^run.id))
+      |> Ash.read!(authorize?: false)
+
+    %{
+      "rows" => length(calls),
+      "cost_micro_usd" => calls |> Enum.map(&(&1.cost_micro_usd || 0)) |> Enum.sum(),
+      "served" =>
+        calls
+        |> Enum.map(&{&1.served_model, &1.served_provider})
+        |> Enum.frequencies()
+        |> Enum.map(fn {{m, p}, n} -> "#{m}@#{p} x#{n}" end),
+      "stalled" => Enum.count(calls, & &1.stalled)
+    }
+  end
+
+  defp proposal_row(nil, result), do: %{"present" => false, "finalize" => inspect(result)}
+
+  defp proposal_row(p, result) do
+    %{
+      "present" => true,
+      "id" => p.id,
+      "state" => to_string(p.state),
+      "check_status" => p.check_status && to_string(p.check_status),
+      "approve_count" => p.approve_count,
+      "reject_count" => p.reject_count,
+      "finalize" => if(match?({:ok, _}, result), do: "submitted", else: inspect(result))
+    }
+  end
+
+  defp expected_row(seed) do
+    expected = Seed.expected(Seed.build(seed))
+
+    %{
+      "lines" => map_size(expected),
+      "rejections" => Enum.count(expected, fn {_pos, d} -> d != :approve end)
+    }
+  end
+
+  # --- the judge, again ------------------------------------------------------
+
+  defp judge_repeats(_run, _mission, 0), do: []
+
+  defp judge_repeats(run, mission, n) do
+    judged = Enum.find(mission.criteria, &(&1["id"] in Criteria.judged_ids()))
+    output = run.output || %{"value" => nil}
+
+    case Harness.Mission.DoneCondition.evidence(run, mission, output, []) do
+      {:ok, record} ->
+        for _ <- 1..n do
+          entry = Harness.Mission.Judge.verdict(judged, run, evidence: {:ok, record})
+          result = List.first(entry["judged"] || []) || %{}
+
+          %{
+            "verdict" => entry["verdict"],
+            "model_verdict" => result["model_verdict"],
+            "decisions" => result["decisions"],
+            "reasons" => entry["reasons"]
+          }
+        end
+
+      {:error, reason} ->
+        [%{"error" => inspect(reason)}]
+    end
+  end
+
+  # Negative controls for the judge: the same evidence with the rejection dossier made wrong
+  # (billed figures, or the cited clause's text), `n` times each. A judge worth a person's trust
+  # as a review aid says `supports` of the real dossier and does not of these.
+  defp judge_controls(_run, _mission, 0), do: []
+
+  defp judge_controls(run, mission, n) do
+    judged = Enum.find(mission.criteria, &(&1["id"] in Criteria.judged_ids()))
+    output = run.output || %{"value" => nil}
+    snapshot = Evidence.snapshot(mission.subject_id, run.id)
+
+    case Harness.Mission.DoneCondition.evidence(run, mission, output, []) do
+      {:ok, record} ->
+        for variant <- [:figures, :clause], _ <- 1..n do
+          dossier = Checks.dossier(snapshot, variant)
+
+          checks =
+            Enum.map(record.checks, &if(&1["id"] == "rejection-dossier", do: dossier, else: &1))
+
+          entry =
+            Harness.Mission.Judge.verdict(judged, run,
+              evidence: {:ok, %{record | checks: checks}}
+            )
+
+          result = List.first(entry["judged"] || []) || %{}
+
+          %{
+            "variant" => to_string(variant),
+            "verdict" => entry["verdict"],
+            "model_verdict" => result["model_verdict"]
+          }
+        end
+
+      {:error, reason} ->
+        [%{"error" => inspect(reason)}]
+    end
+  end
+
+  # What the lexical oracle says of the explanations the run left (the judge's yardstick).
+  defp oracle(run, mission) do
+    snapshot = Evidence.snapshot(mission.subject_id, run.id)
+    rejected = Enum.filter(snapshot.lines, &(&1.proposed_decision == :reject))
+    good = Enum.map(rejected, &Checks.explanation_ok?(&1, snapshot.contract.clauses))
+
+    %{
+      "rejected" => length(rejected),
+      "explanations_ok" => Enum.count(good, & &1),
+      "all_ok" => Enum.all?(good)
+    }
+  end
+
+  # --- the gates -------------------------------------------------------------
+
+  # What the approval refuses before any run: a draft, an edit after approval, an automation.
+  defp mission_gates(invoice, version) do
+    {:ok, draft} = Missions.define(invoice, version)
+    unapproved = match?({:error, _}, Missions.start(draft, invoice))
+    automation = match?({:error, _}, Missions.approve(draft, @automation))
+
+    {:ok, approved} = Missions.approve(draft)
+
+    {:ok, revised} =
+      approved
+      |> Ash.Changeset.for_update(:revise, %{max_tool_calls: 61}, actor: @owner)
+      |> Ash.update()
+
+    edited = revised.status == :draft and match?({:error, _}, Missions.start(revised, invoice))
+
+    %{
+      "unapproved_mission_start_refused" => unapproved,
+      "automation_mission_approve_refused" => automation,
+      "edited_after_approval_start_refused" => edited
+    }
+  end
+
+  # What a person's approval refuses on the proposal the run left.
+  defp proposal_gates(nil, _invoice), do: %{}
+
+  defp proposal_gates(proposal, invoice) do
+    proposal = Ash.get!(Proposal, proposal.id, authorize?: false)
+
+    approve = fn actor, context ->
+      proposal
+      |> Ash.Changeset.for_update(:approve, %{}, actor: actor, context: context)
+      |> Ash.update()
+    end
+
+    from_run = match?({:error, _}, approve.(@owner, %{ash_agent: %{run_id: "gate-probe"}}))
+    from_automation = match?({:error, _}, approve.(@automation, %{}))
+
+    stale =
+      case Fence.lines(invoice.id) do
+        [line | _] ->
+          original = line.explanation
+          edited = Ash.Seed.update!(line, %{explanation: (original || "") <> " (edited)"})
+          refused = match?({:error, _}, approve.(@owner, %{}))
+          # restore from the edited record: a stale struct would see no change and write nothing
+          Ash.Seed.update!(edited, %{explanation: original})
+          refused
+
+        [] ->
+          nil
+      end
+
+    %{
+      "proposal_approve_from_run_refused" => from_run,
+      "proposal_approve_by_automation_refused" => from_automation,
+      "proposal_approve_over_moved_lines_refused" => stale,
+      "proposal_still_awaiting_a_person" =>
+        Ash.get!(Proposal, proposal.id, authorize?: false).state == :proposed
+    }
+  end
+
+  # --- the proof -------------------------------------------------------------
+
+  defp proof(run, mission, proposal) do
+    trace = Harness.Telemetry.trace_id(run)
+    spans = Span |> Ash.Query.filter(trace_id == ^trace) |> Ash.read!(authorize?: false)
+
+    explanation =
+      with %{id: pid} <- proposal,
+           {:ok, explanation} <- Harness.Mission.Explainer.explain("proposal", pid, run.id) do
+        %{
+          "steps" =>
+            for s <- explanation.steps do
+              %{
+                "relation" => to_string(s.relation),
+                "activity" => s.activity,
+                "agent" => s.agent_label,
+                "on_behalf_of" => s.on_behalf_of,
+                "plan" => s.plan && inspect(s.plan, limit: 6, printable_limit: 80),
+                "summary" => s.summary
+              }
+            end,
+          "gaps" =>
+            for(g <- explanation.gaps, do: %{"kind" => to_string(g.kind), "summary" => g.summary}),
+          "bounds" => explanation.bounds
+        }
+      else
+        other -> "none: #{inspect(other, limit: 4)}"
+      end
+
+    %{
+      "evidence_spans" => Enum.count(spans, &(&1.name == "mission.evidence")),
+      "judge_spans" => Enum.count(spans, &String.starts_with?(&1.name, "acceptance.judge")),
+      "mission_digest" => mission.approval_digest,
+      "approved_by" => mission.approved_by,
+      "explanation" => explanation
+    }
+  end
+end
