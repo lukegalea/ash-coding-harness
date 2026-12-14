@@ -52,7 +52,7 @@ ADDR_NUM='(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})'
 # a home directory of a named person; common placeholders and shell variables are fine
 HOME_DIR_RX='/(?:home|Users)/(?!(?:runner|vscode|user|you|name|app|node|elixir|nobody)/)(?![$<{*])[a-z][a-z0-9_-]+/'
 COMMITTED_RULES=(
-  "private-address|(?<![0-9.])(?:10\.${ADDR_NUM}|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.${ADDR_NUM}\.${ADDR_NUM}(?![0-9])"
+  "private-address|(?<![0-9.])(?<!kernel )(?<!stdlib )(?<!erts )(?:10\.${ADDR_NUM}|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.${ADDR_NUM}\.${ADDR_NUM}(?![0-9])"
   "home-directory|${HOME_DIR_RX}"
   "key-token|\b(?:sk-(?:or-)?[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[bpa]-[A-Za-z0-9-]{20,})"
   "private-key-block|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"
@@ -233,6 +233,7 @@ self_test() {
   one "clean prose"        "an ordinary sentence about runs and leases" -
   one "loopback is fine"   "listen on $ip_ok" -
   one "version is fine"    "ash $ip_ver" -
+  one "OTP library version" "(kernel 10${dot}6${dot}3${dot}4) inet_tcp.erl:193" -
   one "private 192"        "host $ip_priv" private-address
   one "private 10"         "host $ip_ten" private-address
   one "home directory"     "cd $home" home-directory
