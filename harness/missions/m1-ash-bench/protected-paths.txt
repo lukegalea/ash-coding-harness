@@ -1,0 +1,8 @@
+harness/lib/harness/mission/
+harness/missions/
+harness/priv/bench/
+scripts/
+docs/
+AGENTS.md
+vendor/PINS.md
+harness/lib/harness/execution/approval_authority.ex

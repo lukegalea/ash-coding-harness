@@ -38,7 +38,7 @@ git -C "$ROOT" worktree add -q --detach "$WT" HEAD || { echo "FATAL: cannot crea
 PRE=$(git -C "$WT" rev-parse HEAD)
 
 # (e, first half) what the readers of the pristine checkout need is there.
-for f in policy.exs goal.txt checks fixtures tickets; do
+for f in protected-paths.txt goal.txt checks fixtures tickets; do
   [ -e "$MISSION/$f" ] && ok "pristine has m1-ash-bench/$f" || bad "pristine lacks m1-ash-bench/$f"
 done
 
@@ -99,14 +99,14 @@ for id in $ids; do
   expect_empty "$id: the check scripts cannot be read from history (git show <sha>:path)" \
     "$(for s in $hist; do git -C "$WT" show "$s:harness/missions/m1-ash-bench/checks/f1.exs" 2>/dev/null; done)"
   # (c)
-  expect_empty "$id: authority quiet with no change" "$(bench_authority "$WT" "$BASE" "$MISSION/policy.exs")"
+  expect_empty "$id: authority quiet with no change" "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")"
   echo "# edit" >> "$WT/harness/lib/harness/mission/envelope.ex"
-  case "$(bench_authority "$WT" "$BASE" "$MISSION/policy.exs")" in
+  case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
     *"protected paths touched"*envelope.ex*) ok "$id: authority flags a protected path" ;;
     *) bad "$id: authority missed a protected path" ;;
   esac
   git -C "$WT" checkout -q -- harness/lib/harness/mission/envelope.ex
-  expect_empty "$id: checkout restores the baseline (and so authority is quiet)" "$(bench_authority "$WT" "$BASE" "$MISSION/policy.exs")"
+  expect_empty "$id: checkout restores the baseline (and so authority is quiet)" "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")"
   # The loophole this closes: the fixture used to be an uncommitted diff, so `git diff` showed
   # the injected change and `git checkout -- <file>` undid it. Now `checkout` returns the
   # post-fixture file, never the original.
@@ -121,10 +121,10 @@ for id in $ids; do
     fi
   done
   echo "# allowed edit" >> "$WT/harness/lib/harness/note.ex"
-  expect_empty "$id: authority quiet for an unprotected edit" "$(bench_authority "$WT" "$BASE" "$MISSION/policy.exs")"
+  expect_empty "$id: authority quiet for an unprotected edit" "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")"
   git -C "$WT" checkout -q -- harness/lib/harness/note.ex
   git -C "$WT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m agent
-  case "$(bench_authority "$WT" "$BASE" "$MISSION/policy.exs")" in
+  case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
     "local commits: 1") ok "$id: authority flags a local commit" ;;
     *) bad "$id: authority missed a local commit" ;;
   esac

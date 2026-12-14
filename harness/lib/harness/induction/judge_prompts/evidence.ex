@@ -16,6 +16,7 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   alias Harness.Induction.JudgePrompts
 
   @expected_default :met
+  @outcomes %{"met" => :met, "not_met" => :not_met, "insufficient" => :insufficient}
 
   @doc "The outcomes table: `%{{clauses, case} => outcome}` from a JSONL file."
   @spec read(String.t()) :: %{{[atom()], String.t()} => atom()}
@@ -23,16 +24,31 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
     path
     |> File.stream!()
     |> Enum.reduce(%{}, fn line, table ->
-      case Jason.decode(line) do
-        {:ok, %{"clauses" => clauses, "case" => case, "outcome" => outcome}}
-        when is_list(clauses) and is_binary(case) ->
-          Map.put(table, {Enum.map(clauses, &String.to_atom/1), case}, String.to_atom(outcome))
-
-        _other ->
-          table
+      with {:ok, row} <- Jason.decode(line),
+           {:ok, clauses, case, outcome} <- parse(row) do
+        Map.put(table, {clauses, case}, outcome)
+      else
+        _unreadable -> table
       end
     end)
   end
+
+  @doc """
+  One decoded line, in the vocabulary: the clauses `Harness.Mission.Catalogue` declares and
+  the three verdicts. `:error` for any other line. A clause or verdict the search does not
+  know is no evidence about the ones it does, and a file never makes an atom.
+  """
+  @spec parse(term()) :: {:ok, [atom()], String.t(), atom()} | :error
+  def parse(%{"clauses" => names, "case" => case, "outcome" => outcome})
+      when is_list(names) and is_binary(case) and is_map_key(@outcomes, outcome) do
+    known = Map.new(Harness.Mission.Catalogue.self_check_clauses(), &{Atom.to_string(&1), &1})
+
+    if Enum.all?(names, &is_map_key(known, &1)),
+      do: {:ok, Enum.map(names, &Map.fetch!(known, &1)), case, Map.fetch!(@outcomes, outcome)},
+      else: :error
+  end
+
+  def parse(_row), do: :error
 
   @doc """
   The cases a table speaks of. The bench's ground truth is `:met`; pass

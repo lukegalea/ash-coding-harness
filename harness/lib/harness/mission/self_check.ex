@@ -115,7 +115,7 @@ defmodule Harness.Mission.SelfCheck do
         %{
           "clauses" => clauses() |> Enum.map(&Atom.to_string/1),
           "case" => id,
-          "outcome" => to_string(String.to_atom(v)),
+          "outcome" => v,
           "stage" => stage(entry),
           "citation" => citation(entry),
           "stamp" => System.get_env("HARNESS_BENCH_STAMP", ""),
@@ -153,18 +153,20 @@ defmodule Harness.Mission.SelfCheck do
   defp from_env do
     case System.get_env(@env_clauses) do
       nil -> @default_clauses
-      raw -> raw |> String.split(",", trim: true) |> Enum.map(&String.to_atom/1) |> validate!()
+      raw -> raw |> String.split(",", trim: true) |> validate!()
     end
   end
 
   defp validate!(clauses) do
+    names = Enum.map(clauses, &to_string/1)
     known = Harness.Mission.Catalogue.self_check_clauses()
+    unknown = names -- Enum.map(known, &Atom.to_string/1)
 
-    unless clauses != [] and Enum.all?(clauses, &(&1 in known)) do
+    if names == [] or unknown != [] do
       raise ArgumentError,
-            "unknown self-check clause(s) #{inspect(clauses -- known)} — valid: #{inspect(known)}"
+            "unknown self-check clause(s) #{inspect(unknown)} — valid: #{inspect(known)}"
     end
 
-    Enum.filter(known, &(&1 in clauses))
+    Enum.filter(known, &(Atom.to_string(&1) in names))
   end
 end

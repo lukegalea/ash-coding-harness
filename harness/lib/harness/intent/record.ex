@@ -51,7 +51,8 @@ defmodule Harness.Intent.Record do
   # denominator counts them. The other points decide no tool call.
   @tool_points ~w(apply_edit.route discretion.fallback action.catalog)
 
-  @kinds ~w(effect observation)
+  @kind_atoms %{"effect" => :effect, "observation" => :observation}
+  @kinds Map.keys(@kind_atoms)
   @span "intent.record"
 
   @type t :: %__MODULE__{
@@ -101,7 +102,7 @@ defmodule Harness.Intent.Record do
       do:
         raise(ArgumentError, "unknown kind #{inspect(fields[:kind])} — valid: #{inspect(@kinds)}")
 
-    kind_atom = kind && String.to_atom(kind)
+    kind_atom = kind && Map.fetch!(@kind_atoms, kind)
 
     %__MODULE__{
       run_id: str(fields[:run_id]),
@@ -151,7 +152,7 @@ defmodule Harness.Intent.Record do
       mechanism: line["mechanism"],
       kind: line["kind"],
       subject: line["subject"],
-      outcome: line["outcome"] && String.to_existing_atom(line["outcome"]),
+      outcome: line["outcome"],
       compiler_version: line["compiler_version"]
     })
   end

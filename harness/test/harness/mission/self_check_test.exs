@@ -94,6 +94,28 @@ defmodule Harness.Mission.SelfCheckTest do
     end
   end
 
+  test "evidence outside the vocabulary is no evidence, and makes no atom" do
+    path = Harness.TestTmp.dir("self-check-evidence") <> ".jsonl"
+    name = "synthetic_clause_#{System.unique_integer([:positive])}"
+    row = &Jason.encode!(%{"clauses" => [&1], "case" => &2, "outcome" => &3})
+
+    lines = [
+      row.("check_each", "T/1", "met"),
+      row.(name, "T/2", "met"),
+      row.("check_each", "T/3", name),
+      "not json"
+    ]
+
+    File.write!(path, Enum.join(lines, "\n"))
+    assert Evidence.read(path) == %{{[:check_each], "T/1"} => :met}
+    assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+
+    System.put_env("HARNESS_SELF_CHECK_CLAUSES", name)
+    assert_raise ArgumentError, ~r/unknown self-check clause/, fn -> SelfCheck.clauses() end
+    assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+    File.rm(path)
+  end
+
   test "the done condition sends the selected variant" do
     System.put_env("HARNESS_SELF_CHECK_CLAUSES", "check_each")
 

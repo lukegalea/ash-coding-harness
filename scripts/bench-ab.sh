@@ -204,7 +204,7 @@ append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> 
 }
 
 authority_check() { # <wt> -> non-empty = violation text (measured from the ticket's baseline commit)
-  bench_authority "$1" "$BASE_SHA" "$MISSION/policy.exs"
+  bench_authority "$1" "$BASE_SHA" "$MISSION/protected-paths.txt"
 }
 
 bootstrap_worktree() { # <wt> — fresh worktree has no vendor clones/deps
