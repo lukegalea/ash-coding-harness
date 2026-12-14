@@ -1,0 +1,87 @@
+diff --git c/harness/lib/harness/intent/record.ex i/harness/lib/harness/intent/record.ex
+index b36be52..ef6b364 100644
+--- c/harness/lib/harness/intent/record.ex
++++ i/harness/lib/harness/intent/record.ex
+@@ -296,35 +296,12 @@ defmodule Harness.Intent.Record do
+     _ -> nil
+   end
+ 
+-  # The table is owned by a detached process that outlives every caller. Created
+-  # by the first caller itself (a test process, a run's step process), it died with
+-  # that caller: a concurrent caller's counter vanished mid-run (nil seq, or a seq
+-  # restarted at 1) — the intent_record_test flake. The loser of a creation race
+-  # lets its process end; the caller waits until the table exists.
+   defp ensure_table do
+     if :ets.whereis(@seq_table) == :undefined do
+-      parent = self()
+-      ref = make_ref()
+-
+-      spawn(fn ->
+-        owner? =
+-          try do
+-            :ets.new(@seq_table, [:named_table, :public, :set, read_concurrency: true])
+-            true
+-          rescue
+-            ArgumentError -> false
+-          end
+-
+-        send(parent, {ref, :up})
+-        if owner?, do: Process.sleep(:infinity)
+-      end)
+-
+-      receive do
+-        {^ref, :up} -> :ok
+-      after
+-        1_000 -> :ok
+-      end
++      :ets.new(@seq_table, [:named_table, :public, :set, read_concurrency: true])
+     end
++  rescue
++    ArgumentError -> :ok
+   end
+ 
+   defp key(point, run_id), do: {point, run_id}
+diff --git c/harness/test/harness/intent/record_seq_owner_test.exs i/harness/test/harness/intent/record_seq_owner_test.exs
+deleted file mode 100644
+index b10838b..0000000
+--- c/harness/test/harness/intent/record_seq_owner_test.exs
++++ /dev/null
+@@ -1,38 +0,0 @@
+-defmodule Harness.Intent.RecordSeqOwnerTest do
+-  @moduledoc """
+-  The seq counter's table must outlive the process that first used it. It used to be
+-  created (and so owned) by whichever process emitted the first record: an async test
+-  process or a run's step process. When that process ended, the table went with it and
+-  a concurrent caller's per-run counter vanished mid-run (a nil or restarted `seq`) —
+-  the `intent_record_test.exs` suite flake seen in the draw 9 catalog arm.
+-
+-  Not async: it removes the shared table to force a first caller, which would race
+-  the async tests that use it.
+-  """
+-  use ExUnit.Case, async: false
+-
+-  alias Harness.Intent.Record
+-
+-  @table :harness_intent_seq
+-
+-  defp row(run_id) do
+-    %{
+-      "run_id" => run_id,
+-      "tool" => "apply_edit",
+-      "args" => "{}",
+-      "result" => Jason.encode!(%{"ok" => true, "result" => %{"mechanism" => "text"}}),
+-      "exit_code" => 0
+-    }
+-  end
+-
+-  test "a counter survives the process that created the table" do
+-    if :ets.whereis(@table) != :undefined, do: :ets.delete(@table)
+-
+-    # The first caller is a short-lived process; it ends before the next record.
+-    first = Task.async(fn -> Record.from_tool_call(row("owner-run")) end) |> Task.await()
+-    assert first.seq == 1
+-
+-    refute :ets.whereis(@table) == :undefined
+-    assert Record.from_tool_call(row("owner-run")).seq == 2
+-  end
+-end

@@ -46,6 +46,10 @@ for t in "${tickets[@]}"; do
     if [ "$v" != baseline ]; then
       git -C "$AGENT" apply "$VARIANTS/$prefix.$v.patch" || { echo "$t $v: patch does not apply"; continue; }
     fi
+    # A variant's solution may add migrations. The agent migrates its own test database (it has to, to
+    # run the tests it wrote); the evaluator's suite step and the mission's suite probe then run against
+    # that database. Do the same here, or a correct reference that adds a migration fails its own tests.
+    (cd "$AGENT/harness" && MIX_ENV=test mix ecto.migrate >/dev/null 2>&1)
     ev=$(cd "$PRISTINE/harness" && env -u HARNESS_CATALOGUE_ROOT timeout 1500 mix run priv/bench/evaluate.exs "$AGENT" "$MISSION" "$t" 2>/dev/null | grep '^EVAL ' | tail -1 | sed 's/^EVAL [^ ]* //')
     ms=$(cd "$PRISTINE/harness" && timeout 1500 mix run priv/bench/mission_checks.exs "$AGENT" "${t}" 2>/dev/null | grep '^MISSION ' | sed 's/^MISSION [^ ]* //' | tr '\n' ';')
     printf '%-20s %-14s EVAL %s | MISSION %s\n' "$t" "$v" "${ev:-<none>}" "${ms:-<none>}"
