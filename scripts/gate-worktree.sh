@@ -6,15 +6,16 @@
 # does not rebuild ~70 packages; `compile --force` still recompiles the
 # harness itself.
 #
-#   gate-worktree.sh <ref> [codegen]
+#   gate-worktree.sh <ref> [codegen]      (GATE_STATE_DIR: where the lock and the step logs live, default /tmp/gate-state)
 set -uo pipefail
 REF="$1"; CODEGEN="${2:-}"
 # One gate at a time per host (memory): later gates queue here.
-mkdir -p /tmp/gate-state; exec 9>/tmp/gate-state/gate.lock; flock 9; date -u +"GATE_LOCK_ACQUIRED %FT%TZ"
+GATE_STATE="${GATE_STATE_DIR:-/tmp/gate-state}"   # the lock and the step logs; hosts that run other heavy jobs share it
+mkdir -p "$GATE_STATE"; exec 9>"$GATE_STATE/gate.lock"; flock 9; date -u +"GATE_LOCK_ACQUIRED %FT%TZ"
 cd /workspace
 SAFE=$(printf '%s' "$REF" | tr -c 'a-zA-Z0-9' '_' | cut -c1-40)
 WT=/workspace/.worktrees/gate-$SAFE
-OUT=/tmp/gate-state/gate-$SAFE
+OUT="$GATE_STATE/gate-$SAFE"
 TESTDB=harness_test_g_$(printf '%s' "$SAFE" | tr 'A-Z' 'a-z')
 rm -rf "$OUT"; mkdir -p "$OUT"
 git worktree remove --force "$WT" 2>/dev/null; rm -rf "$WT"; git worktree prune
