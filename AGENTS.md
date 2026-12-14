@@ -13,6 +13,9 @@ done-checks, and an A/B benchmark against coding-agent workbenches.
    un-pinned checkouts.
 2. `cd harness && mix test` is the fast gate; `mix compile --force` must stay
    at zero non-vendor warnings.
+3. This repository is the only origin of product code (`docs/reconciliation.md`,
+   "Working origin"). Run `scripts/install-hooks.sh` once per clone, and keep the
+   leak gate's term list at `~/.config/ash-coding-harness/leak-terms.txt`.
 
 ## Ecosystem
 
@@ -61,4 +64,4 @@ defect class in generated code:
 - API keys and customer data never enter commits or transcripts.
 - Stop only processes you started, by PID. Never `pkill -f` or `killall`.
 - Public diffs carry no private infrastructure detail: no host addresses, no
-  internal ticket ids, no journal prose. Run the leak sweep before pushing.
+  internal ticket ids, no journal prose. The leak gate (`scripts/leak-gate.sh`, `docs/design/leak-gate.md`) runs in CI on every pull request and is a required check; install the local pre-push hook once per clone with `scripts/install-hooks.sh`.

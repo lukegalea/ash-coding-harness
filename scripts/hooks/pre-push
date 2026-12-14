@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Refuses a push whose new commits fail scripts/leak-gate.sh. Installed by scripts/install-hooks.sh.
+# A branch that is new on the remote is compared with origin/main. The hook never prints matched text.
+set -uo pipefail
+root="$(git rev-parse --show-toplevel)"
+zero=0000000000000000000000000000000000000000
+rc=0
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue            # a deletion pushes nothing
+  base="$remote_sha"
+  if [ "$base" = "$zero" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=origin/main; fi
+  "$root/scripts/leak-gate.sh" --base "$base" --head "$local_sha" || rc=$?
+done
+if [ "$rc" -ne 0 ]; then echo "pre-push: leak gate failed; nothing was pushed" >&2; fi
+exit "$rc"

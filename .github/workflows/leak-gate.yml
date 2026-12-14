@@ -1,0 +1,59 @@
+name: leak-gate
+
+# Every pull request, and every push to main as a backstop, is scanned for private
+# infrastructure detail by scripts/leak-gate.sh. The term list is the repository secret
+# LEAK_GATE_TERMS (the names it blocks are not in this repository, which is public). With the
+# secret missing the gate fails closed. The report names a rule, file and line and never the
+# matched text, because the logs of a public repository are public.
+#
+# Fork pull requests get no secrets, so they fail closed; this repository takes no outside
+# changes. Untrusted values (title, body) reach the script through the environment only.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  leak-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The gate's own tests
+        run: scripts/leak-gate.sh --self-test
+
+      - name: Scan a pull request
+        if: github.event_name == 'pull_request'
+        env:
+          CI: "true"
+          LEAK_GATE_TERMS: ${{ secrets.LEAK_GATE_TERMS }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" > "$RUNNER_TEMP/pr-text.md"
+          scripts/leak-gate.sh --base "$BASE_SHA" --head "$HEAD_SHA" --pr-body "$RUNNER_TEMP/pr-text.md"
+
+      - name: Scan a push to main
+        if: github.event_name == 'push'
+        env:
+          CI: "true"
+          LEAK_GATE_TERMS: ${{ secrets.LEAK_GATE_TERMS }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          base="$BEFORE_SHA"
+          # a new branch or a forced update has no usable "before": scan the pushed commit alone
+          if [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base="$AFTER_SHA^"
+          fi
+          scripts/leak-gate.sh --base "$base" --head "$AFTER_SHA"
