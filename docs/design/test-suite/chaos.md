@@ -22,7 +22,7 @@ A kill point is a code location, not a timer. `arm/2` attaches a telemetry handl
 | point | state it leaves | how the run gets out |
 |---|---|---|
 | `:after_model_chunk` | run `running`, lease held, nothing of the turn journaled | the lease expires, `:recover` re-queues, a new step calls the model again |
-| `:after_record_step_before_enqueue` | the assistant message is committed, the transaction recording the three invocations rolls back | lease expiry, then a new step |
+| `:after_record_step_before_enqueue` | the assistant message is committed with its counts, the transaction requesting the three invocations rolls back | lease expiry, then a new step re-requests the turn's tool calls |
 | `:mid_execute` | three invocations `executing`, their `:execute` jobs `executing`, run `waiting` | lease expiry, `:reconcile` requeues the invocations, `Oban.Lifeline` frees the orphaned jobs |
 | `:after_invocation_commit_before_wake` | every invocation final, run `waiting`, no `:step` job | the minutely `:step` sweep |
 | `:inside_scheduler_job` | the trigger's scheduler job `executing`, no `:step` job | `SchedulerRescue` cancels the orphan, the next tick's sweep wakes the run |
@@ -92,4 +92,4 @@ It needs Postgres reachable as `Harness.Repo` is in the test environment (it cre
 - A stalled model stream without a crash: `:after_model_chunk` kills the whole BEAM, not just the stream.
 - A database, network or clock fault; two live BEAMs contending for one run; a kill while a mission is mid-flight; the executor's `outcome_unknown` and approval paths; a longer run than the one 3-call turn.
 - A kill of a long tool call (a `mix test` dying with its BEAM): the scenario kills a `glob`, which is repeatable; `SlowToolTest` covers a live long call instead. The scenario time-travels the invocation leases (`expire_invocation_leases!`), so the per-call lease does not lengthen it.
-- Known, not fixed: a BEAM stopped after the model's answer is journaled and before it is counted leaves `step_count` and `tool_call_count` low (the stepper writes the message and the counts in separate transactions). The `:after_record_step_before_enqueue` test asserts that defect and prints `CHAOS KNOWN_DEFECT ...` so it cannot be mistaken for health.
+- Found here, fixed in the vendored stepper (2026-12-14, counted with the ash_agent pin bump to `c883537`): a BEAM stopped after the model's answer was journaled and before the turn was counted left `step_count` and `tool_call_count` low, because the stepper wrote the message and the counts in separate transactions and recounted at the end of a turn. The stepper now writes the counts in the transaction that journals the turn and no longer recounts, so `:after_record_step_before_enqueue` asserts the clean shape (completed, counters equal to the journal) like every other point. With the earlier pin (`30e9862`) the scenario is red on exactly that assertion.

@@ -9,10 +9,18 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `30e9862128a13a4f7828a95c2dc60e98c3c14365` | `main` (head after #47 verify_with merged, 2026-12-08 released main; #54, #55, #49, #50 and #56 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `c883537b1ff1d9c48536948243147175409c3d31` | `main` (2026-12-14 fix: a turn is counted in the write that journals it and an outside call's lease is renewed while its worker lives; carries #66-#72 — run facets, pause/resume, bounded delegation, fixed refusal codes, run reading) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `c4bcf6b2bb8163e59721209cfe493d7f189974ac` | `master` (head after #58 merged, 2026-12-11: `mix ash_agent.adr`, derived ADR status and `--affected` in the domain map) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `c16ec57` | `main` (head after #66; carries #65, the four-way split discipline — Gate 0 upstream extraction, 2026-12-10) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `ca4196ce6b1b8beafd2c81d5691d72b2bac5b4c4` | `main` (head after #31 evidence atoms, 2026-12-08 released main) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+2026-12-15: ash_agent `30e9862` → `c883537` — the vendored stepper used to count a turn
+(`step_count`, `tool_call_count`) in a write after the one that journaled it, so a BEAM stopped
+between the two recovered a turn the run had made and never counted (the chaos suite carried it
+as a known defect). The fix counts the turn in the journaling write itself and stops the final
+write from recounting, and keeps a live outside call's lease renewed by its worker. The harness's
+`:after_record_step_before_enqueue` chaos scenario asserts the clean shape again. The vendor
+brings `reactor` and `boxic_feel` as new dependencies (tool programs).
 
 ```sh
 bin/setup-vendors.sh   # clones, or moves clean existing clones, to the SHAs above

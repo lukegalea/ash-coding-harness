@@ -424,26 +424,16 @@ defmodule Harness.Chaos.Scenario do
   # Upper bound on a victim reaching its kill point: the next cron tick (60 s) plus boot.
   @victim_bound_ms 120_000
 
+  # (docs/design/test-suite/chaos.md, findings) Defects the suite found live here only while they
+  # are unfixed: the scenario asserts the clean shape for every point, so a regression turns red
+  # on its own. `:after_record_step_before_enqueue` asserted an uncounted turn until the vendored
+  # stepper began counting a turn in the write that journals it (2026-12-14).
+
   # Upper bound on one wait of the schedulers tests (a victim reaching a scheduler job, a
   # rescue, a sweep resuming): the minutely cron plus the peer election, with room.
   @bound_ms 180_000
 
   def bound_ms, do: @bound_ms
-
-  # Defects the suite found and has not fixed (docs/design/test-suite/chaos.md, findings). The
-  # scenario asserts exactly the documented symptom, so a fix turns it red ("remove the entry"),
-  # and any other symptom is a failure like any other.
-  @known_defects %{
-    after_record_step_before_enqueue: %{
-      symptom: :accounting,
-      note:
-        "the stepper journals the model's answer in one write and counts it (step_count, " <>
-          "tool_call_count) in the next; a BEAM stopped between them recovers without calling the " <>
-          "model again, so the turn is journaled and never counted (budget counters stay low)"
-    }
-  }
-
-  def known_defects, do: @known_defects
 
   # The longest a successor may take to finish the run: the lease the dead BEAM held, then the
   # cron sweeps that act on the expiry (a run can need three, one after the other: the
@@ -567,14 +557,8 @@ defmodule Harness.Chaos.Scenario do
       bound: bound
     }
 
-    case Map.fetch(@known_defects, point) do
-      {:ok, defect} ->
-        expect_known_defect!(defect, ctx)
-
-      :error ->
-        expect_clean!(ctx)
-        expect_lifeline!(ctx)
-    end
+    expect_clean!(ctx)
+    expect_lifeline!(ctx)
 
     IO.puts("CHAOS point=#{point} recovery_ms=#{recovery_ms} lease_epoch=#{journal.lease_epoch}")
     %{recovery_ms: recovery_ms, journal: journal}
@@ -582,7 +566,9 @@ defmodule Harness.Chaos.Scenario do
 
   # Liveness and exactly-once, then accounting: the run completed, the killed model call left no
   # second step behind, the three requests were answered by three invocations, and the run's
-  # counters agree with its journal (`Harness.RunInvariants`).
+  # counters agree with its journal (`Harness.RunInvariants`). Every point asserts this: a turn
+  # is counted in the write that journals it (the vendored stepper's own), so a kill between
+  # "made" and "counted" is no longer a state the engine can be recovered into.
   defp expect_clean!(ctx) do
     ok? =
       ctx.result == {:ok, :completed} and ctx.violations == [] and ctx.journal.step_count == 2 and
@@ -616,23 +602,6 @@ defmodule Harness.Chaos.Scenario do
   end
 
   defp expect_lifeline!(_ctx), do: :ok
-
-  defp expect_known_defect!(%{symptom: :accounting} = defect, ctx) do
-    IO.puts("CHAOS KNOWN_DEFECT point=#{ctx.point}: #{inspect(ctx.violations)}")
-
-    ok? =
-      ctx.result == {:ok, :completed} and ctx.journal.invocations == %{"succeeded" => 3} and
-        Enum.map(ctx.violations, &elem(&1, 0)) == [:step_count, :tool_call_count] and
-        ctx.journal.step_count == 1 and ctx.journal.tool_call_count == 0
-
-    Check.that(ok?, fn -> known_defect_changed(defect, ctx) end)
-  end
-
-  defp known_defect_changed(defect, ctx) do
-    "the documented defect at #{ctx.point} is not what happened (fixed? changed?): remove or update " <>
-      "`@known_defects`. Documented: #{defect.note}\nObserved: #{inspect(ctx.result)} after #{ctx.recovery_ms} ms; " <>
-      "violations #{inspect(ctx.violations)}; journal #{inspect(ctx.journal)}\n#{diagnostics(ctx)}"
-  end
 
   defp diagnostics(ctx),
     do: "#{Database.describe(ctx.db)}\nsuccessor log:\n#{Node.log_tail(ctx.successor)}"
