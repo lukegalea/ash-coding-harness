@@ -33,6 +33,27 @@ defmodule Harness.Exemplar.DomainTest do
     %{scenario: scenario, recs: recs, target: recs.target, lines: recs.target.line_items}
   end
 
+  # A committed scenario whose first line (by position) the reference procedure decides `decided`.
+  # The seed is searched, never drawn at random: the same call always builds the same shape. The
+  # window starts at a VM-unique offset so two suites on one database never share a contract number.
+  defp scenario_whose_first_line_is(decided) do
+    start = 900_000 + System.unique_integer([:positive]) * 1_000
+
+    seed =
+      Enum.find(start..(start + 999), fn seed ->
+        scenario = Seed.build(seed)
+        first = Enum.min_by(scenario.target.lines, & &1.position)
+        Harness.Exemplar.Rules.expected(scenario.contract.clauses, first) == decided
+      end) ||
+        flunk(
+          "no seed in #{start}..#{start + 999} gives a first line decided #{inspect(decided)}"
+        )
+
+    recs = seed |> Seed.build() |> Seed.insert!()
+    on_exit(fn -> cleanup(recs) end)
+    %{recs: recs, target: recs.target, lines: recs.target.line_items}
+  end
+
   defp propose(line, actor \\ @owner, context \\ %{}) do
     line
     |> Ash.Changeset.for_update(:propose_approve, %{}, actor: actor, context: context)
@@ -160,20 +181,40 @@ defmodule Harness.Exemplar.DomainTest do
                |> Ash.count!(authorize?: false)
     end
 
-    test "a line changed afterwards leaves the old digest stale until it is assembled again",
-         ctx do
-      decided = decide_all!(ctx)
+    # The digest covers each line's decision, cited clause and explanation. This test used to
+    # re-reject the first line with clause "3.1" and the default explanation whatever the line
+    # was: when the seeded contract made the reference procedure reject that very line with
+    # "3.1" (a labor rate over the cap; `decide_all!` writes the same default text), the "change"
+    # was a no-op, the digest did not move and `refute ... == p.digest` failed. The seed came
+    # from `System.unique_integer/1`, so the red appeared in about 2 full runs in 19 and nowhere
+    # in a run alone. Now each case is built on purpose: a seed whose first line the reference
+    # approves, and one whose first line it rejects with "3.1", and the change always differs
+    # from what was written (a new explanation).
+    for {kind, decided} <- [approved: :approve, rejected_3_1: {:reject, "3.1"}] do
+      test "a line changed afterwards leaves the old digest stale until it is assembled again (first line #{kind})" do
+        ctx = scenario_whose_first_line_is(unquote(Macro.escape(decided)))
+        [first | _] = decide_all!(ctx) |> Enum.sort_by(& &1.position)
+        {:ok, p} = assemble(ctx)
+
+        {:ok, _} =
+          reject(
+            first,
+            "3.1",
+            "A different explanation, so the line's fingerprint changes whatever it was."
+          )
+
+        refute Fence.digest(ctx.target.id) == p.digest
+        {:ok, again} = assemble(ctx)
+        assert again.digest == Fence.digest(ctx.target.id)
+      end
+    end
+
+    test "writing the decision a line already holds changes nothing: the digest stays" do
+      ctx = scenario_whose_first_line_is({:reject, "3.1"})
+      [first | _] = decide_all!(ctx) |> Enum.sort_by(& &1.position)
       {:ok, p} = assemble(ctx)
-
-      # A line that is not already rejected under clause 3.1: rejecting one that is, with the same
-      # text, changes nothing, and which line comes first depends on the database's row order.
-      changed = Enum.find(decided, &(&1.cited_clause != "3.1"))
-      assert changed, "the seed has no line that is not already rejected under 3.1"
-
-      {:ok, _} = reject(changed, "3.1")
-      refute Fence.digest(ctx.target.id) == p.digest
-      {:ok, again} = assemble(ctx)
-      assert again.digest == Fence.digest(ctx.target.id)
+      {:ok, _} = reject(first, "3.1")
+      assert Fence.digest(ctx.target.id) == p.digest
     end
 
     test "is refused for a held invoice", ctx do
