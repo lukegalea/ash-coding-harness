@@ -1,0 +1,17 @@
+# A/B bench overlay for the ash-or27 profile (scripts/bench-ab.sh passes it with
+# --config when AB_OMP_CONFIG names it). Same purpose as omp-bench.yml: pin ONE model for every
+# role. The one deliberate difference from omp-bench.yml: retry stays ON (modelFallback off).
+# The local bench turned omp's retry off because the local serve does not return transient errors; an
+# OpenRouter endpoint does (429, 5xx), the harness retries them, and an omp run that died on one
+# would read as a loss of omp's, not of the model.
+modelRoles:
+  default: openrouter/qwen/qwen3.8-27b
+  task: openrouter/qwen/qwen3.8-27b
+  plan: openrouter/qwen/qwen3.8-27b
+  smol: openrouter/qwen/qwen3.8-27b
+  tiny: openrouter/qwen/qwen3.8-27b
+  commit: openrouter/qwen/qwen3.8-27b
+  judge: openrouter/qwen/qwen3.8-27b
+retry:
+  enabled: true
+  modelFallback: false
