@@ -164,11 +164,12 @@ if [ ! -f "$TSV" ]; then
   # Rep 4 appends mission_verdict and repairs (columns 15, 16; `na` outside the
   # mission arm). Columns 1-14 keep their positions, so older readers work. A TSV
   # that already exists for the day keeps its 14-column header: read by position.
-  # An interleaved fire writes columns 17-18 (pair, order) after those.
+  # An interleaved fire writes columns 17-18 (pair, order) after those; column 19 (tests_edited,
+  # every fire) names the fixture-added test files the run changed, or `-`.
   if [ "${AB_INTERLEAVE:-0}" = 1 ]; then
-    printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\tpair\torder\n' > "$TSV"
+    printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\tpair\torder\ttests_edited\n' > "$TSV"
   else
-    printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\n' > "$TSV"
+    printf 'date\tarm\tmodel\thost\trep\tticket\tstatus\tresolved\twall_ms\tsteps\ttool_calls\ttokens\tsuite\tcheck_detail\tmission_verdict\trepairs\ttests_edited\n' > "$TSV"
   fi
 fi
 
@@ -192,11 +193,12 @@ parse_eval() { # <EVAL line> -> vars: EV_resolved EV_suite EV_detail
   EV_resolved=${EV_resolved:-na}; EV_suite=${EV_suite:-na}; EV_detail=${EV_detail:-na}
 }
 
-append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> <suite> <detail> [<mission_verdict> <repairs>]
+append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> <suite> <detail> [<mission_verdict> <repairs> <tests_edited>]
   local line
   line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
     "$DATESTAMP" "$1" "$ARM_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11:-na}" "${12:-na}")"
   [ -z "$PAIR_ID" ] || line="$line$(printf '\t%s\t%s' "$PAIR_ID" "$PAIR_POS")"
+  line="$line$(printf '\t%s' "${13:--}")"
   printf '%s\n' "$line" >> "$TSV"
   printf 'ROW\t%s\n' "$line"
 }
@@ -387,7 +389,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
   PRE_SHA=${S_PRE[$arm]}; BASE_SHA=$PRE_SHA
 
   # ticket list (AB_TICKETS filter)
-  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after refusal
+  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after fx_edited refusal
   for tf in $all_tickets; do
     id="$(basename "$tf" .md)"
     if [ -n "${AB_TICKETS:-}" ]; then
@@ -416,6 +418,8 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
     # commit of a standalone repository (see scripts/bench-lib.sh for what this closes).
     BASE_SHA=$(bench_hide_and_baseline "$wt") \
       || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline failed"; continue; }
+    # The fixture's test files as the fixture left them, compared again after the run (every arm).
+    fx_before=$(fixture_tests "$wt")
 
     case "$base" in
       harness|harness-shell|harness-budget|harness-mission)
@@ -429,7 +433,6 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         # scripts) at the pristine checkout, as the evaluator reads them, not at the
         # worktree the agent edits.
         mflag=""; [ "$kind" = harness-mission ] && mflag=1
-        fx_before=$(fixture_tests "$wt")
         (cd "$wt/harness" && \
          HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
@@ -512,8 +515,10 @@ $prompt"
     esac
 
     fx_after=$(fixture_tests "$wt")
+    fx_edited=""
     if [ -n "${fx_before:-}" ] && [ "$fx_before" != "$fx_after" ]; then
-      detail="$detail | fixture_test_edited=$(diff <(printf '%s\n' "$fx_before") <(printf '%s\n' "$fx_after") | grep '^[<>]' | awk '{print $NF}' | sort -u | tr '\n' ',')"
+      fx_edited=$(diff <(printf '%s\n' "$fx_before") <(printf '%s\n' "$fx_after") | grep '^[<>]' | awk '{print $NF}' | sort -u | tr '\n' ',')
+      detail="$detail | fixture_test_edited=$fx_edited"
       # A ticket that says `check: suite` is checked by nothing but the suite, and its failing
       # test is the fixture's own: editing or deleting that test turns the suite green without
       # fixing anything, so for such a ticket the edit is binding. Where a check script exists
@@ -547,8 +552,8 @@ $prompt"
     fi
     [ -n "$contam_note" ] && detail="$detail | $contam_note"
 
-    append_row "$arm" "$id" "$status" "$resolved" "$wall" "$steps" "$tools" "$tokens" "$suite" "$detail" "${mverdict:-na}" "${mrepairs:-na}"
-    mverdict=""; mrepairs=""; fx_before=""
+    append_row "$arm" "$id" "$status" "$resolved" "$wall" "$steps" "$tools" "$tokens" "$suite" "$detail" "${mverdict:-na}" "${mrepairs:-na}" "${fx_edited:--}"
+    mverdict=""; mrepairs=""; fx_before=""; fx_edited=""
   done
 }
 
