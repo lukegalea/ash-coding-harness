@@ -13,7 +13,14 @@ defmodule Harness.Execution.DeadlineReaper do
 
   Every tick (`:interval_ms` under `:harness, :deadline_reaper`, default
   30 s) fails every parked run past its deadline via the run's
-  `:reap_deadline` action.
+  `:reap_deadline` action, and emits the heartbeat
+  `[:harness, :execution, :deadline_reaper, :tick]` (`reaped:` the count) —
+  a dead reaper must be visible, not silent.
+
+  A run parked on `waiting:review` is exempt: its deadline does not fail a
+  person's pending decision. The vendor's `decide` owns that run; reaping it
+  failed the work at the deadline because a review took longer than the work
+  (`docs/design/direction-v2-remainder.md`, durability question 1).
 
   The `:reap_deadline` action drives the `waiting -> failed` machine
   transition declared on `Harness.Execution.Run`; the vendor's own
@@ -35,9 +42,9 @@ defmodule Harness.Execution.DeadlineReaper do
   end
 
   @doc """
-  One reaper tick: fails every parked run past its deadline and returns
-  the reaped run ids. The GenServer ticks this on an interval; tests call
-  it directly.
+  Fails every parked (non-`review`) run past its deadline and returns the
+  reaped run ids. `tick/0` wraps it with the heartbeat; tests call either
+  directly.
   """
   def reap(now \\ DateTime.utc_now()) do
     # The harness idiom (Ash 3.37: there is no `Ash.query/2`): build the
@@ -45,7 +52,10 @@ defmodule Harness.Execution.DeadlineReaper do
     query =
       Execution.Run
       |> Ash.Query.new()
-      |> Ash.Query.filter(status == :waiting and deadline_at <= ^now)
+      |> Ash.Query.filter(
+        status == :waiting and deadline_at <= ^now and
+          (is_nil(blocked_on) or blocked_on not in [:review])
+      )
       |> Ash.Query.limit(50)
 
     case Ash.read(query, actor: Execution.Identity.owner_actor()) do
@@ -86,6 +96,23 @@ defmodule Harness.Execution.DeadlineReaper do
     end
   end
 
+  @doc """
+  One GenServer tick: emits the heartbeat telemetry (always — liveness is
+  the point) and returns `reap/1`'s reaped run ids. Public so tests and
+  scripts can drive a tick directly.
+  """
+  def tick do
+    reaped = reap()
+
+    :telemetry.execute(
+      [:harness, :execution, :deadline_reaper, :tick],
+      %{count: 1},
+      %{reaped: length(reaped)}
+    )
+
+    reaped
+  end
+
   ## GenServer
 
   @impl true
@@ -99,7 +126,7 @@ defmodule Harness.Execution.DeadlineReaper do
 
   @impl true
   def handle_info(:tick, state) do
-    reaped = reap()
+    reaped = tick()
 
     if reaped != [] do
       Logger.info(

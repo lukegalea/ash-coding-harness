@@ -27,6 +27,12 @@ defmodule Harness.Faults do
     * `:inside_scheduler_job` - a trigger's scheduler job (`Harness.Execution.Run.AshOban.
       Scheduler.Step` and its siblings) has been fetched and is `executing`: the exact state
       a bench draw's BEAM was stopped in (docs/design/parked-runs.md).
+    * `:after_tool_result_before_settlement` - a tool call whose invocation was already
+      declared `outcome_unknown` has come back from the daemon with its result in hand, and
+      the late settlement (`Harness.ToolCall.Actions.complete_invocation` through the vendor's
+      `complete_external`) has not committed. Stopped here, the effect ran and the row says
+      unknown: the successor must settle it the way the sweep and a person do (the vendor's
+      `complete_external` is a callback on a final row, so the double arrival is harmless).
 
   `arm/2` is called inside the child BEAM (`:peer.call/4`); `action:` is `:halt` (the default)
   or `{:send, pid}` for the module's own tests, which prove each point fires at its location
@@ -39,7 +45,8 @@ defmodule Harness.Faults do
     :after_record_step_before_enqueue,
     :mid_execute,
     :after_invocation_commit_before_wake,
-    :inside_scheduler_job
+    :inside_scheduler_job,
+    :after_tool_result_before_settlement
   ]
 
   @doc "Every named kill point."
