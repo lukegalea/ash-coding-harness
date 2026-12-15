@@ -127,6 +127,9 @@ defmodule Harness.ToolCall.Actions do
           end
 
         with {:ok, [row]} <- read_one(Harness.Execution.Invocation, id),
+             # Chaos kill point: the result is in hand, the settlement is not committed.
+             # Stopped here the effect ran and the row says unknown (Harness.Faults).
+             Harness.Faults.point(:after_tool_result_before_settlement, %{invocation_id: id}),
              {:ok, _} <-
                Ash.update(
                  row,

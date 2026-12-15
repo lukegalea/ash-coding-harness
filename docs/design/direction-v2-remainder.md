@@ -258,8 +258,9 @@ bundle; (f) unchanged.
 
 ### Open questions
 
-1. Should `reap_deadline` exempt a run parked on `:review`, so a person's slow
-   review does not fail it at the deadline?
+1. ~~Should `reap_deadline` exempt a run parked on `:review`?~~ **Decided
+   2026-12-15: yes** — landed (the reaper skips `waiting:review`; a person's
+   slow review does not fail the run at the deadline).
 2. Are `run_tests` and `kit_diagnostics` safe to declare `idempotent?: true`?
 3. Should the kill-at-commit scenarios graduate from the gate-excluded `:chaos`
    tag to a nightly lane, with a recorded flake rate first?

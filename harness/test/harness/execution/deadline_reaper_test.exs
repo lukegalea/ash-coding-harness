@@ -63,12 +63,12 @@ defmodule Harness.Execution.DeadlineReaperTest do
     )
   end
 
-  defp insert_run(version_id, run_id, status, deadline_sql) do
+  defp insert_run(version_id, run_id, status, deadline_sql, blocked_on \\ nil) do
     principal = %{"type" => "person", "id" => "owner"}
 
     Ecto.Adapters.SQL.query!(
       Repo,
-      "INSERT INTO runs (id, run_key, agent_key, agent_version_id, input, executing_principal, status, subject_type, subject_id, deadline_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      "INSERT INTO runs (id, run_key, agent_key, agent_version_id, input, executing_principal, status, subject_type, subject_id, deadline_at, blocked_on) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
       [
         u(run_id),
         "run-#{run_id}-#{status}",
@@ -79,7 +79,8 @@ defmodule Harness.Execution.DeadlineReaperTest do
         status,
         "Harness.Mission.Workspace",
         Ecto.UUID.generate(),
-        deadline_sql
+        deadline_sql,
+        blocked_on
       ]
     )
   end
@@ -128,6 +129,36 @@ defmodule Harness.Execution.DeadlineReaperTest do
     assert [^run_id] = Execution.DeadlineReaper.reap()
 
     ["failed", "deadline_exceeded", "timeout"] = row(run_id)
+  end
+
+  test "a run parked on a person's review past its deadline is untouched: the vendor's decide owns it" do
+    version_id = Ecto.UUID.generate()
+    run_id = Ecto.UUID.generate()
+
+    cleanup(version_id, run_id)
+    insert_version(version_id)
+    insert_run(version_id, run_id, "waiting", past_deadline(), "review")
+
+    assert [] = Execution.DeadlineReaper.reap()
+
+    ["waiting", nil, nil] = row(run_id)
+  end
+
+  test "every tick emits the heartbeat, with the reaped count" do
+    parent = self()
+
+    ref =
+      :telemetry.attach(
+        "reaper-heartbeat-test-#{:erlang.unique_integer()}",
+        [:harness, :execution, :deadline_reaper, :tick],
+        fn _name, _measurements, meta, _ -> send(parent, {:heartbeat, meta.reaped}) end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(ref) end)
+
+    assert [] = Execution.DeadlineReaper.tick()
+    assert_receive {:heartbeat, 0}
   end
 
   test "a parked run inside its deadline is untouched" do
