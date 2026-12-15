@@ -1,0 +1,25 @@
+# omp profile for the cloud same-model comparison: omp 19.4.0 pointed at the
+# harness's own registry entry `qwen38-27b` (harness/config/models.exs): the same model id and
+# the SAME provider pin ("Near AI" then "Chutes", allow_fallbacks false, the body field the
+# harness's req_llm path sends). No credential lives here: the key reaches omp as the
+# OPENROUTER_API_KEY environment variable (docker exec --env-file), never a literal in a file.
+# maxTokens 16384 is the local bench profile's value, unchanged.
+providers:
+  openrouter:
+    baseUrl: https://openrouter.ai/api/v1
+    apiKey: OPENROUTER_API_KEY
+    api: openai-completions
+    models:
+      - id: qwen/qwen3.8-27b
+        name: Qwen3.8 27B (OpenRouter, pinned Near AI / Chutes)
+        contextWindow: 262144
+        maxTokens: 16384
+        reasoning: true
+        input: [text]
+        # dollars per million tokens; matches harness/config/models.exs (the dearer pinned provider)
+        cost: { input: 0.06, output: 1.35, cacheRead: 0.018, cacheWrite: 0 }
+        compat:
+          extraBody:
+            provider:
+              order: ["Near AI", "Chutes"]
+              allow_fallbacks: false

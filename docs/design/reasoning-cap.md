@@ -43,6 +43,11 @@ call; the next step reasons again, under the cap again.
 first attempt of every call: every request carries the provider's thinking-off
 field, and no cap applies.
 
+**`HARNESS_MAX_TOKENS=<n>`** is the per-call output cap (`max_tokens`), 32,768 when unset. A
+reply that stops at the cap is asked again by `Harness.AI.GuardedReqLLM`. It bounds a runaway
+reply in tokens where the reasoning cap bounds the thinking inside it; the test suite ignores
+the variable.
+
 The thinking-off field is added to the request body just before it is sent, and
 existing keys of those maps are kept:
 

@@ -388,6 +388,11 @@ defmodule Harness.Execution do
     # above) is the one that cannot be lost to a sibling.
     changes do
       change({AshAgent.Run.Changes.Wake, run: Harness.Execution.Run}, on: [:create, :update])
+
+      # The lease a claim takes is derived from the call's own timeout
+      # (`Harness.Execution.InvocationLease`), not the vendor's 300 s: a shell call
+      # of 20 minutes was declared `outcome_unknown` by `:reconcile` while it ran.
+      change(Harness.Execution.InvocationLease, on: [:update], where: [action_is(:claim)])
     end
 
     policies do

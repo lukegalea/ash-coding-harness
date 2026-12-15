@@ -21,7 +21,15 @@ defmodule Harness.Edit.Facade do
   alias Harness.Daemons.Pool
 
   @timeout 15 * 60 * 1000
+  @grace_s 30
   @ops ["replace", "create", "insert-before", "insert-after", "delete"]
+
+  @doc """
+  What bounds an `ash_edit` call: `{seconds, grace}`, the `timeout -k <grace> <seconds>` the mix
+  task is started under (`Harness.Execution.InvocationLease` derives the invocation's lease from it).
+  """
+  @spec budget() :: {pos_integer(), pos_integer()}
+  def budget, do: {div(@timeout, 1000), @grace_s}
 
   # The model's JSON gives string keys; the harness sometimes hands atom keys.
   defp fetch(args, key) when is_map(args) do
@@ -223,7 +231,7 @@ defmodule Harness.Edit.Facade do
 
     full =
       cd <>
-        "timeout -k 30 #{div(@timeout, 1000)} sh -c #{quote_shell(inner)} 2>#{quote_shell(err_file)}"
+        "timeout -k #{@grace_s} #{div(@timeout, 1000)} sh -c #{quote_shell(inner)} 2>#{quote_shell(err_file)}"
 
     # A spawn failure (an `ErlangError` in this build) maps to code -1
     # with the message as output.

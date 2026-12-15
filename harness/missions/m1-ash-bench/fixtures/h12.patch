@@ -1,0 +1,121 @@
+diff --git c/harness/lib/harness/tools/test_report.ex i/harness/lib/harness/tools/test_report.ex
+index 7c48515..a475b4f 100644
+--- c/harness/lib/harness/tools/test_report.ex
++++ i/harness/lib/harness/tools/test_report.ex
+@@ -57,8 +57,10 @@ defmodule Harness.Tools.TestReport do
+     else
+       report
+       |> Map.put(:compile_error, compile_error(lines))
+-      |> Map.put(:setup_error, setup_error(lines))
+-      |> Map.put(:tail, tail(lines))
++      |> Map.put(
++        :tail,
++        lines |> Enum.reject(&(&1 == "")) |> Enum.take(-@tail_lines) |> Enum.join("\n")
++      )
+     end
+   end
+ 
+@@ -151,52 +153,6 @@ defmodule Harness.Tools.TestReport do
+ 
+   # --- no summary -----------------------------------------------------------
+ 
+-  # ExUnit's `setup_all` failure invalidates every test in the module and the
+-  # run ends with no summary (the unmigrated test database is the common
+-  # case: the harness's own setup raises "run `mix ecto.migrate` first"). The
+-  # first such error's message, without its stacktrace, so the model reads the
+-  # cause (and the fix the message names) instead of a wall of warnings.
+-  defp setup_error(lines) do
+-    with i when is_integer(i) <-
+-           Enum.find_index(lines, &String.contains?(&1, "failure on setup_all callback")),
+-         [_ | rest] <- Enum.drop(lines, i),
+-         j when is_integer(j) <- Enum.find_index(rest, &String.match?(&1, ~r/^\s*\*\* \(/)) do
+-      rest
+-      |> Enum.drop(j)
+-      |> Enum.take_while(&(not String.match?(&1, ~r/^\s*stacktrace:/)))
+-      |> Enum.take(6)
+-      |> Enum.join("\n")
+-      |> String.trim()
+-    else
+-      _ -> nil
+-    end
+-  end
+-
+-  # The output's last lines, with compiler-warning blocks dropped (a block is
+-  # `warning: ...` through its `└─ location` line or the next blank line):
+-  # on this tree a run that never reached the tests ends in dependency
+-  # warnings only, which say nothing about why. Falls back to the raw tail
+-  # when the filter would leave nothing.
+-  defp tail(lines) do
+-    lines = Enum.reject(lines, &(&1 == ""))
+-    kept = lines |> drop_warning_blocks([]) |> Enum.take(-@tail_lines)
+-    chosen = if kept == [], do: Enum.take(lines, -@tail_lines), else: kept
+-    Enum.join(chosen, "\n")
+-  end
+-
+-  defp drop_warning_blocks([], acc), do: Enum.reverse(acc)
+-
+-  defp drop_warning_blocks([line | rest], acc) do
+-    if String.match?(line, ~r/^\s*warning: /) do
+-      rest
+-      |> Enum.drop_while(&(not String.match?(&1, ~r/^\s*└─/)))
+-      |> Enum.drop(1)
+-      |> drop_warning_blocks(acc)
+-    else
+-      drop_warning_blocks(rest, [line | acc])
+-    end
+-  end
+-
+   # The first compile error's lines (`** (CompileError) ...` or
+   # `error: ...` with its location), so a run that never reached the tests
+   # says why.
+diff --git c/harness/test/harness/tools/test_report_test.exs i/harness/test/harness/tools/test_report_test.exs
+index 87d9034..5149643 100644
+--- c/harness/test/harness/tools/test_report_test.exs
++++ i/harness/test/harness/tools/test_report_test.exs
+@@ -71,46 +71,6 @@ defmodule Harness.Tools.TestReportTest do
+              )
+   end
+ 
+-  test "a setup_all failure reports its cause, and the tail drops compiler warnings" do
+-    output = """
+-        warning: Some.Dep.call/1 is undefined (module Some.Dep is not available)
+-        │
+-     12 │   Some.Dep.call(x)
+-        │            ~
+-        │
+-        └─ (dep 0.1.0) lib/dep.ex:12:5: Dep.run/1
+-
+-    Running ExUnit with seed: 1, max_cases: 8
+-
+-      1) Harness.NoteTest: failure on setup_all callback, all tests have been invalidated
+-         ** (RuntimeError) harness test database is not migrated (notes.tag missing): run `MIX_ENV=test mix ecto.migrate` first
+-         stacktrace:
+-           test/harness/note_test.exs:20: Harness.NoteTest.__ex_unit_setup_all_0/1
+-
+-    Finished in 0.06 seconds (0.00s async, 0.06s sync)
+-    """
+-
+-    report = TestReport.parse(output)
+-    refute report.summary_found
+-    assert report.setup_error =~ "not migrated (notes.tag missing)"
+-    assert report.setup_error =~ "MIX_ENV=test mix ecto.migrate"
+-    refute report.setup_error =~ "stacktrace"
+-    refute report.tail =~ "warning:"
+-    assert report.tail =~ "not migrated"
+-  end
+-
+-  test "a no-summary run with nothing but warnings falls back to the raw tail" do
+-    output = """
+-        warning: only noise
+-        │
+-        └─ (dep 0.1.0) lib/dep.ex:1:1: Dep.run/0
+-    """
+-
+-    report = TestReport.parse(output)
+-    assert report.setup_error == nil
+-    assert report.tail =~ "only noise"
+-  end
+-
+   test "a run that never reached the tests reports the compile error and a tail" do
+     out = """
+     Compiling 3 files (.ex)

@@ -38,6 +38,58 @@ declared check file exists (`Harness.Bench.FixturesApplyTest`): a formatter
 sweep once broke fixtures silently and two tickets ran `env_blocked` in every
 arm of every draw until it was added.
 
+## The v3 corpus in this repository, and what was proved here
+
+Fourteen tickets were added to the eleven older ones, for 25: eight replays of
+this repository's own fixes (`h7` to `h14`), four harder Ash feature tickets on
+`Harness.Note` (`f10` sharing with policies, `f11` revisions, `f12` expiry where a
+bulk destroy reads through the hiding primary read, `f13` per-run quotas) and two
+renames (`x1` `Induction.Record.digest/1` to `fingerprint/1`, `x2`
+`Action.Catalog.fetch/1` to `declaration_for/1`).
+
+**Proved here, with no model call.** Each of the 14 was run through the real
+evaluator and the mission probe (`scripts/bench-checks-proof.sh`): the baseline
+is not resolved and fails the ticket's own check, the reference is resolved with
+the suite green, and the evaluator's and the mission's verdicts agree on every
+row. The references for `h7` to `h14` are the fixture reversed. The references
+for `f10` to `f13`, `x1` and `x2` were written for this proof and are **kept out
+of the repository**: a reference must never sit where an agent can read it. The
+22 near-misses of those six tickets were run through the check script alone and
+each fails for the intended reason (`f10` `nomig`, `broad`, `anyshare`,
+`grantcreate`; `f11` `nomig`, `oldnew`, `samestore`, `norestorestore`; `f12`
+`nomig`, `nodupgrade`, `nofilter`, `nilexpired`; `f13` `nomig`, `offbyone`,
+`noupsert`, `negative`; `x1` `wrapper`, `overreach`, `docsmissed`; `x2` `shim`,
+`docsmissed`, `testsleft`); six of them (the four `nomig` ones, `noupsert` and
+`norestorestore`) fail by crash rather than by a `CHECK ... fail` line. The
+fixtures of `h7` to `h14` apply to this tree, the hide check passes with them,
+and `FixturesApplyTest` guards `h1` to `h14`.
+
+**Not re-run here.** The near-misses of `h7` to `h14` (the private line ran
+them; the patches were not kept). Any model draw: the tier rows in `tiers.tsv`
+for these tickets are readings recorded on the private line, one weak-model draw
+and one strong-model draw each, and say so.
+
+**Defects the proof found** (each fixed or recorded):
+
+- A flaky test in the business exemplar: it rejected whichever line the database
+  returned first, and when that line was already rejected under the same clause
+  nothing changed. It failed on 2 of 6 seeds in the evaluator's worktree and
+  passed in the main checkout. Fixed in its own change.
+- The proof script did not migrate the test database after applying a variant,
+  so a correct reference that adds a migration failed its own new tests in the
+  evaluator's suite step ("invalid" tests, exit 2). The agent does that step in a
+  real run (it has to, to run its tests); the script now does too.
+- The `h7` to `h14` fixtures did not apply as shipped: the private copy's
+  context lines named private ids and dates that this tree's comments do not
+  carry. The fixtures here are adapted to this tree's wording.
+- `f12`'s check requires `expired?` to be usable in a query filter, which its
+  prompt does not say. Left as is: the calibration rows were taken on that prompt.
+- `f11`'s check uses bare pattern matches before it reports, so a solution that
+  crashes early gets no `CHECK` line (the evaluator still reads the exit status
+  as a failure).
+- The `f12` near-miss `nodupgrade` deletes the *live* notes, not nothing, as the
+  private line's table says; it still fails the purge assertion.
+
 ## Repeat-draw pooling
 
 `Harness.Bench.Pool` (`priv/bench/pool_draws.exs`) pools N draws of one arm

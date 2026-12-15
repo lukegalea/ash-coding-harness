@@ -20,7 +20,7 @@ checklist. `PinsTest` also fails when a dependency in its required list
 | `AshObanTest` | `ash_oban` | every trigger's scheduler job is `unique [period: :infinity, states: :incomplete]` and `:incomplete` includes `:executing` (the premise of `SchedulerRescue`); the step worker is not unique while executing. |
 | `ObanEngineTest` | `oban` | the real engine's unique insert takes `pg_try_advisory_xact_lock`: the second of two overlapping transactions is answered `conflict?: true`, `id: nil`, and nothing is inserted (the lost-wake-up mechanism, `docs/design/parked-runs.md`).; `Oban.Lifeline` puts an `executing` row older than `rescue_after` back to `available` by age alone, leaves a younger one, `discards` one on its last attempt, and a discarded orphan stops blocking the unique re-insert an available one keeps blocking |
 | `ReqLLMTest` | `req_llm` | `Context.*` constructors return `%ReqLLM.Message{}` with typed parts; `ToolCall.new/3`; `StreamChunk` constructors; the `StreamResponse` fields scripted models and `GuardedReqLLM` build; `classify/1`; and that every leaf error module of the pinned `req_llm` has a harness `FailureClass`. |
-| `AshCastTest` | `ash` | what `Ash.Type.String` does to a tool argument (`""`, `" "`, `"x \n"`, `"  x"` under default, `allow_empty?`, `trim?: false`); `apply_edit`'s `new_text` survives `""` and whitespace. |
+| `AshCastTest` | `ash` | what `Ash.Type.String` does to a tool argument (`""`, `" "`, `"x \n"`, `"  x"` under default, `allow_empty?`, `trim?: false`); the text that lands in a file (`kit_write`'s `content`, an edit's `old_text` and `new_text`, a symbol's or section's source) keeps its bytes, the replacement and the file content may be `""`, and an identifier is still trimmed. |
 
 The vendor-side rows are characterisations, not mutations of the vendor (the
 clones are shared): they pass today and go red when the pin moves **and** the
@@ -59,13 +59,16 @@ They are in the default `mix test`. Tag: `@moduletag :contract`.
    vendor's default, `:unclassified`, which retries until the run's deadline.
    Fixed: `{:indeterminate, "schema_validation"}` in
    `Harness.AI.ReqLLMFailureClass`, the same class as an unparseable answer.
-2. **Known gap, not fixed:** Ash's string cast trims every tool argument that does
-   not say `trim?: false` and turns `""` into `nil` unless `allow_empty?`.
-   `kit_write` with `content: "  def x, do: 1\n"` arrives as `"def x, do: 1"`, and
-   `kit_write` with `content: ""` is rejected, so an empty file cannot be created
-   through the tool. Two tests pin today's behaviour under the name `KNOWN GAP`, so
-   a change of the tool surface is a conscious test edit. Changing it alters what
-   the model may send, which belongs to the tool surface's owner.
+2. **Fixed: the cast trimmed the text the model wrote into files.** Ash's string cast
+   trims every tool argument that does not say `trim?: false` and turns `""` into `nil`
+   unless `allow_empty?`. `kit_write` with `content: "  def x, do: 1\n"` arrived as
+   `"def x, do: 1"` (no file written through the tool ended in a newline), `kit_write`
+   with `content: ""` was rejected (no empty file), and the zoo `kit_edit`'s
+   `new_text: ""` was a missing argument. The arguments that hold text that lands in a
+   file now say `trim?: false`, and `allow_empty?: true` where the empty string is a
+   value (a file's content, the replacement of a snippet); paths, names and selectors keep
+   the default. `AshCastTest` names both sets, so a new text argument is a conscious
+   edit of one list, and `CastProperties` drives them through the router and the kit.
 3. **Compaction cannot fire in a plain single-prompt run** (read from
    `Compaction.plan/2`, not measured in a run): turns start at user messages, a run
    journals one user prompt, and the last turn is always kept, so there is no span

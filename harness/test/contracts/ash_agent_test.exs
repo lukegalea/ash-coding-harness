@@ -504,6 +504,15 @@ defmodule Harness.Contracts.AshAgentTest do
       )
     end
 
+    test "the vendor's claim takes 300 000 ms unless `lease_for` is set" do
+      claim = Ash.Resource.Info.action(Invocation, :claim)
+      lease_for = Enum.find(claim.arguments, &(&1.name == :lease_for))
+
+      assert lease_for.default == 300_000,
+             "the vendor's claim default moved from 300 000 ms: re-read what Harness.Execution.InvocationLease " <>
+               "replaces (a call that outlives its lease is declared `outcome_unknown` by `:reconcile`)"
+    end
+
     test "idempotent reads and searches are taken over" do
       for tool <- ~w(kit_glob kit_read kit_grep) do
         assert Claim.claimable?(expired_row(tool), DateTime.utc_now()),

@@ -2,6 +2,8 @@
 # easy = a weak and a strong model both solve it every time drawn: the regression set, never retired.
 #   discriminating = the two models disagree, or one of them flips between draws. hard = neither solves it.
 # One weak-model draw: a tier is a reading of these draws, not a property proven by repeats.
+# The rows for h7 to x2 are readings recorded on the private line (the same draw 15 for the weak model; DeepSeek once each);
+#   they were not re-run in this repository.
 ticket	tier	basis
 f5-note-pin	hard	neither solves it: 27B failed it (draw 15, 7747044 tokens), DeepSeek 0/2
 f6-note-upsert	easy	27B solved it (draw 15, 757 s, 109 calls); DeepSeek 2/2
@@ -14,3 +16,17 @@ h3-suite-classifier	discriminating	27B failed it (draw 15, 342 s, 1725597 tokens
 h4-ghost-workspace	easy	27B solved it (draw 15, 144 s, 19 calls); DeepSeek 2/2
 h5-oban-test-race	discriminating	27B solved it (draw 15) but DeepSeek flips between draws (1/2)
 h6-guard-journal-shape	easy	27B solved it (draw 15, 82 s, 22 calls); DeepSeek 2/2
+h7-seq-owner	discriminating	27B failed it (draw 15, 92 s, 369583 tokens) where DeepSeek solves 1/1
+h8-route-failure-class	easy	27B solved it (draw 15, 154 s, 29 calls); DeepSeek 1/1
+h9-edit-input-wrapper	easy	27B solved it (draw 15, 114 s, 26 calls); DeepSeek 1/1
+h10-success-facts	easy	27B solved it (draw 15, 112 s, 23 calls); DeepSeek 1/1
+h11-clause-dedupe	easy	27B solved it (draw 15, 198 s, 29 calls); DeepSeek 1/1
+h12-setup-error	discriminating	27B failed it (draw 15, 254 s, 1011063 tokens) where DeepSeek solves 1/1
+h13-stale-cited-digest	easy	27B solved it (draw 15, 100 s, 20 calls); DeepSeek 1/1
+h14-hermetic-test-env	easy	27B solved it (draw 15, 114 s, 20 calls); DeepSeek 1/1
+f10-note-share	discriminating	27B failed it (draw 15, 581 s, 4538476 tokens) where DeepSeek solves 1/1
+f11-note-revisions	discriminating	27B failed it (draw 15, 1651 s, 18233046 tokens) where DeepSeek solves 1/1
+f12-note-expiry	hard	neither solves it: 27B failed it (draw 15, 2293936 tokens), DeepSeek 0/1
+f13-note-quota	discriminating	27B failed it (draw 15, 164 s, 555186 tokens) where DeepSeek solves 1/1
+x1-record-fingerprint	easy	27B solved it (draw 15, 224 s, 32 calls); DeepSeek 1/1
+x2-catalog-declaration	easy	27B solved it (draw 15, 238 s, 26 calls); DeepSeek 1/1

@@ -5,7 +5,10 @@
 #
 #   bash scripts/bench-ab.sh <rep> <arm[,arm...]>
 #   AB_TICKETS=<id,...> bash scripts/bench-ab.sh 0 omp-wb,omp-plain   # A0
-#   AB_MISSION_BASE=<branch>  harness arm: base the mission workspace on a branch (default main)
+#   AB_MISSION_BASE=<branch>  base the mission workspace (harness arms) and the omp arms' worktree on a branch (default main)
+#   AB_OMP_PROFILE / AB_OMP_MODEL / AB_OMP_CONFIG / AB_OMP_WB_DIR  the omp arms' profile, model, bench overlay and
+#                             workbench checkout (defaults: the local bench; a cloud launcher sets them for a
+#                             cloud omp arm)
 #
 # Arms: omp-wb, omp-plain, harness (a 45-minute wall cap, no binding call limit),
 # omp-wb-fd / omp-plain-fd (the omp arm with missions/m1-ash-bench/frontdoor.txt
@@ -58,7 +61,14 @@ SCRATCH="$AB/scratch"
 WORKTREES="$ROOT/worktrees"
 OMP_BIN="${OMP_BIN:-omp}"
 MODEL_LABEL="${HARNESS_MODEL_KEY:-${HARNESS_MODEL:-local}}"   # a registry key names the arm
-OMP_MODEL="local-coder/qwen3.8-27b"
+# The omp arms' model, profile, bench overlay and workbench checkout. The defaults are the local
+# bench; a cloud launcher sets AB_OMP_* for a cloud omp arm (the profile
+# harness/priv/bench/omp-profile-or27 points omp at the harness's own registry entry
+# qwen38-27b: same model id and the same provider pin).
+OMP_MODEL="${AB_OMP_MODEL:-local-coder/qwen3.8-27b}"
+OMP_PROFILE="${AB_OMP_PROFILE:-ash-local}"
+OMP_CONFIG="${AB_OMP_CONFIG:-$ROOT/harness/priv/bench/omp-bench.yml}"
+OMP_WB_DIR="${AB_OMP_WB_DIR:-/workspace/omp-elixir-workbench}"
 DATESTAMP="$(date -u +%F)"
 TSV="$AB/${DATESTAMP}-${MODEL_LABEL}.tsv"
 REP=${1:?rep required}
@@ -333,7 +343,7 @@ arm_prepare() {
       git -C "$ROOT" branch -D "ws-$(basename "$wt")" 2>/dev/null
       # create_worktree RETURNS {:error, _} (mix run exits 0 on that): match it.
       (cd "$HARNESS" && AB_ROOT="$ROOT" AB_WT="$wt" \
-       timeout 900 mix run -e 'case Harness.Mission.WorkspaceOps.create_worktree(System.fetch_env!("AB_ROOT"), System.fetch_env!("AB_WT"), "main") do {:ok, _, _} -> :ok; other -> IO.puts("CREATE_WORKTREE_FAILED " <> inspect(other, printable_limit: 2000)); System.halt(1) end' \
+       timeout 900 mix run -e 'case Harness.Mission.WorkspaceOps.create_worktree(System.fetch_env!("AB_ROOT"), System.fetch_env!("AB_WT"), System.get_env("AB_MISSION_BASE", "main")) do {:ok, _, _} -> :ok; other -> IO.puts("CREATE_WORKTREE_FAILED " <> inspect(other, printable_limit: 2000)); System.halt(1) end' \
        > "$SCRATCH/setup-r$REP-$arm.log" 2>&1) \
        || { echo "env_blocked: create_worktree failed:"; grep -A3 CREATE_WORKTREE_FAILED "$SCRATCH/setup-r$REP-$arm.log" | head -5; return 1; }
       bootstrap_worktree "$wt"
@@ -342,7 +352,7 @@ arm_prepare() {
         || { echo "env_blocked: omp db migrate failed (tail of $SCRATCH/migrate-r$REP-$arm.log):"; tail -n 15 "$SCRATCH/migrate-r$REP-$arm.log"; git worktree remove --force "$wt" 2>/dev/null; git branch -D "ws-$(basename "$wt")" 2>/dev/null; dropdb --if-exists "$OMPDB" 2>/dev/null; return 1; }
       if [ "$base" = omp-wb ]; then
         mkdir -p "$wt/.omp"
-        printf 'extensions:\n  - /workspace/omp-elixir-workbench\n' > "$wt/.omp/config.yml"
+        printf 'extensions:\n  - %s\n' "$OMP_WB_DIR" > "$wt/.omp/config.yml"
         rm -f /tmp/harness-daemon-4197.pid
         (cd "$wt/harness" && PGDATABASE="$OMPDB" nohup sh -c \
           'echo $$ > /tmp/harness-daemon-4197.pid && exec mix ash_agent.serve --port 4197 --no-watch' \
@@ -463,7 +473,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         # isolates the Ash tooling").
         local base_tools=read,edit,write,bash,grep,glob
         if [ "$base" = omp-wb ]; then
-          flags=(-e /workspace/omp-elixir-workbench/src/index.ts --tools "$base_tools,ash_inspect,ash_edit,ex_doctor,ex_check")
+          flags=(-e "$OMP_WB_DIR/src/index.ts" --tools "$base_tools,ash_inspect,ash_edit,ex_doctor,ex_check")
         else flags=(--no-tools --tools "$base_tools"); fi
         prompt=$(ticket_prompt "$tf")
         if [ "$arm" != "$base" ]; then
@@ -482,9 +492,9 @@ $prompt"
         # project-root setting, so at the root every workbench call failed
         # "not a Mix project" (one fire: 15/15, the omp-wb arm was inert). The
         # plain arm moves too, so the arms still differ only in the tooling.
-        (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 3000 "$OMP_BIN" -p --profile=ash-local \
+        (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 3000 "$OMP_BIN" -p --profile="$OMP_PROFILE" \
           --mode json --no-session --no-title --auto-approve --max-time 45m \
-          --config "$ROOT/harness/priv/bench/omp-bench.yml" --model "$OMP_MODEL" \
+          --config "$OMP_CONFIG" --model "$OMP_MODEL" \
           --cwd "$wt/harness" "${flags[@]}" "$prompt" > "$tr" 2> "$TRACES/$REP-$arm-$id.err")
         rc=$?
         end=$(date +%s%3N); wall=$((end - start))

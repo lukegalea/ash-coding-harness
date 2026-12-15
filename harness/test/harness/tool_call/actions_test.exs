@@ -151,6 +151,37 @@ defmodule Harness.ToolCall.ActionsTest do
     assert error =~ "workspace_unavailable"
   end
 
+  test "a timeout above the tool's ceiling is refused before the workspace is even looked up, with the ceiling named" do
+    for tool <- ~w(shell run) do
+      assert {:ok, result} =
+               Actions.dispatch(
+                 input(%{"command" => "ls", "timeout" => 5000}, nil),
+                 [],
+                 %FakeContext{},
+                 tool
+               )
+
+      assert %{"ok" => false, "error" => error} = Jason.decode!(result)
+      assert error =~ "timeout_above_ceiling"
+      assert error =~ "at most 1800 s"
+      assert error =~ "default of 600 s"
+      refute error =~ "workspace_unavailable"
+    end
+  end
+
+  test "a timeout at the ceiling is not refused: the call goes on to its workspace" do
+    assert {:ok, result} =
+             Actions.dispatch(
+               input(%{"command" => "ls", "timeout" => 1800}, nil),
+               [],
+               %FakeContext{},
+               "shell"
+             )
+
+    assert %{"ok" => false, "error" => error} = Jason.decode!(result)
+    assert error =~ "workspace_unavailable"
+  end
+
   test "a run whose workspace row is gone is a clean workspace failure" do
     version_id = Ecto.UUID.generate()
     run_id = Ecto.UUID.generate()

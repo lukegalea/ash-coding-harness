@@ -2,16 +2,18 @@ Code.require_file("../support/properties.exs", __DIR__)
 
 defmodule Harness.ToolCall.CastProperties do
   @moduledoc """
-  The model's `apply_edit` arguments pass through Ash's argument cast before the router sees them. Ash's
-  string cast turns `""` into `nil` (`allow_empty?` defaults to false) and trims, so `new_text: ""`, the
-  documented way to delete, reached the router as a missing field, so a deletion
-  could never work. `apply_edit_cast_test.exs` pins `""`, `" \\n"` and a
-  missing field; these say it for every string the model can send, through the router and the kit.
+  The model's `apply_edit` and `write` arguments pass through Ash's argument cast before the router or the kit
+  sees them. Ash's string cast turns `""` into `nil` (`allow_empty?` defaults to false) and trims, so
+  `new_text: ""`, the documented way to delete, reached the router as a missing field, and a file written
+  through `write` lost its trailing newline and first-line indent and could never be empty. The text
+  arguments now say `trim?: false` (and `allow_empty?: true` where the empty string is a value).
+  `apply_edit_cast_test.exs` pins `""`, `" \\n"` and a missing field; these say it for every string the model
+  can send, through the router and the kit.
 
   The oracle is what the router assumes (`Harness.Edit.Route`): `new_text` is *present* whenever the model sent
-  a string, and only a missing or null one is missing; an empty or whitespace-only one is `""`, which
-  deletes `old_text`; anything else arrives trimmed (section 70 records the trimming, left in place on
-  purpose).
+  a string, and only a missing or null one is missing; and the bytes are the model's own: `old_text`,
+  `new_text` and a file's `content` arrive exactly as sent (the empty string deletes `old_text` or writes an
+  empty file), so the file ends up with exactly the bytes the model meant.
   """
 
   use ExUnit.Case, async: true
@@ -69,7 +71,7 @@ defmodule Harness.ToolCall.CastProperties do
     end
   end
 
-  property "any string new_text survives the cast: never nil, whitespace-only is the empty string" do
+  property "any string new_text survives the cast exactly: never nil, whitespace and all" do
     {seed, runs} = plan("new_text survives", 500)
 
     check all new_text <- text(), initial_seed: seed, max_runs: runs do
@@ -80,8 +82,7 @@ defmodule Harness.ToolCall.CastProperties do
       assert is_binary(cast_text),
              "a string new_text must not be cast away (got #{inspect(cast_text)})"
 
-      assert cast_text == String.trim(new_text)
-      assert cast_text == "" == (String.trim(new_text) == "")
+      assert cast_text == new_text
     end
   end
 
@@ -118,7 +119,7 @@ defmodule Harness.ToolCall.CastProperties do
 
       assert {:ok, :text, "edit", tool_args, []} = Route.pick(args)
       assert tool_args["old_text"] == old_text
-      assert tool_args["new_text"] == String.trim(new_text)
+      assert tool_args["new_text"] == new_text
     end
   end
 
@@ -128,7 +129,7 @@ defmodule Harness.ToolCall.CastProperties do
       %{root: root}
     end
 
-    property "the edit is applied with exactly the replacement the cast leaves: an empty one deletes",
+    property "the edit is applied with exactly the replacement the model sent: an empty one deletes",
              %{
                root: root
              } do
@@ -141,7 +142,7 @@ defmodule Harness.ToolCall.CastProperties do
                 max_runs: runs do
         before = "<#{old_text}>\n"
         File.write!(file, before)
-        expected = String.trim(new_text)
+        expected = new_text
 
         args =
           cast(:kit_apply_edit,
@@ -159,6 +160,64 @@ defmodule Harness.ToolCall.CastProperties do
           assert File.read!(file) == "<#{expected}>\n"
         end
       end
+    end
+
+    property "write puts exactly the content the model sent in the file: newline, indent, blank lines, nothing at all",
+             %{root: root} do
+      {seed, runs} = plan("write end to end", 200)
+      file = Path.join(root, "w.txt")
+
+      # A NUL is refused at request time by the vendor (`NulToolCallTest`), before the cast.
+      check all content <- StreamData.filter(text(), &(not String.contains?(&1, <<0>>))),
+                initial_seed: seed,
+                max_runs: runs do
+        File.rm(file)
+        args = cast(:kit_write, path: "w.txt", content: content)
+
+        assert args["content"] == content
+        assert {:ok, _} = InVm.execute(root, "write", args)
+        assert File.read!(file) == content
+      end
+    end
+
+    test "write: a file that ends in a newline keeps it, an indented first line keeps its indent",
+         %{
+           root: root
+         } do
+      for {name, content} <- [
+            {"newline.ex", "defmodule A do\n  def x, do: 1\nend\n"},
+            {"indent.txt", "    indented first line\n  second\n"},
+            {"blank.txt", "a\n\n\nb\n\n"}
+          ] do
+        args = cast(:kit_write, path: name, content: content)
+        assert {:ok, _} = InVm.execute(root, "write", args)
+        assert File.read!(Path.join(root, name)) == content
+      end
+    end
+
+    test "write: empty content writes an empty file, whitespace-only content is kept", %{
+      root: root
+    } do
+      for {name, content} <- [{".keep", ""}, {"space.txt", " "}, {"newlines.txt", "\n\n"}] do
+        args = cast(:kit_write, path: name, content: content)
+        assert {:ok, _} = InVm.execute(root, "write", args)
+        assert File.read!(Path.join(root, name)) == content
+      end
+
+      assert File.stat!(Path.join(root, ".keep")).size == 0
+    end
+
+    test "kit_edit: an empty new_text deletes the snippet, and its bytes are kept", %{root: root} do
+      file = Path.join(root, "e.txt")
+      File.write!(file, "keep\n  dead()\nkeep\n")
+
+      args = cast(:kit_edit, path: "e.txt", old_text: "  dead()\n", new_text: "")
+      assert {:ok, _} = InVm.execute(root, "edit", args)
+      assert File.read!(file) == "keep\nkeep\n"
+
+      args = cast(:kit_edit, path: "e.txt", old_text: "keep\nkeep\n", new_text: "  new\n")
+      assert {:ok, _} = InVm.execute(root, "edit", args)
+      assert File.read!(file) == "  new\n"
     end
   end
 end
