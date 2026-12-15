@@ -76,7 +76,12 @@ clean contamination scan, and the evaluator's suite step failed in
 not cover, which is the evaluator earning its keep. Four runs edited a test
 file their fixture had added (`h8`, `h9`, `h10`, `h12`); the advisory flag
 recorded it, and their resolutions stand because the evaluator re-runs the
-suite as the run left it and the check scripts are hidden from the agent.
+suite as the run left it and the check scripts are hidden from the agent. The
+flag is a column since: `tests_edited` (TSV column 19, every arm, the changed
+fixture-added test files or `-`), so a draw can be read for it without parsing
+`detail`. The rule is unchanged: binding for a `check: suite` ticket, whose
+failing test is the fixture's own, advisory where a hidden check script is the
+authority.
 
 **Defects the proof found** (each fixed or recorded):
 
