@@ -68,6 +68,7 @@ defmodule Harness.Execution.NulToolCallTest do
     # The code is the fixed refusal code; the reason (which quotes the path) is the content
     # beside it, since the vendor stopped building codes from what a model wrote (2026-12-13).
     assert row.error_code == "invalid_arguments"
+
     assert Enum.any?(row.rejection_details["errors"], fn details ->
              details["message"] =~ "contains a NUL character"
            end)
