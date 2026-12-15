@@ -8,6 +8,8 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
       limit fails at once with the vendor's idle timeout, so the test does not hang;
     * `{:fail, error}`: a stream that raises `error` after its first chunk;
     * `{:runaway, text}`: a finished stream whose reply stopped at the output cap (`finish_reason: :length`);
+    * `{:no_tool_call, text}`: a finished stream the provider reports as a tool call (`finish_reason:
+      :tool_calls`) that carries one thinking chunk and no tool call;
     * `{:slow, ms, text}`: a call that makes its request, takes `ms` to decode and then answers `text`;
     * `{:tools, calls}` / `{:text, text}`: a finished stream (`{id, name, arguments}` calls);
     * `{:reasoning, n, text}`: `n` five-byte thinking chunks, then the answer text.
@@ -56,6 +58,7 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
   end
 
   defp finish({:tools, _}), do: :tool_calls
+  defp finish({:no_tool_call, _}), do: :tool_calls
   defp finish({:runaway, _}), do: :length
   defp finish(_), do: :stop
 
@@ -99,6 +102,7 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
 
   defp stream({:text, text}, _opts), do: [ReqLLM.StreamChunk.text(text)]
   defp stream({:runaway, text}, _opts), do: [ReqLLM.StreamChunk.text(text)]
+  defp stream({:no_tool_call, text}, _opts), do: [ReqLLM.StreamChunk.thinking(text)]
 
   defp stream({:slow, ms, text}, _opts) do
     Elixir.Stream.resource(
@@ -321,6 +325,57 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert [%{type: :content, text: "c"}] = Enum.to_list(response.stream)
       assert length(Transport.calls()) == 3
       assert [:failed, :failed, :completed] = rows(caller) |> Enum.map(& &1.status)
+    end
+
+    test "a reply the provider finished as a tool call and did not carry is asked again" do
+      Transport.script!([
+        {:no_tool_call, "run the narrow test once more"},
+        {:tools, [{"1", "test", %{}}]}
+      ])
+
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :tool_call}] = Enum.to_list(response.stream)
+
+      assert [one, two] = rows(caller)
+      assert {one.attempt, one.status, one.stalled} == {1, :failed, false}
+      assert one.error =~ "tool_calls_missing"
+      assert {two.attempt, two.status} == {2, :completed}
+
+      # The last attempt's reply goes to the caller as it is, as a truncated one does.
+      Transport.script!([{:no_tool_call, "a"}, {:no_tool_call, "b"}, {:no_tool_call, "c"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :thinking}] = Enum.to_list(response.stream)
+      assert length(Transport.calls()) == 3
+      assert [:failed, :failed, :completed] = rows(caller) |> Enum.map(& &1.status)
+    end
+
+    test "a reply that finished as a tool call and carried it is returned as it is" do
+      Transport.script!([{:tools, [{"1", "test", %{}}, {"2", "read_file", %{"path" => "a"}}]}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :tool_call}, %{type: :tool_call}] = Enum.to_list(response.stream)
+      assert length(Transport.calls()) == 1
+      assert [%{status: :completed}] = rows(caller)
+    end
+
+    test "without a stall limit a reply that carried no tool call is returned, not asked again" do
+      use_transport([])
+      Transport.script!([{:no_tool_call, "a"}, {:text, "never asked"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :thinking}] = Enum.to_list(response.stream)
+      assert length(Transport.calls()) == 1
+      assert [%{status: :completed}] = rows(caller)
     end
 
     test "without a stall limit a reply that hit the output cap is returned, not asked again" do

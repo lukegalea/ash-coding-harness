@@ -60,6 +60,18 @@ defmodule Harness.AI.GuardedReqLLM do
   `truncated`) and asked again while attempts and lease are left; the last
   attempt's truncated reply goes to the caller as it always did.
 
+  The same is made for a reply the provider finished as a tool call
+  (`finish_reason: :tool_calls`) and did not carry: no `:tool_call` chunk in
+  the stream, so only reasoning or text or nothing. Handed on, the vendor
+  reads a turn with no tool call, spends its own empty-turn budget re-asking
+  it and fails the run at the cap. A bench draw lost a run that way with the
+  fix already in the tree: three such turns in a row, each finishing
+  `tool_calls`, the last reasoning "run the narrow test once more" and
+  emitting nothing else (the evaluator resolved the ticket from the tree).
+  The attempt is closed `:failed` with error `tool_calls_missing` and asked
+  again on the same terms as a truncated one; the last attempt's reply goes
+  to the caller as it always did.
+
   `transport:` names the module whose `stream_text/3` makes the request
   (default `ReqLLM`); it is the test seam.
 
@@ -178,19 +190,37 @@ defmodule Harness.AI.GuardedReqLLM do
 
         case drain(response, limit) do
           {:ok, chunks, content, estimate} ->
-            if not last? and retry_budget?(deadline) and truncated?(response) do
-              ReqLLM.StreamResponse.close(response)
-              fail_attempt(record, "truncated: finish_reason length", false)
+            cond do
+              not last? and retry_budget?(deadline) and truncated?(response) ->
+                ReqLLM.StreamResponse.close(response)
+                fail_attempt(record, "truncated: finish_reason length", false)
 
-              Logger.warning(
-                "Harness.AI.GuardedReqLLM: model reply hit the output cap (#{caller}, attempt #{n} " <>
-                  "of #{policy.attempts}); asking again"
-              )
+                Logger.warning(
+                  "Harness.AI.GuardedReqLLM: model reply hit the output cap (#{caller}, attempt #{n} " <>
+                    "of #{policy.attempts}); asking again"
+                )
 
-              attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
-            else
-              finalize_stream(record, content, limit && estimate)
-              {:ok, %{response | stream: chunks}}
+                attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
+
+              not last? and retry_budget?(deadline) and tool_call_missing?(response, chunks) ->
+                ReqLLM.StreamResponse.close(response)
+
+                fail_attempt(
+                  record,
+                  "tool_calls_missing: finish_reason tool_calls, no tool call in the stream",
+                  false
+                )
+
+                Logger.warning(
+                  "Harness.AI.GuardedReqLLM: provider finished with finish_reason tool_calls and " <>
+                    "no tool call (#{caller}, attempt #{n} of #{policy.attempts}); asking again"
+                )
+
+                attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
+
+              true ->
+                finalize_stream(record, content, limit && estimate)
+                {:ok, %{response | stream: chunks}}
             end
 
           {:capped, estimate} ->
@@ -243,6 +273,15 @@ defmodule Harness.AI.GuardedReqLLM do
   # (the ToolLoop's own await reports it).
   defp truncated?(response) do
     ReqLLM.StreamResponse.finish_reason(response) == :length
+  rescue
+    _error -> false
+  end
+
+  # The provider finished the reply as a tool call and delivered none. A fault in the stream, not the
+  # model's turn: handed on, the vendor reads an empty turn and pays for it from the run's repair budget.
+  defp tool_call_missing?(response, chunks) do
+    ReqLLM.StreamResponse.finish_reason(response) == :tool_calls and
+      not Enum.any?(chunks, &(&1.type == :tool_call))
   rescue
     _error -> false
   end
