@@ -1,0 +1,266 @@
+# Direction v2, the remainder: delegation, tool programs, durability
+
+Status: three read-only surveys of this tree (2026-12-15), each with the
+cheapest-first options and the questions only the owner can answer. Nothing
+here is built. The load-bearing absences were re-checked in the tree by hand
+(marked *verified*); the rest is the surveys' reading with its anchors, to be
+re-read when a lane starts.
+
+Recommended order: the durability items first (small, independent, each closes
+a named crash window), delegation's script-level shape next (it also produces
+the aggregation helper), tool programs last and census-first.
+
+## Delegation: a mission that fans out sub-missions
+
+### What exists
+
+- The vendor's mission is flat: `criteria` + `criteria_lock`, four envelope
+  meters, `write_scope`, approval over a digest (`vendor/ash_agent/lib/ash_agent/mission.ex`).
+  No parent/child mission, no `parent_run_id` on a run (*verified*; the only
+  run-level lineage is `correlation_id`/`traceparent`, neither accepted by
+  `:start`). `blocked_on` is `:tools | :human | :budget | :limit | :review`
+  (*verified*): no `:children`, and `needs_step` wakes a waiting run only on
+  `:tools`/`:human` with no open invocation.
+- Invocation lineage is the deepest parent/child the vendor has:
+  `parent_invocation_id`, `rerun_of_id`, process ids, and the RFC 8693 `act`
+  `delegation` map (*verified* `parent_invocation_id`); idempotency keys
+  include the parent.
+- Verdict aggregation exists and is host-agnostic:
+  `AshAgent.Mission.Verdict.fold/1` orders `not_met > insufficient > review >
+  met`, `attested` counting as `met` (*verified*).
+- The harness side is single-run throughout: `Harness.Mission.DoneCondition`
+  reads one run's workspace; a criteria subset is a different `criteria_lock`,
+  so a new mission and a new approval; the envelope is per run with no
+  roll-up; `Harness.Execution.Identity` gives runs only person principals; no
+  tool starts a run. The one launcher hole not to copy:
+  `Harness.Exemplar.Missions.start/3` bypasses `Harness.Execution.Runner` and
+  so injects no project memory.
+- Prior decisions to honour: `steering-while-busy.md` names fan-out as a
+  prerequisite for "which run a submission targets"; `parked-runs.md` (any new
+  waiting state must keep the post-commit wake and the sweep backstop);
+  `run-invariants.md` (`:parked`, `:terminal_open` asserted for every full
+  run, children included); `remote-execution-fencing.md` (`RunnerNode` is
+  tool-execution fan-out, not mission fan-out).
+
+### Options, cheapest first
+
+**A. Script-level fan-out; the run plane untouched.** A driver defines and
+approves N subset missions, starts N runs through `Runner.start` (one
+workspace each), polls to settled states, folds the child verdicts with
+`Verdict.fold/1` into a report. Zero vendor change; every child is
+self-waking; invariants hold per child. *Risk:* no durable parent (the driver
+is a process), no model-driven decomposition, no budget roll-up, lineage by
+convention (`mission_key` prefix, `origin`) because `correlation_id` is not a
+`start` argument.
+
+**B. A sub-mission as a governed tool; no vendor change.** A host action
+(`request_mission`: criteria subset, subject, envelope) with an effects
+declaration, so the parent model calls it like any tool and the vendor wraps
+it as an Invocation: digest, approval under the posture, lineage recorded.
+The executor starts the child and the invocation settles through
+`complete_external` when the child is final — the pattern
+`Harness.ToolCall.Actions.complete_invocation` already uses. The parent waits
+on `waiting:tools`, so `needs_step`, `Wake`, `WakeAfterCommit` and the
+parked-runs machinery all work as they are. *Two real problems:* the lease
+(`Harness.Execution.InvocationLease` derives minute-scale leases; a child
+mission runs for tens of minutes, so the tool needs its own bound or
+`:reconcile` declares it `outcome_unknown` mid-flight and re-attaches by
+lineage through `Target.lookup/4`), and approval (the effect must not approve
+a child goal as the owner: pre-declare the decomposition at parent-define
+time, or each child lands `awaiting_approval`). *Risk:* a parent parked on
+`outcome_unknown` if the lease and re-attach pair is wrong.
+
+**C. First-class child runs (vendor and host).** `parent_run_id`,
+`blocked_on: :children`, `needs_step` over child runs, a parent stage that
+folds child verdicts, envelope roll-up, cancel/deadline cascade, the
+`delegation` chain populated for children. The complete shape; the slowest,
+and new waiting states are where this codebase has been bitten before.
+
+Recommendation: A now (it yields the aggregation helper), B as the lane's
+target because it reuses governance, lineage and approval the vendor already
+models, C only if model-driven decomposition becomes a requirement.
+
+### Open questions
+
+1. Who approves a child mission — a decomposition approved once at
+   parent-define time, or each child waiting for a person?
+2. One workspace per child, or a shared tree? Two writers on one worktree are
+   unfenced (`workspace-lease.md`, unbuilt); one per child multiplies compile
+   cost and per-worktree databases.
+3. Does the parent's envelope bound the children's sum, or do children carry
+   their own with the parent only reporting?
+4. A child that ends `not_met`: repair in the child, respawn (no primitive
+   exists; `rerun_of_id` is invocation-only), or parent failure?
+5. Is model-driven fan-out a requirement? It decides A against B against C.
+6. Steering: which run does a client submission target once several run?
+7. Should exploratory children run `mode: :eval` / `:shadow` (no effect lands)
+   when they share the parent's tree?
+
+## Tool programs: named, parameterized compositions invoked as one unit
+
+### What exists
+
+- Greenfield: no tool program in tree or docs (*verified*: zero mentions).
+- Two precedents for the shape. `apply_edit` is one model-facing tool whose
+  pure resolver `Harness.Edit.Route.pick/1` picks a mechanism, journaled once
+  with `mechanism`/`normalized` and teaching errors, under the path ledger's
+  per-file lock — composition of *edit mechanisms*. The command catalog
+  (`Harness.Action.Catalog`: typed verbs, `kind: :observation | :effect`,
+  `lane`, `idempotent`; the decide chain `fetch → normalize → validate →
+  authorize → compose`, compose pure) composes *shell tokens into one
+  command* and writes an intent row per call.
+- One chokepoint for every tool: `Harness.ToolCall.Actions.dispatch/4`
+  (lease ceiling, workspace, `Executor.execute/3`, the full result journaled
+  and the model's view capped, the intent record, late completion).
+- Loop integration a program must hit: `Harness.Loop.ToolClasses` derives the
+  edit class from the effects `kind`, and every guard consumer reads that one
+  list (`AgentRuntime.guard_options`, `RerunProgress`,
+  `Memory.Checkpoint`, `Telemetry.Scorecard`) — a tool declared edit-class
+  joins them all; the vendor's guards count by class and have a documented
+  blind spot for a tool that writes files without being edit-class.
+  `ResultShape.failed?/2` reads the `{"ok": false}` envelope; result handles
+  resolve within the run only.
+- Governance the vendor enforces already: unique `invocation_key`
+  (`run:<run>:<step>:<call>`), `args_digest` over canonical JSON, per-action
+  `approval: :four_eyes` in the effects DSL (unused here under
+  `:small_team`), the claim/lease fence, `idempotent?` rows carrying the
+  invocation key as the outside idempotency key, and the `:turn` invariant
+  (at most one invocation per tool call of an assistant step).
+- Admission doctrine: every model-facing addition earned its default by a
+  pre-stated rule over a recorded draw (`2026-12-10-intent-plane.md`); the
+  corpora table lives beside the journals on the host that ran the draws.
+
+### Options, cheapest first
+
+**1. Programs as catalog verbs (shell-declarable members only).** Members are
+existing catalog verbs; `compose/2` expands them; `Harness.Action.Run`
+loops the kit-shell discipline over them in one call. No new tool or
+invocation shape; the whole decide chain already exists. *Risk:* members are
+shell-only, so the valuable members (edit → format → test through the facade
+and `kit_test`) are out of reach; the guards see one non-edit `run`, exactly
+their blind spot; one lease must cover the chain.
+
+**2. A first-class program tool (`tool :program, :kit_program`) over a pure
+registry.** Members are model-facing tool names with argument templates;
+`dispatch` expands and runs them through `Kit.execute/3` as `apply_edit` runs
+its mechanisms, threading fresh digests, under the ledger lock per edited
+file, one journal row per member under ONE invocation for the model's call,
+one intent row at a new decision point. The effects declaration derives from
+the members (`kind` = strongest member kind, `idempotent?` = conjunction).
+*Risk:* a derived declaration can drift from its members (it needs the
+`ToolClasses`-style pinning test); approval becomes per-program, so a program
+could smuggle an effect a lone call would be refused — per-member authorize
+at execution time is mandatory; member rows must not count as model calls
+(the ratio's denominator was pinned as "every tool call the model makes").
+
+**3. Census-first admission on top of 1 or 2.** Nothing hand-declared until a
+replay census over recorded journals shows repeated, parameterizable
+sequences with real support; then the catalog's rule (replay census → one
+confirming draw → rule-first verdict), flag-gated until earned. *Risk:* the
+census needs the journals, which live on the bench host — this host now holds
+the rep 16 journals, so the census is runnable here for the first time.
+
+Recommendation: 3 first (the census is now possible and costs no model
+calls), then 2 if the census shows support for sequences that include the
+edit facade, else 1.
+
+### Open questions
+
+1. Member calls on the ONE program invocation, or their own invocation rows
+   under `parent_invocation_id` (per-member approval is representable, but the
+   `:turn` invariant would need amending)?
+2. One journal row per program, or per member (attribution and handles against
+   `:tool_call_count` and the ratio's denominator)?
+3. Catalog verbs (shell-only) or a tool-level program (full surface), or 1
+   before 2?
+4. Hand-declared starter set, or strictly census-first?
+5. Is the catalog's rule (equal-or-better resolution, no cost axis worse than
+   +10%, at least one ticket improves) the pre-stated rule for a programs
+   draw, and does the default-ON flip require it?
+6. Digests inside a program: threaded forward always, or the sibling-rebase
+   rule extended to members?
+
+## Durability: what a crash can still lose
+
+### What exists
+
+- The run is rows and a trigger, not a process: one model call per step with
+  no transaction open, journaled as it arrives under the fence; budget held
+  under its own lock and released by the next lease of the same run after a
+  crash (`vendor/ash_agent/lib/ash_agent/run/budget.ex`).
+- Two clocks per tool call: the step lease (`Harness.Execution.StepLease`;
+  local 30 min, cloud 300 s) and the invocation lease derived from the tool's
+  own timeout (`Harness.Execution.InvocationLease`), the second because the
+  vendor's flat 300 s declared live 20-minute shell calls `outcome_unknown`.
+- The wake path: `Harness.Execution.WakeAfterCommit` (the post-commit wake
+  that defeated Oban's lost wake-up on multi-call turns) and
+  `Harness.Oban.SchedulerRescue` (scheduler jobs orphaned by a hard stop).
+  Lifeline and the Pruner are wired; `ToolCeilingTest` derives Lifeline's
+  3600 s window from the tools.
+- Park and resume: `:tools`, `:budget` (`extend`), `:limit`, `:review`
+  (`decide`); `Harness.Execution.DeadlineReaper` fails parked runs past
+  deadline through `reap_deadline` (`waiting → failed`, from any `blocked_on`
+  — *verified*); a call whose lease expired while in flight settles itself
+  through `complete_external`.
+- The chaos layer: five kill points (`after_model_chunk`,
+  `after_record_step_before_enqueue`, `mid_execute`,
+  `after_invocation_commit_before_wake`, `inside_scheduler_job`; *verified*),
+  each proving a successor BEAM reaches a terminal state alone; measured
+  recoveries 12.6 s, 28.7 s, 36.7 s; mutations of SchedulerRescue and Lifeline
+  proven red. `Harness.RunInvariants` is the oracle.
+- Replay classes: 20 read/search tools declare `idempotent?: true` (a crash
+  requeues them); 14 do not (edits, writes, shell, tests, `ash_reload`), so a
+  crash on those parks the invocation `outcome_unknown` for a person.
+- A third provider fault is now re-asked where it happens: a reply finished
+  `tool_calls` with no tool call in the stream (`GuardedReqLLM`), which before
+  spent the run's repair budget and failed a run whose work was done.
+
+### Uncovered windows
+
+1. No kill point in the approval apply, the resolution request, or
+   `complete_external`.
+2. A killed long *non-repeatable* tool (a `kit_test`): untested; `SlowToolTest`
+   covers a live long tool only.
+3. Mission mid-flight: envelope meters, done-condition, `decide`/review.
+4. A partially journaled turn (the kill is at the first chunk today).
+5. `DeadlineReaper` liveness: a host GenServer nothing monitors; a dead reaper
+   leaves parked runs unfailed past deadline with no invariant watching.
+6. Split brain (two live BEAMs on one run): the fence is the defence; nothing
+   drives it.
+7. Sweep latency as a standing cost (0–60 s per sweep-only recovery): only
+   `wake-census.sh` sees it.
+8. Not re-run for this checkout: mutations of the `:recover`/`:step` triggers,
+   the step lease and the fault hook; no recorded flake rate for the chaos
+   lane.
+
+### Options, cheapest first
+
+- (a) Grow `Harness.Faults` into windows 1, 3 and 4 — the driver, oracle and
+  child harness exist; each point is a hook and one test. Bound the growth:
+  each child is a BEAM.
+- (b) A reaper heartbeat (telemetry, or a cron-driven reap): makes window 5
+  visible.
+- (c) Re-audit the 14 undeclared tools for safe re-run classes (`run_tests`
+  and `kit_diagnostics` write build artefacts only): each true declaration
+  turns a person-park into an auto-requeue. `ash_reload` must stay undeclared.
+- (d) Keep the `:wake_gap` engine tests and the wake census after every draw as
+  the latency tripwire.
+- (e) The upstream asks, per the recorded precedent (propose there, build
+  nothing here until a person decides): per-call `lease_for`, and declared
+  per-target idempotency keys.
+- (f) A durable-workflow engine (the `ash_agent` issue is open): it would add
+  durable timers, child workflows, replay-drift detection and deploy pinning.
+  It solves none of the eight windows by itself, and duplicates what the
+  invocation row already gives. The decision is the vendored package's.
+
+Recommendation: (a), (b) and (c) now; (d) standing; (e) filed upstream as one
+bundle; (f) unchanged.
+
+### Open questions
+
+1. Should `reap_deadline` exempt a run parked on `:review`, so a person's slow
+   review does not fail it at the deadline?
+2. Are `run_tests` and `kit_diagnostics` safe to declare `idempotent?: true`?
+3. Should the kill-at-commit scenarios graduate from the gate-excluded `:chaos`
+   tag to a nightly lane, with a recorded flake rate first?
+4. One upstream bundle for the two asks, or separate issues?
