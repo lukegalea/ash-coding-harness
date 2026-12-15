@@ -65,7 +65,12 @@ defmodule Harness.Execution.NulToolCallTest do
 
     [row] = invocations(run)
     assert row.status == :rejected
-    assert row.error_code =~ "pattern contains a NUL character"
+    # The code is the fixed refusal code; the reason (which quotes the path) is the content
+    # beside it, since the vendor stopped building codes from what a model wrote (2026-12-13).
+    assert row.error_code == "invalid_arguments"
+    assert Enum.any?(row.rejection_details["errors"], fn details ->
+             details["message"] =~ "contains a NUL character"
+           end)
 
     # The row is stored with the NUL marked as visible text, so the refusal itself could be written.
     assert row.args["pattern"] == "lib/\\u0000*.ex"
@@ -101,7 +106,8 @@ defmodule Harness.Execution.NulToolCallTest do
 
     [row] = invocations(run)
     assert row.status == :rejected
-    assert row.error_code =~ "NUL"
+    assert row.error_code == "invalid_arguments"
+    assert Enum.any?(row.rejection_details["errors"], &(&1["message"] =~ "NUL"))
 
     assert {:ok, :completed} = step(run)
     assert %{status: :completed} = reload(run)
@@ -124,7 +130,8 @@ defmodule Harness.Execution.NulToolCallTest do
 
     [row] = invocations(run)
     assert row.status == :rejected
-    assert row.error_code =~ "NUL"
+    assert row.error_code == "invalid_arguments"
+    assert Enum.any?(row.rejection_details["errors"], &(&1["message"] =~ "NUL"))
 
     assert {:ok, :completed} = step(run)
     assert %{status: :completed} = reload(run)
