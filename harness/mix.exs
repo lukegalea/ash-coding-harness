@@ -101,14 +101,14 @@ defmodule Harness.MixProject do
       # `ash_agent.edit` JSON task is invoked through it. It also carries
       # the ash_ai adapter, so the vendor override applies to it too.
       {:ash_agent_tools, path: "../vendor/ash_agent_tools", override: true},
-      # The symbolic-induction kernel: a pure, zero-dependency sparse package of the
-      # ash_enterprise repository. One Space per harness IR lives under
-      # Harness.Induction.*; the kernel proposes and never decides. Pinned to
-      # upstream main's head (the kernel PR merged there); bump when upstream moves.
+      # The symbolic-induction kernel: a pure, zero-dependency package. One Space per
+      # harness IR lives under Harness.Induction.*; the kernel proposes and never
+      # decides. Upstream extracted it from ash_enterprise into its own repository
+      # and deleted the sparse path there, so this pins the standalone repository's
+      # head; bump when upstream moves.
       {:ash_induction,
-       git: "https://github.com/lukegalea/ash_enterprise.git",
-       sparse: "ash_induction",
-       ref: "58dcee1f747d797c4b170be7b398f46a0093c5ef"},
+       git: "https://github.com/lukegalea/ash_induction.git",
+       ref: "badf5ce2ab7ad2859540cd9a3565de444ff45f12"},
       # The two vendors disagree on ash_state_machine (ash_agent: `~> 0.2`,
       # ash_agent_tools: `~> 0.2.13`); the intersection is what we pin here
       # with the override that unifies them.
