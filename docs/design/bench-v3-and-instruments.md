@@ -65,9 +65,18 @@ fixtures of `h7` to `h14` apply to this tree, the hide check passes with them,
 and `FixturesApplyTest` guards `h1` to `h14`.
 
 **Not re-run here.** The near-misses of `h7` to `h14` (the private line ran
-them; the patches were not kept). Any model draw: the tier rows in `tiers.tsv`
-for these tickets are readings recorded on the private line, one weak-model draw
-and one strong-model draw each, and say so.
+them; the patches were not kept). The weak-model tier column: one draw,
+recorded on the private line.
+
+**Re-run here since.** DeepSeek on all 14 (rep 16, 2026-12-15, the `harness`
+arm): 12/14 resolved. The misses are `f12` (still hard, 0/2) and `h13`, which
+flips its tier to `discriminating`: its fix passed the run's own check with a
+clean contamination scan, and the evaluator's suite step failed in
+`test/lint/suite_hygiene_test.exs` — a miss class the run's done-condition does
+not cover, which is the evaluator earning its keep. Four runs edited a test
+file their fixture had added (`h8`, `h9`, `h10`, `h12`); the advisory flag
+recorded it, and their resolutions stand because the evaluator re-runs the
+suite as the run left it and the check scripts are hidden from the agent.
 
 **Defects the proof found** (each fixed or recorded):
 
