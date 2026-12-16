@@ -274,6 +274,13 @@ bundle; (f) unchanged.
    children or a build lock exists. Everything else repeats state a later
    call cannot regenerate (re-inserted symbols, second commits,
    `git clean -f` deletions, daemon purge windows).
-3. Should the kill-at-commit scenarios graduate from the gate-excluded `:chaos`
-   tag to a nightly lane, with a recorded flake rate first?
+3. ~~Should the kill-at-commit scenarios graduate from the gate-excluded
+   `:chaos` tag to a nightly lane, with a recorded flake rate first?~~
+   **Decided 2026-12-15: yes** — `.github/workflows/chaos.yml` runs
+   `scripts/chaos.sh --repeat 3` nightly against Postgres and keeps each
+   night's log as an artifact with the flake rate in the run summary. The
+   gate stays per-PR; the lane's own history is the flake record. (First
+   evidence of the flakiness the lane will quantify: 2026-12-15, the
+   kill-at-commit suite ran 11/12 then 12/12 on the same tree, the one
+   failure leaving no failure detail in the captured log.)
 4. One upstream bundle for the two asks, or separate issues?
