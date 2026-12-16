@@ -64,8 +64,16 @@ defmodule Harness.Mission.PathScopeTest do
       end
 
       # The control: the same edit inside the scope is made, however the path is written.
-      for {path, from, to} <- [{"harness/lib/a.ex", "1", "2"}, {"./harness/lib/../lib/a.ex", "2", "3"}] do
-        args = digest(%{"path" => path, "old_text" => "x, do: #{from}", "new_text" => "x, do: #{to}"}, ctx)
+      for {path, from, to} <- [
+            {"harness/lib/a.ex", "1", "2"},
+            {"./harness/lib/../lib/a.ex", "2", "3"}
+          ] do
+        args =
+          digest(
+            %{"path" => path, "old_text" => "x, do: #{from}", "new_text" => "x, do: #{to}"},
+            ctx
+          )
+
         assert %{"ok" => true} = call(ctx, "apply_edit", args)
         assert File.read!(Path.join(ctx.root, "harness/lib/a.ex")) =~ "do: #{to}"
       end

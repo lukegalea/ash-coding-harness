@@ -84,9 +84,10 @@ defmodule Harness.Action.RunTest do
     assert is_integer(payload[:exit_status])
   end
 
-  test "fs.rm deletes a named file inside the scope and refuses a tree or an out-of-scope path", %{
-    root: root
-  } do
+  test "fs.rm deletes a named file inside the scope and refuses a tree or an out-of-scope path",
+       %{
+         root: root
+       } do
     scope = ["harness/**"]
 
     {:error, {:run_contract, message}} =
@@ -154,7 +155,9 @@ defmodule Harness.Action.RunTest do
   test "the mission write scope still gates the aliased verbs' effect siblings", %{root: root} do
     # fs.rm declares no alias: `path` is refused, never read as `paths` and scope-checked
     {:error, {:run_contract, message}} =
-      Run.run(root, %{"verb" => "fs.rm", "params" => %{"path" => "notes/scratch.txt"}}, scope: ["notes/**"])
+      Run.run(root, %{"verb" => "fs.rm", "params" => %{"path" => "notes/scratch.txt"}},
+        scope: ["notes/**"]
+      )
 
     assert message =~ ~s(fs.rm takes no "path")
     assert File.exists?(Path.join(root, "notes/scratch.txt"))

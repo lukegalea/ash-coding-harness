@@ -75,7 +75,8 @@ defmodule Harness.Edit.Facade do
       true ->
         with {:ok, 0, dry} <- task(harness_dir, [op, name_path], body, anchor: args),
              :ok <- dry_clean?(dry),
-             :ok <- in_scope(workspace_path, harness_dir, dry["file"], fetch(args, "__write_scope")),
+             :ok <-
+               in_scope(workspace_path, harness_dir, dry["file"], fetch(args, "__write_scope")),
              {:ok, 0, applied} <-
                task(harness_dir, [op, name_path], body,
                  write: true,

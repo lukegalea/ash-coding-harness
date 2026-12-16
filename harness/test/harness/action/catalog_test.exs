@@ -295,7 +295,9 @@ defmodule Harness.Action.CatalogTest do
   test "running a test changes no file, so no scope limits it" do
     {:ok, decl} = Catalog.fetch("mix.test")
     {:ok, clean} = Catalog.validate(decl, %{"target" => "test/a_test.exs"})
-    for scope <- [nil, [], ["harness/lib/**"]], do: assert(:ok = Catalog.authorize(decl, clean, scope))
+
+    for scope <- [nil, [], ["harness/lib/**"]],
+        do: assert(:ok = Catalog.authorize(decl, clean, scope))
   end
 
   # -- the pure composer -------------------------------------------------------
