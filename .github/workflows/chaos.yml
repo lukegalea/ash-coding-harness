@@ -59,7 +59,12 @@ jobs:
           mix ecto.migrate
 
       - name: The chaos suite, three runs
+        # `set -o pipefail`: the script exits non-zero when any of the three runs failed
+        # ("a red nightly is a finding"); without it the pipeline's status is `tee`'s.
+        # The first nightly ran green through exactly this hole with flake_rate=2/3.
+        shell: bash
         run: |
+          set -o pipefail
           scripts/chaos.sh --repeat 3 2>&1 | tee "$RUNNER_TEMP/chaos.log"
           {
             echo "## Chaos (nightly)"

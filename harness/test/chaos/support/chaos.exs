@@ -442,7 +442,15 @@ defmodule Harness.Chaos.Scenario do
   # invocation under the vendor's 300 s `lease_for` default; `kill_and_recover/2` time-travels it,
   # so the bound here is the sweeps' alone. The step lease note fixed the step lease only.)
 
-  def recovery_bound_ms(point) do
+  def recovery_bound_ms(:after_tool_result_before_settlement) do
+    # This recovery waits on the reconciler's own decision for a non-repeatable tool, on top
+    # of the sweeps, and CI runners sit exactly at the generic bound: the first nightly
+    # (2026-12-16) measured one recovery at 207 s and two timeouts at the 224 s bound on the
+    # same tree. Double it for this point.
+    2 * recovery_bound_ms(:generic)
+  end
+
+  def recovery_bound_ms(_point) do
     t = Node.timings()
     t.lease_ms + 3 * 60_000 + 2 * t.peer_interval + 30_000
   end
