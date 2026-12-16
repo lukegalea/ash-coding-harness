@@ -1,0 +1,80 @@
+name: chaos
+
+# The chaos suite nightly (docs/design/test-suite/chaos.md, durability question 3, decided
+# 2026-12-15): the kill-at-commit scenarios ran gate-excluded with no recorded flake rate;
+# here they run on a schedule, the script's own `--repeat` gives the rate, and every night's
+# log is an artifact. A red nightly is a finding, not noise: `scripts/chaos.sh` never retries
+# a failed run. Runs on the default branch only (schedule and manual dispatch); the gate
+# stays the per-PR check.
+
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      MIX_ENV: test
+      PGPORT: "5432"
+      HARNESS_DB_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: "28"
+          elixir-version: "1.20"
+
+      - name: Vendored extensions at their pins
+        run: bin/setup-vendors.sh
+
+      - name: Dependencies
+        working-directory: harness
+        run: mix deps.get
+
+      - name: Database
+        working-directory: harness
+        run: |
+          mix ecto.create
+          mix ecto.migrate
+
+      - name: The chaos suite, three runs
+        run: |
+          scripts/chaos.sh --repeat 3 2>&1 | tee "$RUNNER_TEMP/chaos.log"
+          {
+            echo "## Chaos (nightly)"
+            echo
+            echo '```'
+            grep '^CHAOS_RESULT' "$RUNNER_TEMP/chaos.log" | tail -1
+            grep '^CHAOS point=' "$RUNNER_TEMP/chaos.log" | tail -30
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The night's log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-${{ github.run_id }}
+          path: ${{ runner.temp }}/chaos.log
+          retention-days: 180
+          if-no-files-found: error
