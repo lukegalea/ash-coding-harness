@@ -6,9 +6,9 @@ defmodule Harness.ToolCall.ReplayClassTest do
 
   @safe ~w(ash_describe ash_search ash_context ash_validate ash_can ash_forbidden ash_rules ash_transitions
            ash_processes ash_process_instance ash_decisions ash_daemon_status read_file list_files memory_search
-           kit_read kit_grep kit_glob handle_peek handle_grep)a
+           kit_read kit_grep kit_glob kit_write handle_peek handle_grep)a
 
-  @unsafe ~w(ash_reload run_tests ash_edit kit_edit kit_apply_edit kit_write kit_shell kit_run kit_test kit_diagnostics kit_edit_symbol
+  @unsafe ~w(ash_reload run_tests ash_edit kit_edit kit_apply_edit kit_shell kit_run kit_test kit_diagnostics kit_edit_symbol
              kit_edit_section kit_edit_json kit_rewrite)a
 
   test "every declared tool is classified" do

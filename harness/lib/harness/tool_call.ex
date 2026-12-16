@@ -613,8 +613,13 @@ defmodule Harness.ToolCall do
   # repeats nothing, so after a crash or an expired lease the vendor requeues
   # the call (`AshAgent.Invocation.Reconciler`) instead of marking it
   # `outcome_unknown` and parking the run for a person who is not there.
-  # Edits, writes, shell and tests leave it undeclared — the cautious
-  # reading; a person settles those.
+  # Edits, shell and tests leave it undeclared — the cautious reading; a
+  # person settles those. The exception is `kit_write`: a whole-file write is
+  # refused or converging on a re-run (an existing file is overwritten only
+  # against a matching digest; a fresh create whose first attempt landed is
+  # refused `exists_read_first`), written through temp-file + rename, so a
+  # crash during one requeues instead of parking a person
+  # (docs/design/direction-v2-remainder.md, durability question 2).
   effects do
     action(:ash_describe, kind: :read, idempotent?: true, open_world?: true)
     action(:ash_search, kind: :read, idempotent?: true, open_world?: true)
@@ -639,7 +644,7 @@ defmodule Harness.ToolCall do
     action(:kit_glob, kind: :search, idempotent?: true, open_world?: true)
     action(:kit_edit, kind: :edit, destructive?: false, open_world?: true)
     action(:kit_apply_edit, kind: :edit, destructive?: false, open_world?: true)
-    action(:kit_write, kind: :edit, destructive?: false, open_world?: true)
+    action(:kit_write, kind: :edit, destructive?: false, idempotent?: true, open_world?: true)
     action(:kit_shell, kind: :execute, read_only?: false, open_world?: true)
     # The catalog's declaration carries the effect class per verb;
     # the tool executes shell-shaped commands, so it rides kit_shell's lane.

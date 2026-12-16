@@ -261,7 +261,19 @@ bundle; (f) unchanged.
 1. ~~Should `reap_deadline` exempt a run parked on `:review`?~~ **Decided
    2026-12-15: yes** — landed (the reaper skips `waiting:review`; a person's
    slow review does not fail the run at the deadline).
-2. Are `run_tests` and `kit_diagnostics` safe to declare `idempotent?: true`?
+2. ~~Are `run_tests` and `kit_diagnostics` safe to declare `idempotent?: true`?~~
+   **Decided 2026-12-15 by audit: `kit_write` declared; everything else stays
+   undeclared.** The audit (all 14, implementation-read) found exactly one
+   re-runnable tool: `kit_write` is refused or converging on a same-args
+   re-run — an existing file is overwritten only against a matching digest,
+   a fresh create whose first attempt landed is refused `exists_read_first`,
+   and the write is temp-file + rename. `kit_diagnostics` is the nearest
+   miss: its own effect is `_build` alone, but a crash mid-call orphans the
+   first compile for up to 15 minutes and the requeued second compile can
+   poison the build cache — hold it until the executor reaps orphaned shell
+   children or a build lock exists. Everything else repeats state a later
+   call cannot regenerate (re-inserted symbols, second commits,
+   `git clean -f` deletions, daemon purge windows).
 3. Should the kill-at-commit scenarios graduate from the gate-excluded `:chaos`
    tag to a nightly lane, with a recorded flake rate first?
 4. One upstream bundle for the two asks, or separate issues?
