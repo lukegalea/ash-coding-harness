@@ -231,7 +231,7 @@ defmodule Harness.Mission.PathScopeTest do
       %{
         key: key,
         instructions: "SYNTHETIC",
-        model_profile: "splash-27b",
+        model_profile: "default",
         toolset: [],
         limits: %{
           max_steps: 20,
