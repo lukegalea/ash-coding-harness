@@ -82,19 +82,26 @@ models, C only if model-driven decomposition becomes a requirement.
 
 ### Open questions
 
-1. Who approves a child mission — a decomposition approved once at
-   parent-define time, or each child waiting for a person?
-2. One workspace per child, or a shared tree? Two writers on one worktree are
-   unfenced (`workspace-lease.md`, unbuilt); one per child multiplies compile
-   cost and per-worktree databases.
-3. Does the parent's envelope bound the children's sum, or do children carry
-   their own with the parent only reporting?
-4. A child that ends `not_met`: repair in the child, respawn (no primitive
-   exists; `rerun_of_id` is invocation-only), or parent failure?
-5. Is model-driven fan-out a requirement? It decides A against B against C.
-6. Steering: which run does a client submission target once several run?
-7. Should exploratory children run `mode: :eval` / `:shadow` (no effect lands)
-   when they share the parent's tree?
+**All seven decided 2026-12-15 — the owner adopted the recommendations as written** (the
+table presented in session; wording below kept for the record):
+
+1. ~~Who approves a child mission?~~ **Pre-approved decomposition at parent-define
+   time**; a child's write scope is the parent's unchanged, so it can never exceed the
+   approval. Landed: `Harness.Mission.Delegation.fanout/4`.
+2. ~~One workspace per child, or shared?~~ **One per child** (the caller supplies each
+   child's subject); shared only once the writer lease exists.
+3. ~~Envelope?~~ **The parent bounds the sum by construction**: the children's meters are
+   a partition of the parent's (quotient each, remainder to the first child); the wall
+   deadline is the parent's, children concurrent inside it.
+4. ~~Repair semantics?~~ **Repair in the child** (the done-condition's loop), then one
+   bounded respawn, then parent failure — the respawn ladder is the driver's policy,
+   not `Delegation`'s.
+5. ~~Model-driven fan-out a requirement?~~ **No.** A now (landed), B as the target, C
+   deferred.
+6. ~~Steering interaction?~~ **Deferred**: fan-out stays person-less; submissions target
+   the parent run.
+7. ~~Sandboxing?~~ **Only model-initiated children, later** (`eval` first, graduate by
+   evidence); approved decompositions run normal mode in their own workspaces.
 
 ## Tool programs: named, parameterized compositions invoked as one unit
 
@@ -166,19 +173,29 @@ edit facade, else 1.
 
 ### Open questions
 
+**All six decided 2026-12-15 — the owner adopted the recommendations as written** (wording
+kept for the record):
+
 1. Member calls on the ONE program invocation, or their own invocation rows
-   under `parent_invocation_id` (per-member approval is representable, but the
-   `:turn` invariant would need amending)?
-2. One journal row per program, or per member (attribution and handles against
-   `:tool_call_count` and the ratio's denominator)?
+   under `parent_invocation_id`? — **One invocation per program call** (the
+   `:turn` invariant stands); members are journal entries, not governed calls.
+2. One journal row per program, or per member? — **One per program**, member
+   results step-tagged inside the payload; `tool_call_count` and the ratio's
+   denominator keep counting model-facing calls only.
 3. Catalog verbs (shell-only) or a tool-level program (full surface), or 1
-   before 2?
-4. Hand-declared starter set, or strictly census-first?
-5. Is the catalog's rule (equal-or-better resolution, no cost axis worse than
-   +10%, at least one ticket improves) the pre-stated rule for a programs
-   draw, and does the default-ON flip require it?
-6. Digests inside a program: threaded forward always, or the sibling-rebase
-   rule extended to members?
+   before 2? — **The census decides**: catalog verbs if the frequent sequences
+   are shell-shaped, a tool-level program (`tool :program, :kit_program`) if
+   they include the edit facade.
+4. Hand-declared starter set, or strictly census-first? — **Strictly
+   census-first**; the rep 16 journals on this host make it runnable at zero
+   model cost.
+5. The evidence bar, and does the default-ON flip require it? — **The catalog's
+   rule, stated before the draw** (equal-or-better resolution, no cost axis
+   worse than +10%, at least one ticket improves), and the same rule gates the
+   flip.
+6. Digests inside a program? — **Threaded forward; stale declaration digests
+   refused**: a digest from before the program's own earlier member ran is
+   stale by construction; Rebase stays cross-call.
 
 ## Durability: what a crash can still lose
 
