@@ -28,15 +28,34 @@ defmodule Harness.Mission.Missions do
   @spec define_and_approve(String.t(), keyword()) ::
           {:ok, Ash.Resource.record()} | {:error, term()}
   def define_and_approve(key, opts \\ []) do
+    with {:ok, item} <- Catalogue.item(key) do
+      define_and_approve_item(item, opts)
+    end
+  end
+
+  @doc """
+  The same, over an item map instead of a catalogue key — the shape
+  `Harness.Mission.Delegation.child_item/3` builds for a criteria subset of a
+  parent item, so a child mission is one of these with its own lock.
+  """
+  @spec define_and_approve_item(map(), keyword()) ::
+          {:ok, Ash.Resource.record()} | {:error, term()}
+  def define_and_approve_item(item, opts \\ []) do
     actor = Keyword.get(opts, :actor, Identity.owner_actor())
     agent = Keyword.get(opts, :agent, "coder")
 
-    with {:ok, item} <- Catalogue.item(key),
-         {:ok, version} <- published_version(agent),
-         {:ok, mission} <- define(item, agent, version, opts, actor) do
-      mission
-      |> Ash.Changeset.for_update(:approve, %{digest: Approval.digest(mission)}, actor: actor)
-      |> Ash.update()
+    with {:ok, version} <- published_version(agent) do
+      item
+      |> define(agent, version, opts, actor)
+      |> case do
+        {:ok, mission} ->
+          mission
+          |> Ash.Changeset.for_update(:approve, %{digest: Approval.digest(mission)}, actor: actor)
+          |> Ash.update()
+
+        other ->
+          other
+      end
     end
   end
 
