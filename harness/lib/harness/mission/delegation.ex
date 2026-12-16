@@ -1,0 +1,197 @@
+defmodule Harness.Mission.Delegation do
+  @moduledoc """
+  Script-level fan-out over child missions (Direction v2, delegation option A, decided
+  2026-12-15; `docs/design/direction-v2-remainder.md`).
+
+  One catalogue item's criteria split into subsets; one child mission per subset, defined
+  and approved when the fan-out is asked for — the decomposition is what the owner
+  approves (decision 1), and a child's write scope is the parent's unchanged, so a child
+  can never exceed what the parent was approved for. One run per child, each on its own
+  workspace: the caller supplies each child's subject (decision 2). The children's
+  envelope meters are a partition of the parent's (decision 3): tokens and tool calls
+  divide across the children, remainder to the first, so the parent bounds the sum by
+  construction; the wall deadline is the parent's, children running concurrently inside
+  it. A child that ends `not_met` repairs inside itself — the done-condition's repair
+  loop — and re-spawning is the driver's policy, not this module's (decision 4).
+
+  The vendor's mission model has no parent link: the fan-out is a convention of the
+  children (`goal_item` names the parent item), which is exactly what option A is. A
+  driver that dies between any two steps loses nothing a re-run cannot read back from
+  the rows; `await/2` and `verdict/1` are the settle-and-fold half, over
+  `Harness.Mission.Fanout.aggregate/1`.
+  """
+
+  require Ash.Query
+
+  alias AshAcceptance.AgentRun.Criterion
+  alias Harness.Execution.Runner
+  alias Harness.Mission.{Catalogue, Fanout, Missions}
+
+  @default_poll_ms 2_000
+  @default_timeout_ms 3_600_000
+
+  @additive_meters [:max_prompt_tokens, :max_tool_calls]
+
+  @doc """
+  The child item for one group of a parent item's criteria: the parent's goal, prompt,
+  checks and write scope; `criteria` filtered to `criteria_ids` (parent order kept,
+  unknown ids refused) with a fresh lock over just those entries; the additive meters
+  split across `n_groups`, `index` (0-based) taking the division's remainder. Pure —
+  `Catalogue.item/1` is the caller's when it has a key.
+  """
+  @spec child_item(map(), [String.t()], pos_integer(), non_neg_integer()) ::
+          {:ok, map()} | {:error, term()}
+  def child_item(parent, criteria_ids, n_groups, index \\ 0)
+      when is_map(parent) and is_list(criteria_ids) and is_integer(n_groups) and n_groups >= 1 and
+             is_integer(index) and index >= 0 and index < n_groups do
+    by_id = Map.new(parent.criteria, &{Criterion.normalize(&1)["id"], Criterion.normalize(&1)})
+    known = MapSet.new(Map.keys(by_id))
+
+    case Enum.reject(criteria_ids, &(&1 in known)) do
+      [] ->
+        criteria = Enum.map(criteria_ids, &Map.fetch!(by_id, &1))
+
+        {:ok,
+         parent
+         |> Map.merge(split_meters(parent, n_groups, index))
+         |> Map.put(:criteria, criteria)
+         |> Map.put(:criteria_lock, Catalogue.criteria_lock(criteria))}
+
+      unknown ->
+        {:error, {:unknown_criteria, Enum.sort(unknown)}}
+    end
+  end
+
+  @doc """
+  Define, approve and start one child per group. `groups` maps a child key to its
+  criteria ids; `subjects` maps the same keys to the run attrs each child starts with
+  (`subject_type`/`subject_id`, one workspace per child; `:input` overrides the parent
+  item's prompt). Options: `:agent` and `:actor` as `Missions.define_and_approve/2`,
+  plus any mission attribute override (they pass through to every child).
+  """
+  @spec fanout(String.t(), %{String.t() => [String.t()]}, %{String.t() => map()}, keyword()) ::
+          {:ok, %{String.t() => %{mission: Ash.Resource.record(), run: Ash.Resource.record()}}}
+          | {:error, term()}
+  def fanout(parent_key, groups, subjects, opts \\ []) when map_size(groups) >= 1 do
+    n = map_size(groups)
+
+    with {:ok, parent} <- Catalogue.item(parent_key),
+         {:ok, items} <- child_items(parent, groups, n),
+         {:ok, missions} <- define_approved(items, opts) do
+      start_children(missions, subjects, opts)
+    end
+  end
+
+  @doc """
+  Poll every child's run until `Harness.Mission.Fanout.settled?/1` holds for all of them
+  (or `:timeout_ms` passes, whichever first) and return the settled children for
+  `verdict/1`. The reader is injectable so tests drive it without a database.
+  """
+  @spec await(%{String.t() => map()}, keyword()) :: %{String.t() => map()}
+  def await(children, opts \\ []) do
+    reader = Keyword.get(opts, :reader, &default_reader/1)
+    poll_ms = Keyword.get(opts, :poll_ms, @default_poll_ms)
+
+    deadline =
+      System.monotonic_time(:millisecond) +
+        Keyword.get(opts, :timeout_ms, @default_timeout_ms)
+
+    children
+    |> Enum.map(fn {key, child} -> {key, refresh(child, reader)} end)
+    |> do_await(reader, poll_ms, deadline)
+  end
+
+  @doc "The parent's verdict over the settled children: `Harness.Mission.Fanout.aggregate/1`."
+  @spec verdict(%{String.t() => map()}) :: %{String.t() => term()}
+  def verdict(children) do
+    rows =
+      Enum.map(children, fn {key, child} ->
+        run = Map.get(child, :run)
+        %{key: key, status: run && Map.get(run, :status), verdict: run && Map.get(run, :verdict)}
+      end)
+
+    Fanout.aggregate(rows)
+  end
+
+  defp child_items(parent, groups, n) do
+    groups
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, %{}}, fn {{key, ids}, index}, {:ok, acc} ->
+      case child_item(parent, ids, n, index) do
+        {:ok, item} -> {:cont, {:ok, Map.put(acc, key, item)}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp define_approved(items, opts) do
+    Enum.reduce_while(items, {:ok, %{}}, fn {key, item}, {:ok, acc} ->
+      case Missions.define_and_approve_item(item, opts) do
+        {:ok, mission} -> {:cont, {:ok, Map.put(acc, key, mission)}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp start_children(missions, subjects, opts) do
+    Enum.reduce_while(missions, {:ok, %{}}, fn {key, mission}, {:ok, acc} ->
+      # The child mission's goal_item names the parent item, so Missions.start's default
+      # input is the parent item's prompt; a subject's `:input` overrides it.
+      attrs = Map.get(subjects, key, %{})
+
+      case Missions.start(mission, attrs, opts) do
+        {:ok, run} -> {:cont, {:ok, Map.put(acc, key, %{mission: mission, run: run})}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp refresh(%{run: %{id: id}} = child, reader), do: %{child | run: reader.(id)}
+  defp refresh(child, _reader), do: child
+
+  defp do_await(children, reader, poll_ms, deadline) do
+    all_settled? =
+      Enum.all?(children, fn {_key, child} ->
+        run = Map.get(child, :run)
+        is_map(run) and Fanout.settled?(Map.get(run, :status))
+      end)
+
+    cond do
+      all_settled? ->
+        Map.new(children)
+
+      System.monotonic_time(:millisecond) > deadline ->
+        Map.new(children)
+
+      true ->
+        Process.sleep(poll_ms)
+
+        children
+        |> Enum.map(fn {key, child} -> {key, refresh(child, reader)} end)
+        |> do_await(reader, poll_ms, deadline)
+    end
+  end
+
+  defp default_reader(id) do
+    Runner
+    |> Ash.Query.filter(id == ^id)
+    |> Ash.read_one(authorize?: false)
+    |> case do
+      {:ok, run} -> run
+      _ -> nil
+    end
+  end
+
+  defp split_meters(parent, n_groups, index) do
+    # Only meters the parent actually sets are partitioned; an unset one stays unset
+    # (a nil entry here would reintroduce the key with a nil value).
+    for meter <- @additive_meters,
+        value = Map.get(parent, meter),
+        is_integer(value) and value >= 0,
+        into: %{} do
+      # The partition sums to the parent's meter: every child takes the quotient,
+      # index 0 takes the remainder.
+      {meter, div(value, n_groups) + if(index == 0, do: rem(value, n_groups), else: 0)}
+    end
+  end
+end
