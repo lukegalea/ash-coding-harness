@@ -105,6 +105,9 @@ defmodule Harness.Faults do
   defp events(:after_invocation_commit_before_wake),
     do: [{[:harness, :fault, :after_invocation_commit_before_wake], :point}]
 
+  defp events(:after_tool_result_before_settlement),
+    do: [{[:harness, :fault, :after_tool_result_before_settlement], :point}]
+
   defp events(:mid_execute), do: [{[:ash_agent, :invocation, :execute, :start], :span}]
 
   defp events(:inside_scheduler_job), do: [{[:oban, :job, :start], :job}]
