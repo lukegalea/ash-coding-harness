@@ -201,7 +201,7 @@ defmodule Harness.Memory.Checkpoint do
     value =
       mission.spec
       |> case do
-        map when is_map(map) -> map[key] || map[String.to_atom(key)]
+        map when is_map(map) -> map[key]
         _ -> nil
       end
 

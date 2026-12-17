@@ -27,20 +27,19 @@ table = Evidence.read(path)
 raw_rows =
   File.stream!(path)
   |> Enum.flat_map(fn line ->
-    case Jason.decode(line) do
-      {:ok, %{"clauses" => clauses, "case" => case, "outcome" => outcome} = row} ->
-        [
-          {Enum.map(clauses, &String.to_atom/1), case, String.to_atom(outcome),
-           %{
-             stamp: Map.get(row, "stamp", ""),
-             stage: Map.get(row, "stage"),
-             citation: Map.get(row, "citation"),
-             repairs: Map.get(row, "repairs")
-           }}
-        ]
-
-      _other ->
-        []
+    with {:ok, row} <- Jason.decode(line),
+         {:ok, clauses, case, outcome} <- Evidence.parse(row) do
+      [
+        {clauses, case, outcome,
+         %{
+           stamp: Map.get(row, "stamp", ""),
+           stage: Map.get(row, "stage"),
+           citation: Map.get(row, "citation"),
+           repairs: Map.get(row, "repairs")
+         }}
+      ]
+    else
+      _unreadable -> []
     end
   end)
 

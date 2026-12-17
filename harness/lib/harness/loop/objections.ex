@@ -249,13 +249,8 @@ defmodule Harness.Loop.Objections do
 
   defp marker_candidates(input) do
     Enum.flat_map(
-      ["pattern", "query", "path", "paths", "grep_keywords"],
-      fn key ->
-        input
-        |> Map.get(String.to_atom(key))
-        |> then(&(&1 || Map.get(input, key)))
-        |> candidate_strings()
-      end
+      [:pattern, :query, :path, :paths, :grep_keywords],
+      fn key -> candidate_strings(input[key] || input[Atom.to_string(key)]) end
     )
   end
 
