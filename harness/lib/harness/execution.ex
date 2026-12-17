@@ -83,6 +83,8 @@ defmodule Harness.Execution do
 
     mission do
       execution_identity(Harness.Execution.Identity)
+      # Holds every file tool to the approved mission's `"paths"`.
+      path_enforcer(Harness.Mission.PathScope)
     end
   end
 

@@ -9,10 +9,22 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `c883537b1ff1d9c48536948243147175409c3d31` | `main` (2026-12-14 fix: a turn is counted in the write that journals it and an outside call's lease is renewed while its worker lives; carries #66-#72 — run facets, pause/resume, bounded delegation, fixed refusal codes, run reading) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `ce7f70c41ebc6bbd0d3ee659590a1f6f92a43d95` | `main` (head after #82, 2026-12-17: a run is held to its mission's approval and write scope at every call; one account per mission; a mission with paths names its `path_enforcer`; call usage recorded whatever became of the run; a renewed lease is never taken over; `AshAgent.Program` allows only what it is given; agent labels; criterion reviews) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `c4bcf6b2bb8163e59721209cfe493d7f189974ac` | `master` (head after #58 merged, 2026-12-11: `mix ash_agent.adr`, derived ADR status and `--affected` in the domain map) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `c16ec57` | `main` (head after #66; carries #65, the four-way split discipline — Gate 0 upstream extraction, 2026-12-10) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `ca4196ce6b1b8beafd2c81d5691d72b2bac5b4c4` | `main` (head after #31 evidence atoms, 2026-12-08 released main) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+2026-12-17: ash_agent `c883537` → `ce7f70c` — the package now holds a run to what its mission's
+approval names, at every call: a live run may call only the targets in `write_scope["actions"]`
+(and reads answered inside the tool loop), retiring or revising a mission stops its runs at their
+next call, and a run keeps the digest of the approval it started under (`approval_digest`, a new
+column). A mission's envelope is one account its runs share (`runs_started`, a new column); each
+bench and delegation run already defines its own mission. A scope with `"paths"` is refused unless
+the mission resource names a `path_enforcer`: the harness names `Harness.Mission.PathScope`, which
+every file tool already consults. A mission defined from an item that names no actions is approved
+for its agent version's own tool targets, so a coding run can still call its kit; the exemplar names
+its three writes as before. The agent version gains `label` (a new column). What a model call used is
+recorded whatever became of its run, and a worker that renews its lease is never taken over.
 
 2026-12-15: ash_agent `30e9862` → `c883537` — the vendored stepper used to count a turn
 (`step_count`, `tool_call_count`) in a write after the one that journaled it, so a BEAM stopped
