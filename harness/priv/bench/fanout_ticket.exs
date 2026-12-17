@@ -78,7 +78,8 @@ subjects =
   Harness.Mission.Delegation.fanout(parent_key, groups, subjects, agent: "coder", actor: owner)
 
 IO.puts(
-  "FANOUT started " <> Enum.map_join(children, " ", fn {key, child} -> "#{key}=#{child.run.id}" end)
+  "FANOUT started " <>
+    Enum.map_join(children, " ", fn {key, child} -> "#{key}=#{child.run.id}" end)
 )
 
 settled =
