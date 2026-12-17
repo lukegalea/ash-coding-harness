@@ -42,7 +42,7 @@ defmodule Harness.Mission.MissionsScopeTest do
           instructions: "SYNTHETIC: answer the question.",
           model_profile: "default",
           toolset: Enum.map(@targets, &%{"target" => &1}),
-          limits: %{max_steps: 5, max_tool_calls: 5, deadline: 600},
+          limits: %{max_steps: 5, max_tool_calls: 5, deadline: 600, token_budget: 10_000, max_repairs: 1},
           output_type: "string"
         },
         action: :create_draft,
