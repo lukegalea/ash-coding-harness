@@ -42,7 +42,13 @@ defmodule Harness.Mission.MissionsScopeTest do
           instructions: "SYNTHETIC: answer the question.",
           model_profile: "default",
           toolset: Enum.map(@targets, &%{"target" => &1}),
-          limits: %{max_steps: 5, max_tool_calls: 5, deadline: 600, token_budget: 10_000, max_repairs: 1},
+          limits: %{
+            max_steps: 5,
+            max_tool_calls: 5,
+            deadline: 600,
+            token_budget: 10_000,
+            max_repairs: 1
+          },
           output_type: "string"
         },
         action: :create_draft,
@@ -57,7 +63,9 @@ defmodule Harness.Mission.MissionsScopeTest do
 
     on_exit(fn ->
       id = Ecto.UUID.dump!(version.id)
+
       Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_missions WHERE agent_version_id = $1", [id])
+
       Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [id])
     end)
 
