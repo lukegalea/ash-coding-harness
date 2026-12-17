@@ -12,7 +12,8 @@ defmodule Harness.Mission.Delegation do
   divide across the children, remainder to the first, so the parent bounds the sum by
   construction; the wall deadline is the parent's, children running concurrently inside
   it. A child that ends `not_met` repairs inside itself — the done-condition's repair
-  loop — and re-spawning is the driver's policy, not this module's (decision 4).
+  loop (decision 4); `settle/3` is the rest of the ladder: one bounded respawn of a child
+  that settled without a passing verdict, then the parent's verdict stands as folded.
 
   The vendor's mission model has no parent link: the fan-out is a convention of the
   children (`goal_item` names the parent item), which is exactly what option A is. A
@@ -96,7 +97,7 @@ defmodule Harness.Mission.Delegation do
   end
 
   @doc """
-  Poll every child's run until `Harness.Mission.Fanout.settled?/1` holds for all of them
+  Poll every child's run until `Harness.Mission.Fanout.settled?/2` holds for all of them
   (or `:timeout_ms` passes, whichever first) and return the settled children for
   `verdict/1`. The reader is injectable so tests drive it without a database.
   """
@@ -114,13 +115,61 @@ defmodule Harness.Mission.Delegation do
     |> do_await(reader, poll_ms, deadline)
   end
 
+  @doc """
+  The respawn ladder's second rung, over children `await/2` returned: every child whose
+  run ended (`completed`, `failed`, `cancelled`) with a verdict of `not_met` or
+  `insufficient` — its own repair loop already spent — is started again once, from the same
+  mission and the same subject (its workspace keeps the first attempt's work). A child
+  that is still running or parked, one that passed, and one that needs a person (`review`)
+  is left alone, and no child is respawned twice (`:attempts` counts its runs). Returns
+  `{children, respawned_keys}`; a respawn that cannot be started leaves the child as it
+  was. `:starter` (default `Missions.start/3`) is injectable.
+  """
+  @spec respawn(%{String.t() => map()}, %{String.t() => map()}, keyword()) ::
+          {%{String.t() => map()}, [String.t()]}
+  def respawn(children, subjects, opts \\ []) do
+    starter = Keyword.get(opts, :starter, &Missions.start/3)
+
+    Enum.reduce(children, {%{}, []}, fn {key, child}, {acc, keys} ->
+      with true <- respawnable?(child),
+           {:ok, run} <- starter.(child.mission, Map.get(subjects, key, %{}), opts) do
+        {Map.put(acc, key, %{child | run: run} |> Map.put(:attempts, 2)), [key | keys]}
+      else
+        _ -> {Map.put(acc, key, child), keys}
+      end
+    end)
+    |> then(fn {acc, keys} -> {acc, Enum.sort(keys)} end)
+  end
+
+  @doc """
+  `await/2`, `respawn/3` for the children that need it, `await/2` again for those: the
+  whole ladder, bounded at one respawn per child. Returns `{settled, respawned_keys}`
+  for `verdict/1`. `:timeout_ms` bounds each await round.
+  """
+  @spec settle(%{String.t() => map()}, %{String.t() => map()}, keyword()) ::
+          {%{String.t() => map()}, [String.t()]}
+  def settle(children, subjects, opts \\ []) do
+    first = await(children, opts)
+
+    case respawn(first, subjects, opts) do
+      {_same, []} -> {first, []}
+      {again, keys} -> {await(again, opts), keys}
+    end
+  end
+
   @doc "The parent's verdict over the settled children: `Harness.Mission.Fanout.aggregate/1`."
   @spec verdict(%{String.t() => map()}) :: %{String.t() => term()}
   def verdict(children) do
     rows =
       Enum.map(children, fn {key, child} ->
         run = Map.get(child, :run)
-        %{key: key, status: run && Map.get(run, :status), verdict: run && Map.get(run, :verdict)}
+
+        %{
+          key: key,
+          status: run && Map.get(run, :status),
+          blocked_on: run && Map.get(run, :blocked_on),
+          verdict: run && Map.get(run, :verdict)
+        }
       end)
 
     Fanout.aggregate(rows)
@@ -159,6 +208,14 @@ defmodule Harness.Mission.Delegation do
     end)
   end
 
+  defp respawnable?(%{run: run} = child) when is_map(run) do
+    Map.get(child, :attempts, 1) < 2 and
+      Map.get(run, :status) in [:completed, :failed, :cancelled] and
+      Fanout.verdict_of(%{verdict: Map.get(run, :verdict)}) in ["not_met", "insufficient"]
+  end
+
+  defp respawnable?(_child), do: false
+
   defp refresh(%{run: %{id: id}} = child, reader), do: %{child | run: reader.(id)}
   defp refresh(child, _reader), do: child
 
@@ -166,7 +223,7 @@ defmodule Harness.Mission.Delegation do
     all_settled? =
       Enum.all?(children, fn {_key, child} ->
         run = Map.get(child, :run)
-        is_map(run) and Fanout.settled?(Map.get(run, :status))
+        is_map(run) and Fanout.settled?(Map.get(run, :status), Map.get(run, :blocked_on))
       end)
 
     cond do

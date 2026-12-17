@@ -19,15 +19,20 @@ defmodule Harness.Mission.Fanout do
 
   @terminal ~w(completed failed cancelled)a
 
-  @doc "Whether a run status is one a driver can aggregate: terminal, or parked on a person."
-  @spec settled?(term()) :: boolean()
-  def settled?(status) when status in @terminal, do: true
-  def settled?(:waiting), do: true
-  def settled?(_other), do: false
+  @doc """
+  Whether a run is one a driver can aggregate: terminal, or parked on something that is not
+  the engine's own progress. A run `waiting` on `:tools` is mid-step (its tool calls'
+  invocations are still being worked) and will move without anyone; waiting on a person, an
+  approval or a budget it will not.
+  """
+  @spec settled?(term(), term()) :: boolean()
+  def settled?(status, _blocked_on) when status in @terminal, do: true
+  def settled?(:waiting, blocked_on), do: blocked_on != :tools
+  def settled?(_other, _blocked_on), do: false
 
   @doc """
   The parent's verdict over settled children. Each child is `%{key: String.t(),
-  status: term(), verdict: map() | nil}` — the run's recorded verdict as
+  status: term(), blocked_on: term(), verdict: map() | nil}` — the run's recorded verdict as
   `AshAgent.Run` keeps it, or nil when it has none. Children are echoed in the
   result in the order given, their verdict normalised to the lattice's string.
   """
@@ -53,12 +58,13 @@ defmodule Harness.Mission.Fanout do
       "key" => key,
       "status" => child |> Map.get(:status) |> to_string(),
       "verdict" => verdict_of(child),
-      "settled" => settled?(Map.get(child, :status))
+      "settled" => settled?(Map.get(child, :status), Map.get(child, :blocked_on))
     }
   end
 
-  defp verdict_of(%{verdict: %{"verdict" => verdict}}),
+  @doc false
+  def verdict_of(%{verdict: %{"verdict" => verdict}}),
     do: AshAgent.Mission.Verdict.normal(verdict)
 
-  defp verdict_of(_none), do: "insufficient"
+  def verdict_of(_none), do: "insufficient"
 end
