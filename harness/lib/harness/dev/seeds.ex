@@ -133,7 +133,15 @@ defmodule Harness.Dev.Seeds do
         )
 
       for v <- published do
-        {:ok, _retired} = Ash.update(v, %{}, action: :retire, actor: owner)
+        # A concurrent seeder may have retired this version first (two parallel
+        # workspace setups seed the same agent): a stale record here means the
+        # retire already happened, which is the state this step wants.
+        Ash.update(v, %{}, action: :retire, actor: owner)
+        |> case do
+          {:ok, _retired} -> :ok
+          {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Changes.StaleRecord{} | _]}} -> :ok
+          {:error, reason} -> raise reason
+        end
       end
 
       {:ok, draft} =
