@@ -72,11 +72,24 @@ defmodule Harness.Mission.Delegation do
   @spec fanout(String.t(), %{String.t() => [String.t()]}, %{String.t() => map()}, keyword()) ::
           {:ok, %{String.t() => %{mission: Ash.Resource.record(), run: Ash.Resource.record()}}}
           | {:error, term()}
-  def fanout(parent_key, groups, subjects, opts \\ []) when map_size(groups) >= 1 do
+  def fanout(parent_key, groups, subjects, opts \\ []) do
+    with {:ok, parent} <- Catalogue.item(parent_key) do
+      fanout_item(parent, groups, subjects, opts)
+    end
+  end
+
+  @doc """
+  The same, over a parent item map — the shape a test or a driver builds when the parent
+  is not a catalogue item. Each child's subject should carry its own `:input`: the
+  goal_item here is the caller's, and `Missions.start`'s catalogue default cannot read it.
+  """
+  @spec fanout_item(map(), %{String.t() => [String.t()]}, %{String.t() => map()}, keyword()) ::
+          {:ok, %{String.t() => %{mission: Ash.Resource.record(), run: Ash.Resource.record()}}}
+          | {:error, term()}
+  def fanout_item(parent, groups, subjects, opts \\ []) when map_size(groups) >= 1 do
     n = map_size(groups)
 
-    with {:ok, parent} <- Catalogue.item(parent_key),
-         {:ok, items} <- child_items(parent, groups, n),
+    with {:ok, items} <- child_items(parent, groups, n),
          {:ok, missions} <- define_approved(items, opts) do
       start_children(missions, subjects, opts)
     end
