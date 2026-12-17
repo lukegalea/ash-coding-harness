@@ -10,6 +10,7 @@
 # judge — no evaluator, no judge cascade.
 
 require Ash.Query
+import Ecto.Query, only: [from: 2]
 
 Application.put_env(
   :harness,
@@ -55,7 +56,7 @@ subjects =
 
     [ws_mission] = ws_missions
 
-    {:ok, [workspace]} =
+    {:ok, workspaces} =
       Ash.read(
         Ash.Query.filter(
           Ash.Query.new(Harness.Mission.Workspace),
@@ -64,6 +65,24 @@ subjects =
         ),
         actor: owner
       )
+
+    # An earlier attempt's row for this mission key can still read `ready` after its
+    # worktree is gone; the workspace the script just set up is the newest.
+    workspace = Enum.max_by(workspaces, & &1.created_at, DateTime)
+
+    # The scripts hid the history: the workspace is a standalone repository whose one commit
+    # is the post-fixture tree, so its `main` base no longer exists and the AC-scope footprint
+    # (`git diff <base>...HEAD`) could say nothing ("the run did not record its changes"). Its
+    # base is that one commit.
+    {baseline, 0} = System.cmd("git", ["-C", workspace.path, "rev-parse", "HEAD"])
+
+    {1, _} =
+      Harness.Repo.update_all(
+        from(w in "workspaces", where: w.id == type(^workspace.id, :binary_id)),
+        set: [base: String.trim(baseline)]
+      )
+
+    workspace = %{workspace | base: String.trim(baseline)}
 
     # One workspace per child (decision 2); the input is the ticket's prompt for both.
     {key,
@@ -82,8 +101,19 @@ IO.puts(
     Enum.map_join(children, " ", fn {key, child} -> "#{key}=#{child.run.id}" end)
 )
 
-settled =
-  Harness.Mission.Delegation.await(children,
+# The ladder (decision 4): each child repairs inside itself, a child that settles without a
+# passing verdict is respawned once on its own workspace, then the folded verdict stands.
+# HARNESS_FANOUT_AWAIT_MS bounds each await round (default: the ticket's deadline + 5 min).
+await_ms =
+  case System.get_env("HARNESS_FANOUT_AWAIT_MS") do
+    nil -> parent.deadline * 1000 + 300_000
+    ms -> String.to_integer(ms)
+  end
+
+{settled, respawned} =
+  Harness.Mission.Delegation.settle(children, subjects,
+    agent: "coder",
+    actor: owner,
     reader: fn id ->
       case Harness.Repo.get(Harness.Execution.Run, id) do
         nil -> nil
@@ -91,8 +121,10 @@ settled =
       end
     end,
     poll_ms: 15_000,
-    timeout_ms: parent.deadline * 1000 + 300_000
+    timeout_ms: await_ms
   )
+
+IO.puts("FANOUT respawned=#{Enum.join(respawned, ",")}")
 
 for {key, child} <- Enum.sort(settled) do
   run = child[:run]

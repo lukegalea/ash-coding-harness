@@ -94,8 +94,11 @@ table presented in session; wording below kept for the record):
    a partition of the parent's (quotient each, remainder to the first child); the wall
    deadline is the parent's, children concurrent inside it.
 4. ~~Repair semantics?~~ **Repair in the child** (the done-condition's loop), then one
-   bounded respawn, then parent failure — the respawn ladder is the driver's policy,
-   not `Delegation`'s.
+   bounded respawn, then parent failure. Landed: `Delegation.respawn/3` / `settle/3` —
+   a child whose run ended (`completed`/`failed`/`cancelled`) with `not_met` or
+   `insufficient` is started once more on the same mission and workspace; a child
+   parked (`waiting`, on a limit, a review or a person) is not respawned, since a
+   respawn would spend a second copy of its envelope share and break the partition.
 5. ~~Model-driven fan-out a requirement?~~ **No.** A now (landed), B as the target, C
    deferred.
 6. ~~Steering interaction?~~ **Deferred**: fan-out stays person-less; submissions target
@@ -309,3 +312,22 @@ bundle; (f) unchanged.
    kill-at-commit suite ran 11/12 then 12/12 on the same tree, the one
    failure leaving no failure detail in the captured log.)
 4. One upstream bundle for the two asks, or separate issues?
+
+### First real-ticket fan-out (h11, two children, DeepSeek)
+
+The driver (`scripts/fanout-ticket.sh`) first returned in under a minute with both children
+"settled": `waiting` on `tools` is the engine mid-step, not a run parked on a person, and the
+driver's process hosts the workers, so it killed them (`Fanout.settled?/2` now reads
+`blocked_on`). With that fixed, and each workspace's base set to its one hidden-history
+commit (the `main` base no longer exists there, so the footprint read "unknown"):
+
+| child | criteria | outcome |
+| --- | --- | --- |
+| `suite-scope` | AC-suite, AC-scope | `completed`, both met (15 of 30 tool calls) |
+| `answer-check` | AC-answer/AC-check | parked `waiting` on its tool-call limit at 30/30, no verdict (twice) |
+
+Folded: `insufficient 1/2`. The split is the finding: both children need the whole fix in
+their own workspace, so partitioning the criteria does not partition the work, and the
+even meter split (30 each of the parent's 60) starves the child that carries the heavier
+criteria while the other leaves half its share unspent. A weighted split, or children
+sized by their criteria's cost, is the owner's call (decision 3 stands as written).

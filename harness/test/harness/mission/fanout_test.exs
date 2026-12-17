@@ -77,12 +77,14 @@ defmodule Harness.Mission.FanoutTest do
   end
 
   test "settled? is the statuses a driver may aggregate over" do
-    assert Fanout.settled?(:completed)
-    assert Fanout.settled?(:failed)
-    assert Fanout.settled?(:cancelled)
-    assert Fanout.settled?(:waiting)
-    refute Fanout.settled?(:running)
-    refute Fanout.settled?(:queued)
-    refute Fanout.settled?("completed")
+    assert Fanout.settled?(:completed, nil)
+    assert Fanout.settled?(:failed, nil)
+    assert Fanout.settled?(:cancelled, nil)
+    assert Fanout.settled?(:waiting, :human)
+    assert Fanout.settled?(:waiting, :budget)
+    refute Fanout.settled?(:waiting, :tools)
+    refute Fanout.settled?(:running, nil)
+    refute Fanout.settled?(:queued, nil)
+    refute Fanout.settled?("completed", nil)
   end
 end

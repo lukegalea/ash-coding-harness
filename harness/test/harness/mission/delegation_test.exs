@@ -112,6 +112,34 @@ defmodule Harness.Mission.DelegationTest do
            }
   end
 
+  test "await keeps polling a child that waits on its own tools, and stops at one parked on a person" do
+    children = %{
+      "mid-step" => %{run: %{id: "r1", status: :waiting, blocked_on: :tools, verdict: nil}},
+      "parked" => %{run: %{id: "r2", status: :waiting, blocked_on: :human, verdict: nil}}
+    }
+
+    {:ok, reads} = Agent.start_link(fn -> 0 end)
+
+    settled =
+      Delegation.await(children,
+        reader: fn
+          "r2" ->
+            %{id: "r2", status: :waiting, blocked_on: :human, verdict: nil}
+
+          "r1" ->
+            # Waiting on tools for two polls, then the step lands and the run completes.
+            if Agent.get_and_update(reads, &{&1, &1 + 1}) < 2,
+              do: %{id: "r1", status: :waiting, blocked_on: :tools, verdict: nil},
+              else: %{id: "r1", status: :completed, verdict: %{"verdict" => "met"}}
+        end,
+        poll_ms: 1,
+        timeout_ms: 5_000
+      )
+
+    assert settled["mid-step"].run.status == :completed
+    assert Agent.get(reads, & &1) >= 3
+  end
+
   test "await gives up at its deadline with the last read state, and the verdict stays unknown" do
     children = %{"stuck" => %{run: %{id: "r1", status: :running, verdict: nil}}}
 
@@ -125,5 +153,101 @@ defmodule Harness.Mission.DelegationTest do
     assert settled["stuck"].run.status == :running
     assert Delegation.verdict(settled)["verdict"] == "insufficient"
     assert Delegation.verdict(settled)["counts"] == %{"total" => 1, "passing" => 0}
+  end
+
+  describe "the respawn ladder" do
+    defp child(status, verdict, extra \\ %{}) do
+      Map.merge(
+        %{mission: %{id: "m"}, run: %{id: "r0", status: status, verdict: verdict}},
+        extra
+      )
+    end
+
+    defp starter(test_pid) do
+      fn mission, attrs, _opts ->
+        send(test_pid, {:started, mission, attrs})
+        {:ok, %{id: "r1", status: :running, verdict: nil}}
+      end
+    end
+
+    test "a child that ended without a passing verdict is started once more, the others are left" do
+      children = %{
+        "failed" => child(:failed, nil),
+        "unmet" => child(:completed, %{"verdict" => "not_met"}),
+        "passed" => child(:completed, %{"verdict" => "met"}),
+        "person" => child(:completed, %{"verdict" => "review"}),
+        "running" => child(:running, nil),
+        "parked" => child(:waiting, nil)
+      }
+
+      subjects = %{"failed" => %{subject_id: "w1"}, "unmet" => %{subject_id: "w2"}}
+
+      {out, keys} = Delegation.respawn(children, subjects, starter: starter(self()))
+
+      assert keys == ["failed", "unmet"]
+      assert_received {:started, %{id: "m"}, %{subject_id: "w1"}}
+      assert_received {:started, %{id: "m"}, %{subject_id: "w2"}}
+      refute_received {:started, _, _}
+      assert out["failed"].attempts == 2 and out["failed"].run.id == "r1"
+      assert out["passed"] == children["passed"]
+      assert out["running"] == children["running"]
+    end
+
+    test "no child is respawned twice" do
+      children = %{"again" => child(:failed, nil, %{attempts: 2})}
+      assert {^children, []} = Delegation.respawn(children, %{}, starter: starter(self()))
+      refute_received {:started, _, _}
+    end
+
+    test "a respawn that cannot be started leaves the child as it was" do
+      children = %{"c" => child(:failed, nil)}
+
+      assert {^children, []} =
+               Delegation.respawn(children, %{}, starter: fn _, _, _ -> {:error, :nope} end)
+    end
+
+    test "settle awaits, respawns the failed child once, awaits again and folds the second run" do
+      children = %{
+        "ok" => child(:running, nil, %{run: %{id: "r-ok", status: :running, verdict: nil}}),
+        "bad" => child(:running, nil, %{run: %{id: "r-bad", status: :running, verdict: nil}})
+      }
+
+      reads = %{
+        "r-ok" => %{id: "r-ok", status: :completed, verdict: %{"verdict" => "met"}},
+        "r-bad" => %{id: "r-bad", status: :failed, verdict: nil},
+        "r1" => %{id: "r1", status: :completed, verdict: %{"verdict" => "met"}}
+      }
+
+      {settled, keys} =
+        Delegation.settle(children, %{"bad" => %{subject_id: "w"}},
+          reader: fn id -> Map.fetch!(reads, id) end,
+          starter: starter(self()),
+          poll_ms: 1,
+          timeout_ms: 5_000
+        )
+
+      assert keys == ["bad"]
+      assert Delegation.verdict(settled)["verdict"] == "met"
+    end
+
+    test "a second failure stands: the parent's verdict is the fold of what is left" do
+      children = %{"bad" => child(:running, nil, %{run: %{id: "r-bad", status: :running}})}
+
+      reads = %{
+        "r-bad" => %{id: "r-bad", status: :failed, verdict: nil},
+        "r1" => %{id: "r1", status: :failed, verdict: nil}
+      }
+
+      {settled, ["bad"]} =
+        Delegation.settle(children, %{},
+          reader: fn id -> Map.fetch!(reads, id) end,
+          starter: starter(self()),
+          poll_ms: 1,
+          timeout_ms: 5_000
+        )
+
+      assert Delegation.verdict(settled)["verdict"] == "insufficient"
+      assert settled["bad"].attempts == 2
+    end
   end
 end
