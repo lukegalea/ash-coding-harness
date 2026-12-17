@@ -98,8 +98,14 @@ defmodule Harness.Mission.DelegationFullRunTest do
                  "module" => %{input: "SYNTHETIC: which module allocates ports?"},
                  "port" => %{input: "SYNTHETIC: which number does the range start at?"}
                },
-               agent: key
+               agent: key,
+               weights: %{"module" => 2, "port" => 1}
              )
+
+    # The declared weights reach the stored missions (the option is not a mission attribute):
+    # 20 tool calls divide 2:1, the remainder to the first child.
+    assert {children["module"].mission.max_tool_calls, children["port"].mission.max_tool_calls} ==
+             {14, 6}
 
     # The children's missions carry exactly their subset, with a lock over just those
     # entries — not the parent's lock.

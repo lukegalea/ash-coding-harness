@@ -9,8 +9,10 @@ defmodule Harness.Mission.Delegation do
   can never exceed what the parent was approved for. One run per child, each on its own
   workspace: the caller supplies each child's subject (decision 2). The children's
   envelope meters are a partition of the parent's (decision 3): tokens and tool calls
-  divide across the children, remainder to the first, so the parent bounds the sum by
-  construction; the wall deadline is the parent's, children running concurrently inside
+  divide across the children in proportion to the `:weights` the decomposition declares
+  (equal by default; weights are part of what the owner approves, since a criteria split
+  does not split the work evenly, #102), each child taking the floor of its share and the
+  first child the remainder, so the parent bounds the sum by construction; the wall deadline is the parent's, children running concurrently inside
   it. A child that ends `not_met` repairs inside itself — the done-condition's repair
   loop (decision 4); `settle/3` is the rest of the ladder: one bounded respawn of a child
   that settled without a passing verdict, then the parent's verdict stands as folded.
@@ -37,14 +39,22 @@ defmodule Harness.Mission.Delegation do
   The child item for one group of a parent item's criteria: the parent's goal, prompt,
   checks and write scope; `criteria` filtered to `criteria_ids` (parent order kept,
   unknown ids refused) with a fresh lock over just those entries; the additive meters
-  split across `n_groups`, `index` (0-based) taking the division's remainder. Pure —
+  split across `n_groups` in proportion to `weights` (a list of `n_groups` positive integers;
+  equal when nil), `index` (0-based) taking the division's remainder. Pure —
   `Catalogue.item/1` is the caller's when it has a key.
   """
-  @spec child_item(map(), [String.t()], pos_integer(), non_neg_integer()) ::
-          {:ok, map()} | {:error, term()}
-  def child_item(parent, criteria_ids, n_groups, index \\ 0)
+  @spec child_item(
+          map(),
+          [String.t()],
+          pos_integer(),
+          non_neg_integer(),
+          [pos_integer()] | nil
+        ) :: {:ok, map()} | {:error, term()}
+  def child_item(parent, criteria_ids, n_groups, index \\ 0, weights \\ nil)
       when is_map(parent) and is_list(criteria_ids) and is_integer(n_groups) and n_groups >= 1 and
              is_integer(index) and index >= 0 and index < n_groups do
+    weights = weights || List.duplicate(1, n_groups)
+
     by_id = Map.new(parent.criteria, &{Criterion.normalize(&1)["id"], Criterion.normalize(&1)})
     known = MapSet.new(Map.keys(by_id))
 
@@ -54,7 +64,7 @@ defmodule Harness.Mission.Delegation do
 
         {:ok,
          parent
-         |> Map.merge(split_meters(parent, n_groups, index))
+         |> Map.merge(split_meters(parent, weights, index))
          |> Map.put(:criteria, criteria)
          |> Map.put(:criteria_lock, Catalogue.criteria_lock(criteria))}
 
@@ -67,8 +77,10 @@ defmodule Harness.Mission.Delegation do
   Define, approve and start one child per group. `groups` maps a child key to its
   criteria ids; `subjects` maps the same keys to the run attrs each child starts with
   (`subject_type`/`subject_id`, one workspace per child; `:input` overrides the parent
-  item's prompt). Options: `:agent` and `:actor` as `Missions.define_and_approve/2`,
-  plus any mission attribute override (they pass through to every child).
+  item's prompt). Options: `:weights` (child key => positive integer, default 1 each; the
+  keys must be the groups' keys) divides the additive meters; `:agent` and `:actor` as
+  `Missions.define_and_approve/2`, plus any mission attribute override (they pass through to
+  every child).
   """
   @spec fanout(String.t(), %{String.t() => [String.t()]}, %{String.t() => map()}, keyword()) ::
           {:ok, %{String.t() => %{mission: Ash.Resource.record(), run: Ash.Resource.record()}}}
@@ -90,7 +102,10 @@ defmodule Harness.Mission.Delegation do
   def fanout_item(parent, groups, subjects, opts \\ []) when map_size(groups) >= 1 do
     n = map_size(groups)
 
-    with {:ok, items} <- child_items(parent, groups, n),
+    {declared, opts} = Keyword.pop(opts, :weights)
+
+    with {:ok, weights} <- weights(groups, declared),
+         {:ok, items} <- child_items(parent, groups, n, weights),
          {:ok, missions} <- define_approved(items, opts) do
       start_children(missions, subjects, opts)
     end
@@ -175,11 +190,30 @@ defmodule Harness.Mission.Delegation do
     Fanout.aggregate(rows)
   end
 
-  defp child_items(parent, groups, n) do
+  # The weights in group order (the order `child_items/4` indexes by), or an error naming
+  # what is wrong: keys that are not the groups', a weight that is not a positive integer.
+  defp weights(groups, nil), do: {:ok, groups |> Map.keys() |> Enum.map(fn _ -> 1 end)}
+
+  defp weights(groups, declared) when is_map(declared) do
+    keys = Map.keys(groups)
+
+    cond do
+      Enum.sort(Map.keys(declared)) != Enum.sort(keys) ->
+        {:error, {:weights_keys, Enum.sort(Map.keys(declared)), Enum.sort(keys)}}
+
+      not Enum.all?(declared, fn {_key, w} -> is_integer(w) and w > 0 end) ->
+        {:error, {:weights_not_positive, declared}}
+
+      true ->
+        {:ok, Enum.map(keys, &Map.fetch!(declared, &1))}
+    end
+  end
+
+  defp child_items(parent, groups, n, weights) do
     groups
     |> Enum.with_index()
     |> Enum.reduce_while({:ok, %{}}, fn {{key, ids}, index}, {:ok, acc} ->
-      case child_item(parent, ids, n, index) do
+      case child_item(parent, ids, n, index, weights) do
         {:ok, item} -> {:cont, {:ok, Map.put(acc, key, item)}}
         error -> {:halt, error}
       end
@@ -252,16 +286,19 @@ defmodule Harness.Mission.Delegation do
     end
   end
 
-  defp split_meters(parent, n_groups, index) do
+  defp split_meters(parent, weights, index) do
     # Only meters the parent actually sets are partitioned; an unset one stays unset
     # (a nil entry here would reintroduce the key with a nil value).
+    total = Enum.sum(weights)
+
     for meter <- @additive_meters,
         value = Map.get(parent, meter),
         is_integer(value) and value >= 0,
         into: %{} do
-      # The partition sums to the parent's meter: every child takes the quotient,
-      # index 0 takes the remainder.
-      {meter, div(value, n_groups) + if(index == 0, do: rem(value, n_groups), else: 0)}
+      # The partition sums to the parent's meter: every child takes the floor of its
+      # proportional share, index 0 the remainder.
+      shares = Enum.map(weights, &div(value * &1, total))
+      {meter, Enum.at(shares, index) + if(index == 0, do: value - Enum.sum(shares), else: 0)}
     end
   end
 end

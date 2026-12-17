@@ -72,6 +72,31 @@ defmodule Harness.Mission.DelegationTest do
     assert Map.has_key?(unset, :max_tool_calls) == false
   end
 
+  test "declared weights divide the meters in proportion and still sum to the parent's" do
+    weights = [2, 1]
+    {:ok, heavy} = Delegation.child_item(@parent, ids("AC-answer"), 2, 0, weights)
+    {:ok, light} = Delegation.child_item(@parent, ids("AC-suite"), 2, 1, weights)
+
+    assert {heavy.max_tool_calls, light.max_tool_calls} == {40, 20}
+    # 100_000 * 2/3 = 66_666 and 33_333, the remainder 1 to index 0.
+    assert {heavy.max_prompt_tokens, light.max_prompt_tokens} == {66_667, 33_333}
+
+    # Equal weights are the default split.
+    {:ok, a} = Delegation.child_item(@parent, ids("AC-answer"), 2, 0, [1, 1])
+    {:ok, b} = Delegation.child_item(@parent, ids("AC-answer"), 2, 0)
+    assert {a.max_tool_calls, a.max_prompt_tokens} == {b.max_tool_calls, b.max_prompt_tokens}
+  end
+
+  test "weights that are not the groups' keys, or not positive integers, are refused before anything is defined" do
+    groups = %{"a" => ids("AC-answer"), "b" => ids("AC-suite")}
+
+    assert {:error, {:weights_keys, ["a"], ["a", "b"]}} =
+             Delegation.fanout_item(@parent, groups, %{}, weights: %{"a" => 1})
+
+    assert {:error, {:weights_not_positive, _}} =
+             Delegation.fanout_item(@parent, groups, %{}, weights: %{"a" => 2, "b" => 0})
+  end
+
   test "await polls the injected reader until every child settles" do
     children = %{
       "fast" => %{run: %{id: "r1", status: :running, verdict: nil}},
