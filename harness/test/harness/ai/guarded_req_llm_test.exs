@@ -10,6 +10,7 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
     * `{:runaway, text}`: a finished stream whose reply stopped at the output cap (`finish_reason: :length`);
     * `{:no_tool_call, text}`: a finished stream the provider reports as a tool call (`finish_reason:
       :tool_calls`) that carries one thinking chunk and no tool call;
+    * `{:hang, _}`: a stream whose first chunk never arrives (the connect/TTFB casualty);
     * `{:slow, ms, text}`: a call that makes its request, takes `ms` to decode and then answers `text`;
     * `{:tools, calls}` / `{:text, text}`: a finished stream (`{id, name, arguments}` calls);
     * `{:reasoning, n, text}`: `n` five-byte thinking chunks, then the answer text.
@@ -103,6 +104,25 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
   defp stream({:text, text}, _opts), do: [ReqLLM.StreamChunk.text(text)]
   defp stream({:runaway, text}, _opts), do: [ReqLLM.StreamChunk.text(text)]
   defp stream({:no_tool_call, text}, _opts), do: [ReqLLM.StreamChunk.thinking(text)]
+
+  defp stream({:hang, _}, _opts) do
+    # The first chunk never arrives: the drain's reduce blocks forever, and only the
+    # first-chunk deadline (killing the drain task) can end it. Elixir.Stream spelled
+    # out: `Stream` here is aliased to ReqLLM.Error.API.Stream.
+    Elixir.Stream.unfold(:hang, fn acc ->
+      Process.sleep(:infinity)
+      {ReqLLM.StreamChunk.text("never"), acc}
+    end)
+  end
+
+  defp stream({:trickle, gap_ms, text}, _opts) do
+    # A healthy stream: the first chunk is immediate, then chunks keep coming, the whole
+    # taking longer than the first-chunk deadline.
+    Elixir.Stream.map(1..4, fn i ->
+      if i > 1, do: Process.sleep(gap_ms)
+      if i == 4, do: ReqLLM.StreamChunk.text(text), else: ReqLLM.StreamChunk.thinking("w")
+    end)
+  end
 
   defp stream({:slow, ms, text}, _opts) do
     Elixir.Stream.resource(
@@ -364,6 +384,44 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert [%{type: :tool_call}, %{type: :tool_call}] = Enum.to_list(response.stream)
       assert length(Transport.calls()) == 1
       assert [%{status: :completed}] = rows(caller)
+    end
+
+    test "a reply that never delivers a first chunk is asked again within the deadline" do
+      use_transport(stall_ms: @stall_ms, ttfb_ms: 100)
+      Transport.script!([{:hang, "x"}, {:text, "the answer"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert [%{type: :content, text: "the answer"}] = Enum.to_list(response.stream)
+
+      assert [one, two] = rows(caller)
+      assert {one.attempt, one.status, one.stalled} == {1, :failed, false}
+      assert one.error =~ "ttfb"
+      assert {two.attempt, two.status} == {2, :completed}
+    end
+
+    test "a stream that delivers its first chunk in time is not cut by the deadline" do
+      use_transport(stall_ms: 5_000, ttfb_ms: 100)
+      Transport.script!([{:trickle, 80, "done"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert List.last(Enum.to_list(response.stream)).text == "done"
+      assert [%{attempt: 1, status: :completed}] = rows(caller)
+    end
+
+    test "a call that never delivers a first chunk fails on its last attempt" do
+      use_transport(stall_ms: @stall_ms, ttfb_ms: 100)
+      Transport.script!([{:hang, "a"}, {:hang, "b"}, {:hang, "c"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert_raise ReqLLM.Error.API.Timeout, fn -> call(caller) end
+
+      assert [:failed, :failed, :failed] = rows(caller) |> Enum.map(& &1.status)
+      assert Enum.all?(rows(caller), &(&1.error =~ "ttfb"))
     end
 
     test "without a stall limit a reply that carried no tool call is returned, not asked again" do

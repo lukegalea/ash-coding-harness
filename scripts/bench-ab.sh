@@ -39,7 +39,8 @@
 # fire was voided by drift); adjacency inside a pair cancels it. A three-call canary
 # (priv/bench/canary.exs, the clause A/B driver's) runs under the arm's own environment before
 # EVERY run and aborts the fire when the endpoint cannot answer a short prompt, so a pair is
-# only written when both arms saw a healthy endpoint; a stall census (priv/bench/stall_census.exs)
+# only written when both arms saw a healthy endpoint (a sequential fire runs the same canary
+# before every ticket, ahead of any workspace reset, and ends the fire on failure); a stall census (priv/bench/stall_census.exs)
 # is appended to acceptance/ab/census-<rep>.jsonl after every run. Rows gain two columns
 # (17 `pair` = <rep>.<ticket>, 18 `order` = 1 or 2, the arm's place in its pair); read them with
 # `pool_draws.exs --pairs` (Harness.Bench.Pool.pairs/4).
@@ -398,6 +399,13 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
     [ -z "$only" ] || [ "$id" = "$only" ] || continue
 
     echo "-- ticket $id"
+    # A sequential fire has no pair to protect but the same dead-server risk: a server that
+    # answers nothing burns every remaining ticket to its deadline. The canary runs BEFORE the
+    # ticket is spent (workspace reset, test DB, run), and a failure ends the fire here. An
+    # interleaved fire already ran it in run_pairs.
+    if [ "${AB_INTERLEAVE:-0}" != 1 ]; then
+      ABORT_ARMS=$arm pair_canary "$arm" "$id"
+    fi
     reset_test_db
     if ! reset_worktree "$wt"; then
       append_row "$arm" "$id" env_blocked false 0 0 0 na na "dirty-after-reset"; continue
@@ -607,10 +615,10 @@ ticket_ids() { # the tickets of this fire, in the drivers' order (AB_TICKETS fil
   done
 }
 
-pair_abort() { # <reason>: tear both workspaces down, then stop
+pair_abort() { # <reason>: tear down the workspaces in play (ABORT_ARMS, else both arms), then stop
   echo "ABORT: $1"
-  echo "aborting: a pair must share one healthy endpoint (rows written so far stay in $TSV)"
-  for arm in ${ARMS//,/ }; do arm_finish "$arm"; done
+  echo "aborting: the endpoint must be healthy before a ticket is spent (rows written so far stay in $TSV)"
+  for arm in ${ABORT_ARMS:-${ARMS//,/ }}; do arm_finish "$arm"; done
   exit 6
 }
 
