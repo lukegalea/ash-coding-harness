@@ -44,6 +44,23 @@ defmodule Harness.AI.GuardedReqLLM do
   The last attempt carries no stall limit, so a legitimately slow call still
   finishes.
 
+  ## The first-chunk deadline
+
+  Neither stall limit bounds a call that never delivers a first chunk: a hung
+  connect or a sick server that answers nothing sits past the drain forever,
+  and the step lease (30 minutes local) is the only clock. That was 45-minute
+  0-step casualties with the run-invariants census reading
+  `lease_reclaims_per_100_calls` 1.91 against a 0.5 threshold. Every attempt
+  is therefore held to `ttfb_ms` — `config :harness, #{inspect(__MODULE__)},
+  ttfb_ms:` or `HARNESS_TTFB_MS`, default 600 000 (ten minutes: an order above
+  the worst healthy cold prefill measured, ~265 s for a 100 000-token prompt,
+  and far below the casualties). An attempt that delivers no chunk — any chunk,
+  thinking included — within the deadline is closed `:failed` (error `ttfb`)
+  and asked again on the same terms as a truncated reply; the last attempt's
+  timeout raises a provider timeout, which the step's lease recovery treats
+  like any other dead call.
+
+
   **No attempt may outlive the step's lease** (`Harness.Execution.StepLease`). The vendor claims a step again when its lease expires, whether
   or not the call is still alive: two live model calls for one step, and the
   first one's answer is discarded. So the whole call, retries included, is
@@ -97,6 +114,7 @@ defmodule Harness.AI.GuardedReqLLM do
 
   @owner Harness.Execution.Identity.owner_actor()
   @default_attempts 3
+  @default_ttfb_ms 600_000
 
   # No call, retries included, runs past its step's lease less this margin
   # (claiming the step, rebuilding the conversation and holding the budget
@@ -187,9 +205,22 @@ defmodule Harness.AI.GuardedReqLLM do
     case policy.transport.stream_text(model, messages, request_opts) do
       {:ok, %ReqLLM.StreamResponse{} = response} ->
         record = open_record(caller, label, messages, n, limit)
+        ttfb = ttfb_ms()
 
-        case drain(response, limit) do
-          {:ok, chunks, content, estimate} ->
+        # The drain blocks on the stream; a call that never delivers a first chunk would
+        # sit past the lease. Run it under the deadline: on timeout the task is killed
+        # (the hung connect dies with it), the attempt is closed `:failed` (error `ttfb`)
+        # and the same call is asked again, on the same terms as a truncated reply.
+        drain_task = Task.async(fn -> drain(response, limit) end)
+
+        drained =
+          case Task.yield(drain_task, ttfb) do
+            {:ok, result} -> {:drained, result}
+            _other -> (Task.shutdown(drain_task, :brutal_kill) && :ttfb_timeout) || :ttfb_timeout
+          end
+
+        case drained do
+          {:drained, {:ok, chunks, content, estimate}} ->
             cond do
               not last? and retry_budget?(deadline) and truncated?(response) ->
                 ReqLLM.StreamResponse.close(response)
@@ -223,7 +254,7 @@ defmodule Harness.AI.GuardedReqLLM do
                 {:ok, %{response | stream: chunks}}
             end
 
-          {:capped, estimate} ->
+          {:drained, {:capped, estimate}} ->
             # The model has used its reasoning budget: stop the stream and ask the same call again
             # with thinking off. Closing also stops the metadata handle.
             ReqLLM.StreamResponse.close(response)
@@ -240,7 +271,7 @@ defmodule Harness.AI.GuardedReqLLM do
                 retries: cap.retries + 1
             })
 
-          {:raised, error, stacktrace} ->
+          {:drained, {:raised, error, stacktrace}} ->
             # The raw stream already unwound; closing stops its metadata handle.
             ReqLLM.StreamResponse.close(response)
             stalled? = stall?(error)
@@ -255,6 +286,25 @@ defmodule Harness.AI.GuardedReqLLM do
               attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
             else
               :erlang.raise(:error, error, stacktrace)
+            end
+
+          :ttfb_timeout ->
+            # No first chunk within the deadline: the connect or the server is dead, and
+            # the drain task was killed with it. Ask the same call again; on the last
+            # attempt raise a provider timeout, which the step's lease recovery treats
+            # like any other dead call.
+            ReqLLM.StreamResponse.close(response)
+            fail_attempt(record, "ttfb: no first chunk within #{ttfb} ms", false)
+
+            if not last? and retry_budget?(deadline) do
+              Logger.warning(
+                "Harness.AI.GuardedReqLLM: no first chunk within #{ttfb} ms (#{caller}, attempt #{n} " <>
+                  "of #{policy.attempts}); asking again"
+              )
+
+              attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
+            else
+              raise %ReqLLM.Error.API.Timeout{kind: :connect, timeout: ttfb}
             end
         end
 
@@ -339,6 +389,32 @@ defmodule Harness.AI.GuardedReqLLM do
       attempts: if(stall_ms, do: Keyword.get(cfg, :attempts, @default_attempts), else: 1),
       transport: Keyword.get(cfg, :transport, ReqLLM)
     }
+  end
+
+  # The first-chunk deadline (see the moduledoc). Config first, environment second,
+  # ten minutes otherwise.
+  defp ttfb_ms do
+    cfg = Application.get_env(:harness, __MODULE__, [])
+
+    case Keyword.get(cfg, :ttfb_ms) do
+      nil ->
+        case System.get_env("HARNESS_TTFB_MS") do
+          nil ->
+            @default_ttfb_ms
+
+          value ->
+            case Integer.parse(value) do
+              {ms, ""} when ms > 0 -> ms
+              _ -> @default_ttfb_ms
+            end
+        end
+
+      ms when is_integer(ms) and ms > 0 ->
+        ms
+
+      _ ->
+        @default_ttfb_ms
+    end
   end
 
   defp attempt_opts(opts, n, policy, last?, deadline) do
