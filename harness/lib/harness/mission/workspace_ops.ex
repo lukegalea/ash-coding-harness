@@ -41,7 +41,7 @@ defmodule Harness.Mission.WorkspaceOps do
            shell(
              Path.join(worktree_dir, "harness"),
              "mix deps.get --quiet && mix compile",
-             15 * 60 * 1000
+             build_ms()
            ) do
       # No `| tail` inside the command: a pipe would make the exit status
       # the pipe's (always 0), masking a failed compile. `shell/3` keeps the
@@ -408,6 +408,24 @@ defmodule Harness.Mission.WorkspaceOps do
     case run(cwd, command, 40) do
       {:ok, _out} -> :ok
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A fresh worktree compiles every dependency: ~15 minutes idle, and a loaded host with
+  # two parallel worktrees has measured past that (2026-12-16: two parallel setups both
+  # hit the old 15-minute cap). `HARNESS_WORKTREE_BUILD_MS` raises it per environment.
+  @build_default_ms 15 * 60 * 1000
+
+  defp build_ms do
+    case System.get_env("HARNESS_WORKTREE_BUILD_MS") do
+      nil ->
+        @build_default_ms
+
+      value ->
+        case Integer.parse(value) do
+          {ms, ""} when ms > 0 -> ms
+          _ -> @build_default_ms
+        end
     end
   end
 
