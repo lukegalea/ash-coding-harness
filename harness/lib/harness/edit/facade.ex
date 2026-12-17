@@ -19,6 +19,7 @@ defmodule Harness.Edit.Facade do
   """
 
   alias Harness.Daemons.Pool
+  alias Harness.Mission.PathScope
 
   @timeout 15 * 60 * 1000
   @grace_s 30
@@ -74,6 +75,8 @@ defmodule Harness.Edit.Facade do
       true ->
         with {:ok, 0, dry} <- task(harness_dir, [op, name_path], body, anchor: args),
              :ok <- dry_clean?(dry),
+             :ok <-
+               in_scope(workspace_path, harness_dir, dry["file"], fetch(args, "__write_scope")),
              {:ok, 0, applied} <-
                task(harness_dir, [op, name_path], body,
                  write: true,
@@ -90,6 +93,19 @@ defmodule Harness.Edit.Facade do
         end
     end
   end
+
+  # The entity's file is known once the dry run has found it: relative to the app, or
+  # absolute. A report that names none is refused under a scope.
+  defp in_scope(_workspace, _app, _file, nil), do: :ok
+
+  defp in_scope(workspace, app, file, scope) when is_binary(file) do
+    case AshAgentTools.Kit.resolve(workspace, Path.expand(file, app)) do
+      {:ok, _absolute, path} -> PathScope.check(scope, [path])
+      {:error, _reason} -> PathScope.check(scope, [file])
+    end
+  end
+
+  defp in_scope(_workspace, _app, _file, scope), do: PathScope.check(scope, ["ash_edit"])
 
   # A dry run whose report carries an error is not a clean plan:
   # surface its diagnostics, make no write.

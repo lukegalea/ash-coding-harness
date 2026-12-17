@@ -15,6 +15,7 @@ defmodule Harness.ToolCall.Actions do
   require Ash.Query
 
   alias Harness.Execution.Executor
+  alias Harness.Mission.PathScope
 
   @doc false
   def dispatch(input, _opts, context, tool) do
@@ -41,7 +42,9 @@ defmodule Harness.ToolCall.Actions do
                 {:error, {:workspace_unavailable, reason}}
 
               {:ok, path} ->
-                resolve_executor().execute(path, tool, run_args(tool, args, input))
+                with {:ok, args} <- in_scope(tool, args, path, input) do
+                  resolve_executor().execute(path, tool, run_args(tool, args, input))
+                end
             end
           end
         end
@@ -354,21 +357,38 @@ defmodule Harness.ToolCall.Actions do
 
   defp record_intent(_input, _tool, _args, _result), do: :ok
 
-  # The `run` verb resolves the mission write scope from the
-  # run's mission, which lives in the dispatch context, not the args. The
-  # injected key never reaches the journal (it takes the raw vendor
-  # arguments) and `Harness.Action.Run.run/3` pops it before validating.
-  defp run_args("run", args, input) do
-    case run_id_of(input) do
-      nil -> args
-      run_id -> Map.put(args, "__run_id", run_id)
+  # The tools that write the one file their `path` names.
+  @writes_path ~w(write edit apply_edit edit_symbol edit_section edit_json)
+  # The tools that know which files they change only once they have read their arguments.
+  @writes_many ~w(run rewrite ash_edit shell)
+
+  # Every tool that writes is held to the files the run's mission was approved for
+  # (`Harness.Mission.PathScope`), here, where all of them pass. A tool in `@writes_many` is
+  # given the scope and asks it itself. It is always set, over anything the model sent under
+  # that name, and never reaches the journal, which takes the raw vendor arguments.
+  defp in_scope(tool, args, root, input) when tool in @writes_path do
+    with {:ok, scope} <- PathScope.for_run(run_id_of(input)),
+         {:ok, _absolute, path} <- AshAgentTools.Kit.resolve(root, args["path"]),
+         :ok <- PathScope.check(scope, [path]) do
+      {:ok, args}
+    else
+      {:error, {:out_of_scope, _message}} = refused -> refused
+      # No path, or one outside the workspace: the tool refuses it with its own message.
+      {:error, _reason} -> {:ok, args}
     end
   end
+
+  defp in_scope(tool, args, _root, input) when tool in @writes_many do
+    with {:ok, scope} <- PathScope.for_run(run_id_of(input)),
+         do: {:ok, Map.put(args, "__write_scope", scope)}
+  end
+
+  defp in_scope(_tool, args, _root, _input), do: {:ok, args}
 
   # (DIGEST-CHAIN): an `apply_edit` call carries the governed
   # invocation's key, `run:<run>:<step>:<tool call>`, so the kit knows which
   # model turn made it and can tell a sibling of an edit it already applied
-  # (`Harness.Edit.Rebase`). Like `__run_id` it never reaches the journal:
+  # (`Harness.Edit.Rebase`). Like `__write_scope` it never reaches the journal:
   # the journal takes the raw vendor arguments, and the kit pops the key
   # before the router sees the call.
   defp run_args("apply_edit", args, input) do

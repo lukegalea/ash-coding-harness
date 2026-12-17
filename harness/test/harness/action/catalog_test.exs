@@ -110,7 +110,7 @@ defmodule Harness.Action.CatalogTest do
     {:ok, decl} = Catalog.fetch("fs.rm")
     {:ok, inside} = Catalog.validate(decl, %{"paths" => ["harness/test/x_test.exs"]})
     {:ok, outside} = Catalog.validate(decl, %{"paths" => ["README.md"]})
-    scope = %{"write_paths" => ["harness/"]}
+    scope = ["harness/**"]
 
     assert :ok = Catalog.authorize(decl, inside, scope)
     assert {:error, message} = Catalog.authorize(decl, outside, scope)
@@ -251,7 +251,7 @@ defmodule Harness.Action.CatalogTest do
     {:ok, decl} = Catalog.fetch("git.push")
     assert decl.lane == :reserved
 
-    for scope <- [nil, %{"write_paths" => ["harness/"]}] do
+    for scope <- [nil, ["harness/**"]] do
       {:ok, clean} = Catalog.validate(decl, %{"refspec" => "main"})
       {:error, message} = Catalog.authorize(decl, clean, scope)
       assert message =~ "reserved lane"
@@ -265,7 +265,7 @@ defmodule Harness.Action.CatalogTest do
         "paths" => ["harness/test/tmp.exs", "notes/scratch.txt"]
       })
 
-    scope = %{"write_paths" => ["harness/"]}
+    scope = ["harness/**"]
 
     {:error, message} = Catalog.authorize(Catalog.fetch("git.clean") |> elem(1), clean, scope)
     assert message =~ "notes/scratch.txt"
@@ -292,16 +292,12 @@ defmodule Harness.Action.CatalogTest do
     assert :ok = Catalog.authorize(Catalog.fetch("git.clean") |> elem(1), clean, nil)
   end
 
-  test "mix.test's target tokens are scope-checked under the app dir" do
+  test "running a test changes no file, so no scope limits it" do
     {:ok, decl} = Catalog.fetch("mix.test")
+    {:ok, clean} = Catalog.validate(decl, %{"target" => "test/a_test.exs"})
 
-    {:ok, clean} =
-      Catalog.validate(decl, %{"target" => "harness/test/a_test.exs:4 harness/test/b_test.exs"})
-
-    {:error, message} =
-      Catalog.authorize(decl, clean, %{"write_paths" => ["harness/lib/"]})
-
-    assert message =~ "harness/test/a_test.exs"
+    for scope <- [nil, [], ["harness/lib/**"]],
+        do: assert(:ok = Catalog.authorize(decl, clean, scope))
   end
 
   # -- the pure composer -------------------------------------------------------

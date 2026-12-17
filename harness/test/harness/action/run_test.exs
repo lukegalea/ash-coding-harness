@@ -64,7 +64,7 @@ defmodule Harness.Action.RunTest do
   end
 
   test "the mission's write scope gates a destructive verb's paths", %{root: root} do
-    scope = %{"write_paths" => ["harness/"]}
+    scope = ["harness/**"]
 
     {:error, {:run_contract, message}} =
       Run.run(root, %{"verb" => "git.clean", "params" => %{"paths" => ["notes/scratch.txt"]}},
@@ -88,7 +88,7 @@ defmodule Harness.Action.RunTest do
        %{
          root: root
        } do
-    scope = %{"write_paths" => ["harness/"]}
+    scope = ["harness/**"]
 
     {:error, {:run_contract, message}} =
       Run.run(root, %{"verb" => "fs.rm", "params" => %{"paths" => ["notes/scratch.txt"]}},
@@ -156,7 +156,7 @@ defmodule Harness.Action.RunTest do
     # fs.rm declares no alias: `path` is refused, never read as `paths` and scope-checked
     {:error, {:run_contract, message}} =
       Run.run(root, %{"verb" => "fs.rm", "params" => %{"path" => "notes/scratch.txt"}},
-        scope: %{"write_paths" => ["notes"]}
+        scope: ["notes/**"]
       )
 
     assert message =~ ~s(fs.rm takes no "path")

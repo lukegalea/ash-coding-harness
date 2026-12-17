@@ -35,6 +35,7 @@ defmodule Harness.Action.Catalog do
   """
 
   alias AshAgentTools.Kit
+  alias Harness.Mission.PathScope
 
   defstruct [
     :name,
@@ -845,15 +846,19 @@ defmodule Harness.Action.Catalog do
 
   # --- policy: the mission scope gates the effect classes ---------------------
 
+  # The effect verbs that change files of the workspace. `mix.test`, `mix.migrate` and
+  # `mix.eval` change none they declare.
+  @changes_files ~w(git.clean git.commit mix.format mix.codegen fs.rm)
+
   @doc """
   The policy gate over a validated declaration: `:ok`, or a teaching
-  error. `scope` is the run's mission write scope — `nil` (no mission:
-  the workspace is the scope) or `%{"write_paths" => [prefixes]}`. The
-  reserved lane is never auto-approved; effect verbs' declared paths must
-  sit inside the mission's write scope when one exists. Observation verbs
-  run free.
+  error. `scope` is the files the run may change (`Harness.Mission.PathScope`):
+  `nil` for the whole workspace, or the mission's approved globs. The
+  reserved lane is never auto-approved; the paths a file-changing verb
+  declares must be inside the scope, and under a scope of none it does not
+  run at all. Every other verb runs free.
   """
-  @spec authorize(t(), %{String.t() => term()}, map() | nil) :: :ok | {:error, String.t()}
+  @spec authorize(t(), %{String.t() => term()}, PathScope.t()) :: :ok | {:error, String.t()}
   def authorize(%__MODULE__{lane: :reserved} = decl, _clean, _scope) do
     {:error,
      "#{decl.name} is on the reserved lane — the catalog auto-approves no push. " <>
@@ -861,56 +866,22 @@ defmodule Harness.Action.Catalog do
        "moves the lane may run it; nothing in this workspace does. The mission scope gates the reserved effects."}
   end
 
-  def authorize(%__MODULE__{kind: :observation}, _clean, _scope), do: :ok
+  def authorize(%__MODULE__{name: name} = decl, clean, scope) when name in @changes_files do
+    # With no path named the verb works on the whole tree, which a scope of none refuses.
+    paths = if scope == [], do: ["."], else: scoped_paths(decl, clean)
 
-  def authorize(%__MODULE__{} = decl, clean, %{"write_paths" => prefixes})
-      when is_list(prefixes) and prefixes != [] do
-    case scoped_paths(decl, clean) do
-      [] ->
-        :ok
-
-      paths ->
-        outside = Enum.filter(paths, &(not in_scope?(&1, prefixes)))
-
-        if outside == [] do
-          :ok
-        else
-          {:error,
-           "#{decl.name}'s paths #{Enum.map_join(outside, ", ", &inspect/1)} are outside the mission's " <>
-             "write scope #{inspect(prefixes)} — effect verbs act inside the declared scope only. " <>
-             "Observation verbs run anywhere in the workspace."}
-        end
-    end
+    with {:error, {:out_of_scope, message}} <- PathScope.check(scope, paths),
+         do: {:error, "#{name}: #{message}"}
   end
 
-  # No mission (or an empty scope): the workspace is the scope; ShellGuard
-  # fences the composed command at execution.
-  def authorize(%__MODULE__{kind: :effect}, _clean, _scope), do: :ok
+  def authorize(%__MODULE__{}, _clean, _scope), do: :ok
 
   # The declared paths a scope check applies to (root-relative).
   defp scoped_paths(%__MODULE__{cwd: :app}, clean) do
-    clean
-    |> Enum.flat_map(fn
-      {"paths", paths} when is_list(paths) -> paths
-      {"target", target} when is_binary(target) -> String.split(target, " ", trim: true)
-      _ -> []
-    end)
-    |> Enum.map(fn p -> @app_dir |> Path.join(p |> path_file() |> app_rel()) end)
+    for path <- clean["paths"] || [], do: Path.join(@app_dir, path |> path_file() |> app_rel())
   end
 
-  defp scoped_paths(%__MODULE__{cwd: :root, name: "git." <> _}, clean),
-    do: (is_list(clean["paths"]) && clean["paths"]) || []
-
-  defp scoped_paths(%__MODULE__{cwd: :root, name: "fs.rm"}, clean), do: clean["paths"] || []
-
-  defp scoped_paths(%__MODULE__{}, _clean), do: []
-
-  defp in_scope?(path, prefixes) do
-    Enum.any?(prefixes, fn prefix ->
-      base = String.trim_trailing(prefix, "/")
-      path == base or String.starts_with?(path, base <> "/")
-    end)
-  end
+  defp scoped_paths(%__MODULE__{}, clean), do: clean["paths"] || []
 
   # --- the census projection ---------------------------------------------------
 

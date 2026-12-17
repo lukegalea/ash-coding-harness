@@ -63,10 +63,9 @@ defmodule Harness.Action.Run do
   Runs one `run` call against the workspace at `root`.
 
   `args` is the dispatched argument map (string keys): `"verb"`, `"params"`,
-  `"timeout"`, and (injected by the dispatcher, never model-visible)
-  `"__run_id"` for the mission-scope resolution. `opts[:scope]` overrides
-  the resolved mission write scope (tests, and callers that already hold
-  the scope).
+  `"timeout"`, and (set by the dispatcher, never model-visible)
+  `"__write_scope"`, the files the run may change (`Harness.Mission.PathScope`).
+  `opts[:scope]` gives it directly; without either the whole workspace is the scope.
 
   Returns the kit shell's result payload annotated with the verb, the
   effect class and the exit's meaning — or `{:error, {:run_contract,
@@ -74,15 +73,8 @@ defmodule Harness.Action.Run do
   """
   @spec run(String.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
   def run(root, args, opts \\ []) do
-    run_id = opts[:run_id] || args["__run_id"]
-    args = Map.delete(args, "__run_id")
-
-    scope =
-      if Keyword.has_key?(opts, :scope) do
-        opts[:scope]
-      else
-        mission_scope(run_id)
-      end
+    {given, args} = Map.pop(args, "__write_scope")
+    scope = Keyword.get(opts, :scope, given)
 
     with {:ok, decl, command, aliased} <- decide(args, scope) do
       execute(root, decl, command, args["timeout"])
@@ -257,57 +249,6 @@ defmodule Harness.Action.Run do
   end
 
   defp annotate(other, _decl), do: other
-
-  # The run's mission write scope, resolved best-effort: a run with no
-  # mission (the bench's plain arms) leaves the workspace as the scope; a
-  # lookup failure never fails the decision it would gate.
-  defp mission_scope(nil), do: nil
-
-  defp mission_scope(run_id) when is_binary(run_id) do
-    with {:ok, %{rows: [[mission_id]]}} <-
-           Harness.Repo.query(
-             "select mission_id from runs where id = $1::uuid and mission_id is not null",
-             [run_id]
-           ) do
-      write_scope(mission_id)
-    else
-      _ -> nil
-    end
-  rescue
-    _ -> nil
-  end
-
-  # The mission's write scope from the catalogue item: %{"write_paths" => ...}
-  # when the entry declares any, else nil (the workspace is the scope).
-  defp write_scope(mission_id) do
-    case catalogue_item(mission_id) do
-      {:ok, item} ->
-        case item[:write_scope] do
-          %{"paths" => paths} when is_list(paths) and paths != [] -> %{"write_paths" => paths}
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
-  rescue
-    _ -> nil
-  end
-
-  defp catalogue_item(mission_id) do
-    # The harness's own read (the gate is the harness's decision, not the
-    # model's): the owner actor, as everywhere the harness reads its
-    # run state.
-    case Ash.get(Harness.Execution.Mission, mission_id,
-           actor: Harness.Execution.Identity.owner_actor(),
-           not_found_error?: false
-         ) do
-      {:ok, mission} -> Harness.Mission.Catalogue.item(mission.goal_item)
-      _ -> :error
-    end
-  rescue
-    _ -> :error
-  end
 
   # --- the intent row ---------------------------------------------------------
 
