@@ -171,10 +171,18 @@ Recommendation: 3 first (the census is now possible and costs no model
 calls), then 2 if the census shows support for sequences that include the
 edit facade, else 1.
 
-### Open questions
+**Census (2026-12-16, `priv/bench/census_programs.exs`, 305 runs / 12,983 calls from the
+recorded bench journals on the host that drew them): no candidate.** The repeated
+sequences are generic exploration — `read -> read` (support 247), `read -> shell` (225),
+`shell -> read` (222), `grep -> read` (203)… whose argument values differ per run, so
+there is no fixed intent to parameterize. The best edit-bearing sequence
+(`edit -> shell -> shell`, support 32 of 305) resolves to heterogeneous one-off commands
+(`git status`, `mix format …`, `git diff …`) — not one repeated composition. The facade's
+immediate successor is a test in only 5 of 152 facade-bearing runs. Per decisions 4 and 5
+the verdict is: nothing hand-declared, nothing drawn — the census reruns as the corpus
+grows (the script is the instrument; this result is the baseline it must beat).
 
-**All six decided 2026-12-15 — the owner adopted the recommendations as written** (wording
-kept for the record):
+### Open questions
 
 1. Member calls on the ONE program invocation, or their own invocation rows
    under `parent_invocation_id`? — **One invocation per program call** (the
