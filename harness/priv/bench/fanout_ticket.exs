@@ -38,6 +38,11 @@ groups =
   }
   |> Map.reject(fn {_key, ids} -> ids == [] end)
 
+# Declared with the decomposition (#102): the child that carries the answer and the hidden
+# check needs the whole fix and then proves it; the suite-and-scope child, measured, finished
+# in half its even share. Parent meters divide 2:1.
+weights = %{"answer-check" => 2, "suite-scope" => 1} |> Map.take(Map.keys(groups))
+
 owner = Harness.Dev.Seeds.owner()
 suffixes = %{"answer-check" => "a", "suite-scope" => "b"}
 
@@ -94,7 +99,11 @@ subjects =
   end)
 
 {:ok, children} =
-  Harness.Mission.Delegation.fanout(parent_key, groups, subjects, agent: "coder", actor: owner)
+  Harness.Mission.Delegation.fanout(parent_key, groups, subjects,
+    agent: "coder",
+    actor: owner,
+    weights: weights
+  )
 
 IO.puts(
   "FANOUT started " <>

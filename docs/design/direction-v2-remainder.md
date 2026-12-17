@@ -91,8 +91,10 @@ table presented in session; wording below kept for the record):
 2. ~~One workspace per child, or shared?~~ **One per child** (the caller supplies each
    child's subject); shared only once the writer lease exists.
 3. ~~Envelope?~~ **The parent bounds the sum by construction**: the children's meters are
-   a partition of the parent's (quotient each, remainder to the first child); the wall
-   deadline is the parent's, children concurrent inside it.
+   a partition of the parent's, in proportion to weights the decomposition declares
+   (equal by default; amended 2026-12-17 after the first real run, below), the floor of
+   each share to each child and the remainder to the first; the wall deadline is the
+   parent's, children concurrent inside it.
 4. ~~Repair semantics?~~ **Repair in the child** (the done-condition's loop), then one
    bounded respawn, then parent failure. Landed: `Delegation.respawn/3` / `settle/3` —
    a child whose run ended (`completed`/`failed`/`cancelled`) with `not_met` or
@@ -331,3 +333,17 @@ their own workspace, so partitioning the criteria does not partition the work, a
 even meter split (30 each of the parent's 60) starves the child that carries the heavier
 criteria while the other leaves half its share unspent. A weighted split, or children
 sized by their criteria's cost, is the owner's call (decision 3 stands as written).
+
+### Weighted split, h11 rerun
+
+Weights are now declared with the decomposition (`Delegation.fanout/4` `:weights`, child key
+to positive integer; the driver declares `answer-check` 2, `suite-scope` 1, so the parent's
+60 tool calls divide 40/20). One run on the same ticket and model: both children parked on
+their tool-call limit, `answer-check` at 40/40 (its workspace carried a fix and an added
+test, no verdict yet) and `suite-scope` at 20/20, folded `insufficient 0/2`; the even-split
+run before it had `suite-scope` complete at 15 of 30. So the child that finishes in 15–20
+calls on one draw and the one that needs more than 40 on another are inside the model's
+own variance (a single agent solved this ticket in 13 and in 29 calls), and a split of a
+60-call parent cannot cover two children that each do the whole fix. The weights are
+mechanism; the level is not settled: either the parent's declared envelope is sized for the
+fan-out (n children, each a ticket's worth) or the criteria split must also split the work.
