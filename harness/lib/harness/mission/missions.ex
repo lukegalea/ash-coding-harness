@@ -5,7 +5,10 @@ defmodule Harness.Mission.Missions do
 
   `define_and_approve/2` defines a catalogue item as a mission for an agent's
   latest published version and approves it as the owner, a person, over the
-  digest of what was defined (`AshAgent.Mission.Approval.digest/1`). In this
+  digest of what was defined (`AshAgent.Mission.Approval.digest/1`). A run calls only
+  the actions its mission's write scope names, so an item that names none is approved
+  for the version's own tool targets; its `"paths"` keep the file tools within bounds
+  (`Harness.Mission.PathScope`). In this
   one-person shop the owner who asks for the mission is the person who approves
   it; the approval still binds the digest, so a revision needs approving again.
 
@@ -117,10 +120,22 @@ defmodule Harness.Mission.Missions do
       ])
       |> Map.merge(%{agent_key: agent, agent_version_id: version.id})
       |> Map.merge(Map.new(Keyword.drop(opts, [:actor, :agent])))
+      |> Map.update(:write_scope, %{"actions" => targets(version)}, &with_actions(&1, version))
 
     Mission
     |> Ash.Changeset.for_create(:define, attrs, actor: actor)
     |> Ash.create()
+  end
+
+  # A run may call only what its mission's scope names (`AshAgent.Mission.Scope`). An item that
+  # names no actions is approved for its agent version's own tools; one that names any keeps them.
+  defp with_actions(scope, version) do
+    scope = Map.new(scope || %{}, fn {key, value} -> {to_string(key), value} end)
+    Map.put_new_lazy(scope, "actions", fn -> targets(version) end)
+  end
+
+  defp targets(version) do
+    for %{"target" => target} <- version.toolset || [], uniq: true, do: target
   end
 
   defp published_version(agent) do

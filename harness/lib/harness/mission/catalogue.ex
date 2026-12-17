@@ -109,7 +109,7 @@ defmodule Harness.Mission.Catalogue do
          max_prompt_tokens: meta.budget.tokens,
          max_tool_calls: meta.budget.steps,
          deadline: div(meta.budget.wall_ms, 1000),
-         write_scope: %{"paths" => if(code?(ticket), do: @code_scope, else: []), "actions" => []},
+         write_scope: %{"paths" => if(code?(ticket), do: @code_scope, else: [])},
          checks: checks(ticket, check)
        }}
     else
