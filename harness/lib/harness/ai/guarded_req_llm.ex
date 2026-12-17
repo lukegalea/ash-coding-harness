@@ -208,16 +208,12 @@ defmodule Harness.AI.GuardedReqLLM do
         ttfb = ttfb_ms()
 
         # The drain blocks on the stream; a call that never delivers a first chunk would
-        # sit past the lease. Run it under the deadline: on timeout the task is killed
-        # (the hung connect dies with it), the attempt is closed `:failed` (error `ttfb`)
-        # and the same call is asked again, on the same terms as a truncated reply.
-        drain_task = Task.async(fn -> drain(response, limit) end)
-
-        drained =
-          case Task.yield(drain_task, ttfb) do
-            {:ok, result} -> {:drained, result}
-            _other -> (Task.shutdown(drain_task, :brutal_kill) && :ttfb_timeout) || :ttfb_timeout
-          end
+        # sit past the lease. It runs in a task that tells this process when its first
+        # chunk lands; no first chunk within the deadline kills the task (the hung connect
+        # dies with it), closes the attempt `:failed` (error `ttfb`) and asks the same call
+        # again, on the same terms as a truncated reply. Once a chunk has landed the
+        # deadline is spent: the stream is held by the stall limits alone.
+        drained = drain_within(response, limit, ttfb)
 
         case drained do
           {:drained, {:ok, chunks, content, estimate}} ->
@@ -342,10 +338,44 @@ defmodule Harness.AI.GuardedReqLLM do
   # reverse and the output text as iodata. Under a cap the thinking chunks
   # and bytes are counted, and the reduce stops the moment the estimate
   # reaches it: `{:capped, estimate}`.
-  defp drain(%ReqLLM.StreamResponse{stream: raw}, limit) do
+  # `{:drained, result}` of `drain/3`, or `:ttfb_timeout` when no first chunk landed within
+  # `ttfb` ms. A task that finishes in the window between the timeout and its shutdown
+  # keeps its result.
+  defp drain_within(response, limit, ttfb) do
+    tag = make_ref()
+    parent = self()
+
+    task =
+      Task.async(fn -> drain(response, limit, fn -> send(parent, {tag, :first_chunk}) end) end)
+
+    receive do
+      {^tag, :first_chunk} ->
+        {:drained, Task.await(task, :infinity)}
+
+      {ref, result} when ref == task.ref ->
+        Process.demonitor(ref, [:flush])
+        {:drained, result}
+    after
+      ttfb ->
+        case Task.shutdown(task, :brutal_kill) do
+          {:ok, result} -> {:drained, result}
+          _ -> :ttfb_timeout
+        end
+    end
+    |> tap(fn _ ->
+      receive do
+        {^tag, :first_chunk} -> :ok
+      after
+        0 -> :ok
+      end
+    end)
+  end
+
+  defp drain(%ReqLLM.StreamResponse{stream: raw}, limit, on_first) do
     drained =
       Enum.reduce_while(raw, {[], [], 0, 0}, fn chunk,
                                                 {chunks, text, think_chunks, think_bytes} ->
+        if chunks == [], do: on_first.()
         text = if chunk.type == :content, do: [text, chunk.text || ""], else: text
 
         {think_chunks, think_bytes} =

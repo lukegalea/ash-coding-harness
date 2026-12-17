@@ -115,6 +115,15 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
     end)
   end
 
+  defp stream({:trickle, gap_ms, text}, _opts) do
+    # A healthy stream: the first chunk is immediate, then chunks keep coming, the whole
+    # taking longer than the first-chunk deadline.
+    Elixir.Stream.map(1..4, fn i ->
+      if i > 1, do: Process.sleep(gap_ms)
+      if i == 4, do: ReqLLM.StreamChunk.text(text), else: ReqLLM.StreamChunk.thinking("w")
+    end)
+  end
+
   defp stream({:slow, ms, text}, _opts) do
     Elixir.Stream.resource(
       fn ->
@@ -390,6 +399,17 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert {one.attempt, one.status, one.stalled} == {1, :failed, false}
       assert one.error =~ "ttfb"
       assert {two.attempt, two.status} == {2, :completed}
+    end
+
+    test "a stream that delivers its first chunk in time is not cut by the deadline" do
+      use_transport(stall_ms: 5_000, ttfb_ms: 100)
+      Transport.script!([{:trickle, 80, "done"}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      assert {:ok, response} = call(caller)
+      assert List.last(Enum.to_list(response.stream)).text == "done"
+      assert [%{attempt: 1, status: :completed}] = rows(caller)
     end
 
     test "a call that never delivers a first chunk fails on its last attempt" do
