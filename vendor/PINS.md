@@ -9,10 +9,16 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `ce7f70c41ebc6bbd0d3ee659590a1f6f92a43d95` | `main` (head after #82, 2026-12-17: a run is held to its mission's approval and write scope at every call; one account per mission; a mission with paths names its `path_enforcer`; call usage recorded whatever became of the run; a renewed lease is never taken over; `AshAgent.Program` allows only what it is given; agent labels; criterion reviews) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `f5b4ddea0b8df5674a1d724eeba39f4577b93a9f` | `main` (head after #89, 2026-12-18: a tool's result can be checked before the model reads it; tests of what a mission's approval and envelope hold to) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
-| `ash_judgments` | `934c3ad0a60694ca42210220ece7681c39924e52` | `main` (head after #70, 2026-12-16: the random audit's draw) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
-| `ash_acceptance` | `a9a96e75d5478574506676dddbf5618e049ce662` | `main` (head after #41, 2026-12-18: certification packet and band table) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
+| `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+2026-12-18: ash_agent `ce7f70c` → `f5b4dde` — a tool may declare a check of its result, run before
+the model reads it (`AshAgent.ResultCheck`); no tool here declares one, and no table changes.
+`ash_judgments` and `ash_acceptance` moved to their package heads; both deltas are tests only. The
+same change takes the advisory releases of `ash`, `ash_sql`, `decimal`, `hpax`, `mint`, `phoenix` and
+`postgrex` in `harness/mix.lock`.
 
 2026-12-18: `ash_agent_tools`, `ash_judgments` and `ash_acceptance` moved to their package heads.
 `ash_agent_tools` now depends on `ash_induction` (a git dependency, pure Elixir); the

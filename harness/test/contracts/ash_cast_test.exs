@@ -24,7 +24,7 @@ defmodule Harness.Contracts.AshCastTest do
   @moduletag :contract
 
   @doc "The versions this file was written against (`Harness.Contracts.PinsTest` compares them with `mix.lock`)."
-  def pins, do: [ash: "3.39.1"]
+  def pins, do: [ash: "3.42.1"]
 
   # The cast an action argument goes through: cast_input, then the constraints.
   defp cast(value, constraints) do
