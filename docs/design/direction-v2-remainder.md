@@ -379,3 +379,29 @@ workspace, done-condition and model.
   small. Wall time was not measured.
 - Not tested: a hard ticket (neither arm failed on capability), a weaker model, and fan-out where
   the parts share files. Draws are few: 5, 3 and 3.
+
+### Context census (is there a window to protect?)
+
+`priv/bench/context_census.exs` reads the provider's own `input_tokens` from every journaled
+run-loop model call (10,123 calls, 325 runs, all DeepSeek; local-model calls carry no usage). The
+tool-traffic estimate used earlier (journal bytes / 4) was about 3x too low: it leaves out the
+fixed prompt and tool schemas (7.3k tokens at call 1) and the model's own turns.
+
+| | input tokens |
+| --- | --- |
+| per call | p50 35k, p90 90k, max 275k |
+| per-run peak | p50 50k, p90 110k, max 275k |
+| growth (runs of 40+ calls) | 7k at call 1, 25k at 10, 43k at 20, 60k at 30, 72k at 40 |
+| runs peaking above | 32k: 82%, 64k: 33%, 100k: 12%, 128k: 8% |
+| peak by outcome | met (121 runs) p50 62k; not met (6 runs) p50 175k, 101 calls |
+
+- The declared windows are 262k to 1M tokens, so no run came near a hard window (the largest is
+  about 26% of the 1M window). The case for protecting context is cost and focus, not capacity,
+  unless a serve runs a much smaller window than its registry entry.
+- What a call carries is mostly exploration: weighting each tool result by the calls it stays in
+  context for, `read`/`grep`/`glob`/`ash_describe`/`memory_search` are 66% (edits 11%, other
+  23%). Of the tokens `read` returned, 25% were in files later edited, 16% re-read a file not
+  edited, and 59% were first reads of files never edited. These are upper bounds on what a
+  digest could drop: orientation reads still inform the edit.
+- The six unmet runs are long (101 calls at the median) and large, which confounds size with
+  difficulty; nothing here shows context size causing a failure.
