@@ -39,9 +39,9 @@ add() {
   echo "vendor/$repo @ $sha"
 }
 
-add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "ce7f70c41ebc6bbd0d3ee659590a1f6f92a43d95"
+add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "f5b4ddea0b8df5674a1d724eeba39f4577b93a9f"
 add ash_agent_tools "https://github.com/lukegalea/ash_agent_tools.git" "dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b"
-add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "934c3ad0a60694ca42210220ece7681c39924e52"
-add ash_acceptance  "https://github.com/lukegalea/ash_acceptance.git"  "a9a96e75d5478574506676dddbf5618e049ce662"
+add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "a8db513d03b04f6354549fd391bea6725d7063e9"
+add ash_acceptance  "https://github.com/lukegalea/ash_acceptance.git"  "abc4cf22015c5e3f3cdf62f737ece02ee53d4b41"
 
 echo "vendors ready: $(ls -d */ | tr '\n' ' ')"
