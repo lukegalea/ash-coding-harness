@@ -109,6 +109,21 @@ defmodule Harness.Mission.PathScopeTest do
       refute inspect(call(ctx, "run", tests)) =~ "write scope"
     end
 
+    test "a raw shell command that writes across the project is refused", ctx do
+      for command <- ["mix format", "mix ash.codegen x", "mix deps.get"] do
+        assert %{"ok" => false, "error" => error} = call(ctx, "shell", %{"command" => command}),
+               command
+
+        assert error =~ "writes across the project", command
+      end
+
+      # The controls: looking is not writing, and the whole workspace admits the command.
+      assert %{"ok" => true} = call(ctx, "shell", %{"command" => "ls harness/lib"})
+      assert :ok = PathScope.check_command(@code, "mix format --check-formatted")
+      assert :ok = PathScope.check_command(["**"], "mix format")
+      assert :ok = PathScope.check_command(nil, "mix format")
+    end
+
     test "reading is not limited, and the model cannot name a scope of its own", ctx do
       assert %{"ok" => true} = call(ctx, "read", %{"path" => "docs/a.ex"})
 

@@ -62,22 +62,42 @@ defmodule Harness.Mission.PathScope do
     end
   end
 
-  # The commands the raw shell allows that change files, and they name none.
-  @changes_files ~w(format ash.codegen deps.get)
+  # The commands the raw shell allows that change files, each with the flags that make it
+  # only look. They write across the project, and what they name (if anything) is relative
+  # to the shell's directory, so only a scope of the whole workspace admits a writing form.
+  @changes_files %{
+    "format" => ~w(--check-formatted --dry-run),
+    "ash.codegen" => ~w(--check --dry-run),
+    "deps.get" => []
+  }
 
   @doc """
-  `check/2` for a raw shell command. The shell's allow-list has three that change files,
-  across the whole project, so only a scope of none refuses them.
+  `check/2` for a raw shell command. A command that would change files is refused unless
+  `scope` is the whole workspace; the `run` tool's verbs name their files and are checked
+  one by one.
   """
   @spec check_command(t(), String.t() | nil) :: :ok | {:error, {:out_of_scope, String.t()}}
-  def check_command([], command) when is_binary(command) do
-    case String.split(command) do
-      ["mix", task | _] when task in @changes_files -> check([], ["mix #{task}"])
+  def check_command(nil, _command), do: :ok
+
+  def check_command(scope, command) when is_binary(command) do
+    with ["mix", task | args] <- String.split(command),
+         {:ok, look_only} <- Map.fetch(@changes_files, task),
+         false <- Enum.any?(args, &(&1 in look_only)),
+         false <- "**" in scope do
+      {:error, {:out_of_scope, command_refusal(scope, task)}}
+    else
       _ -> :ok
     end
   end
 
   def check_command(_scope, _command), do: :ok
+
+  defp command_refusal([], task), do: refusal([], ["mix #{task}"])
+
+  defp command_refusal(scope, task),
+    do:
+      "\"mix #{task}\" writes across the project, and this run may change only " <>
+        "#{Enum.join(scope, ", ")}. Use the run tool's verbs, which name their files."
 
   @doc "Whether `scope` covers `path`: a file it matches, or a directory it holds all of."
   @spec covers?(t(), String.t()) :: boolean()
