@@ -10,9 +10,13 @@ github.com can bootstrap them.
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
 | `ash_agent` | `ce7f70c41ebc6bbd0d3ee659590a1f6f92a43d95` | `main` (head after #82, 2026-12-17: a run is held to its mission's approval and write scope at every call; one account per mission; a mission with paths names its `path_enforcer`; call usage recorded whatever became of the run; a renewed lease is never taken over; `AshAgent.Program` allows only what it is given; agent labels; criterion reviews) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
-| `ash_agent_tools` | `c4bcf6b2bb8163e59721209cfe493d7f189974ac` | `master` (head after #58 merged, 2026-12-11: `mix ash_agent.adr`, derived ADR status and `--affected` in the domain map) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
-| `ash_judgments` | `c16ec57` | `main` (head after #66; carries #65, the four-way split discipline — Gate 0 upstream extraction, 2026-12-10) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
-| `ash_acceptance` | `ca4196ce6b1b8beafd2c81d5691d72b2bac5b4c4` | `main` (head after #31 evidence atoms, 2026-12-08 released main) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
+| `ash_judgments` | `934c3ad0a60694ca42210220ece7681c39924e52` | `main` (head after #70, 2026-12-16: the random audit's draw) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
+| `ash_acceptance` | `a9a96e75d5478574506676dddbf5618e049ce662` | `main` (head after #41, 2026-12-18: certification packet and band table) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+2026-12-18: `ash_agent_tools`, `ash_judgments` and `ash_acceptance` moved to their package heads.
+`ash_agent_tools` now depends on `ash_induction` (a git dependency, pure Elixir); the
+`ash_acceptance` additions use `ash_paper` only when a host installs it, which the harness does not.
 
 2026-12-17: ash_agent `c883537` → `ce7f70c` — the package now holds a run to what its mission's
 approval names, at every call: a live run may call only the targets in `write_scope["actions"]`

@@ -108,7 +108,10 @@ defmodule Harness.MixProject do
       # head; bump when upstream moves.
       {:ash_induction,
        git: "https://github.com/lukegalea/ash_induction.git",
-       ref: "badf5ce2ab7ad2859540cd9a3565de444ff45f12"},
+       ref: "badf5ce2ab7ad2859540cd9a3565de444ff45f12",
+       # ash_agent_tools pins an earlier commit of the same repository (an ancestor of
+       # this one); drop the override when the two pins meet.
+       override: true},
       # The two vendors disagree on ash_state_machine (ash_agent: `~> 0.2`,
       # ash_agent_tools: `~> 0.2.13`); the intersection is what we pin here
       # with the override that unifies them.
