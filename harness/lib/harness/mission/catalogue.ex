@@ -226,6 +226,9 @@ defmodule Harness.Mission.Catalogue do
           trimmed == "expect:" ->
             {prompt, expects, kv, :expect}
 
+          mode == :prompt and trimmed == "" ->
+            {prompt, expects, kv, :prompt}
+
           mode == :prompt and String.match?(line, ~r/^\s+\S/) ->
             {prompt ++ [trimmed], expects, kv, :prompt}
 
