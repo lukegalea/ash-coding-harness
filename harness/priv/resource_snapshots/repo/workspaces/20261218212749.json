@@ -21,11 +21,11 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "key",
+      "source": "path",
       "type": "text"
     },
     {
-      "allow_nil?": false,
+      "allow_nil?": true,
       "default": "nil",
       "generated?": false,
       "precision": null,
@@ -33,31 +33,55 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "spec",
-      "type": "binary"
+      "source": "key",
+      "type": "text"
     },
     {
       "allow_nil?": true,
-      "default": "%{}",
+      "default": "nil",
       "generated?": false,
       "precision": null,
       "primary_key?": false,
       "references": null,
       "scale": null,
       "size": null,
-      "source": "plan",
-      "type": "map"
+      "source": "lease",
+      "type": "text"
     },
     {
       "allow_nil?": true,
-      "default": "\"draft\"",
+      "default": "nil",
       "generated?": false,
       "precision": null,
       "primary_key?": false,
       "references": null,
       "scale": null,
       "size": null,
-      "source": "state",
+      "source": "base",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "db_name",
+      "type": "text"
+    },
+    {
+      "allow_nil?": false,
+      "default": "\"creating\"",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "status",
       "type": "text"
     },
     {
@@ -79,23 +103,8 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "AD52440F1FAA6C6A383212BE316AFF112B2BDD8DBBF0F4394DFA28B7BFC65608",
-  "identities": [
-    {
-      "all_tenants?": false,
-      "base_filter": null,
-      "index_name": "missions_unique_key_index",
-      "keys": [
-        {
-          "type": "atom",
-          "value": "key"
-        }
-      ],
-      "name": "unique_key",
-      "nils_distinct?": true,
-      "where": null
-    }
-  ],
+  "hash": "9CBCED61F3B46084D59A91375278B9C1D846FD01EE81D6E8097B4023FBF48D26",
+  "identities": [],
   "multitenancy": {
     "attribute": null,
     "global": null,
@@ -103,6 +112,6 @@
   },
   "repo": "Elixir.Harness.Repo",
   "schema": null,
-  "table": "missions",
+  "table": "workspaces",
   "temporal": null
 }
