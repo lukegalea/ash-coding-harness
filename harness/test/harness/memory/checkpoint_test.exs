@@ -185,6 +185,7 @@ defmodule Harness.Memory.CheckpointTest do
     # run read fails (surfaced as `no_run`). A map encodes to the object the
     # app itself writes.
     principal = %{"type" => "person", "id" => "owner"}
+
     insert(
       """
       INSERT INTO runs (id, run_key, agent_key, agent_version_id, input, executing_principal, status, subject_type, subject_id)

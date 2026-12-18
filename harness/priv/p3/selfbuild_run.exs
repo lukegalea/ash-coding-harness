@@ -51,9 +51,7 @@ workspace = List.first(workspaces)
 # expansion (the is/2 macro re-expands the variable and loses the
 # top-level assignment); == nil is the safe form.
 if workspace == nil do
-  IO.puts(
-    "No ready workspace under #{mission_key}; run priv/p3/workspace_setup.exs first."
-  )
+  IO.puts("No ready workspace under #{mission_key}; run priv/p3/workspace_setup.exs first.")
 
   System.halt(1)
 end
