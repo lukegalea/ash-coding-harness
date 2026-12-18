@@ -255,6 +255,21 @@ defmodule Harness.Mission.DelegationTest do
       assert Delegation.verdict(settled)["verdict"] == "met"
     end
 
+    test "settle_once awaits and never respawns: the single-agent baseline's shape" do
+      children = %{"solo" => child(:running, nil, %{run: %{id: "r0", status: :running}})}
+
+      {settled, []} =
+        Delegation.settle_once(children, %{},
+          reader: fn _ -> %{id: "r0", status: :failed, verdict: nil} end,
+          starter: fn _, _, _ -> flunk("a baseline run is never started again") end,
+          poll_ms: 1,
+          timeout_ms: 5_000
+        )
+
+      assert settled["solo"].run.status == :failed
+      assert Map.get(settled["solo"], :attempts) == nil
+    end
+
     test "a second failure stands: the parent's verdict is the fold of what is left" do
       children = %{"bad" => child(:running, nil, %{run: %{id: "r-bad", status: :running}})}
 
