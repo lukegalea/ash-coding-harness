@@ -39,16 +39,9 @@ mission_key = System.get_env("HARNESS_MISSION_KEY", run_key)
 # leave the LHS unbound, so the next reference compiles as a call.
 # Plain top-level matches and call assignments are safe, so the
 # resolution is written as matches.
-{:ok, missions} =
-  Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key), actor: owner)
-
-mission =
-  List.first(missions) ||
-    raise "no mission #{mission_key}; run priv/p3/workspace_setup.exs first"
-
 {:ok, workspaces} =
   Ash.read(
-    Ash.Query.filter(Ash.Query.new(Mission.Workspace), mission_id: mission.id, status: "ready"),
+    Ash.Query.filter(Ash.Query.new(Mission.Workspace), key: mission_key, status: "ready"),
     actor: owner
   )
 
@@ -58,9 +51,7 @@ workspace = List.first(workspaces)
 # expansion (the is/2 macro re-expands the variable and loses the
 # top-level assignment); == nil is the safe form.
 if workspace == nil do
-  IO.puts(
-    "No ready workspace under mission #{mission_key}; run priv/p3/workspace_setup.exs first."
-  )
+  IO.puts("No ready workspace under #{mission_key}; run priv/p3/workspace_setup.exs first.")
 
   System.halt(1)
 end

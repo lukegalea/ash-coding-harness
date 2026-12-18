@@ -24,7 +24,7 @@
 require Ash.Query
 
 alias Harness.Execution.{Run, Step}
-alias Harness.Mission.{Mission, Workspace}
+alias Harness.Mission.Workspace
 alias Harness.Memory.{Embedder, Extractor, Record}
 
 owner = Harness.Dev.Seeds.owner()
@@ -107,22 +107,9 @@ case Embedder.write(
 
     # -- 3. The workspace (the run's subject; tool dispatch needs it).
 
-    {:ok, missions} =
-      Ash.read(
-        Ash.Query.filter(Ash.Query.new(Mission), key: mission_key),
-        actor: owner
-      )
-
-    mission = List.first(missions)
-
-    if mission == nil do
-      IO.puts("no mission #{mission_key}; run priv/p3/workspace_setup.exs first")
-      exit({:shutdown, 1})
-    end
-
     {:ok, workspaces} =
       Ash.read(
-        Ash.Query.filter(Ash.Query.new(Workspace), mission_id: mission.id, status: "ready"),
+        Ash.Query.filter(Ash.Query.new(Workspace), key: mission_key, status: "ready"),
         actor: owner
       )
 

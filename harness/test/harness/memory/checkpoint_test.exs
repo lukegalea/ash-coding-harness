@@ -2,15 +2,13 @@ defmodule Harness.Memory.CheckpointTest do
   @moduledoc """
   Checkpoint behaviour with fake transports (no live model — OpenAI-compatible rule):
 
-    * a fixture run journal + linked mission -> the seven fields (goal,
-      acceptance, changes, tests run, failed hypotheses, open uncertainties,
-      next action) asserted deterministically, with no LocalChat call;
-    * a gap (no mission acceptance) -> the LocalChat assist fills only the gap,
-      deterministic values standing;
+    * a fixture run journal -> the deterministic fields (goal, changes, tests
+      run, failed hypotheses, open uncertainties, next action); the journal
+      holds no acceptance, so the LocalChat assist fills only that gap;
     * a failing assist -> the checkpoint is still written;
     * an unknown run -> `{:error, {:no_run, _}}`.
 
-  The run/step/mission/workspace fixtures are plain SQL rows, cleaned up in
+  The run/step fixtures are plain SQL rows, cleaned up in
   `on_exit`. Skips itself when the test database is not migrated.
   """
   use ExUnit.Case, async: false
@@ -179,21 +177,6 @@ defmodule Harness.Memory.CheckpointTest do
     )
   end
 
-  defp insert_mission(mission_id, key, spec) do
-    insert(
-      "INSERT INTO missions (id, key, spec, plan, state) VALUES ($1,$2,$3,$4,$5)",
-      [uuid(mission_id), key, :erlang.term_to_binary(spec), %{}, "accepted"]
-    )
-  end
-
-  defp insert_workspace(workspace_id, path, mission_id) do
-    insert("INSERT INTO workspaces (id, path, mission_id) VALUES ($1,$2,$3)", [
-      uuid(workspace_id),
-      path,
-      uuid(mission_id)
-    ])
-  end
-
   defp insert_run(version_id, run_id, opts) do
     # A MAP, not Jason.encode!/1: the INSERT binds the parameter as jsonb
     # (the column's type), and the repo's Postgrex JSONB encoder re-encodes
@@ -202,12 +185,6 @@ defmodule Harness.Memory.CheckpointTest do
     # run read fails (surfaced as `no_run`). A map encodes to the object the
     # app itself writes.
     principal = %{"type" => "person", "id" => "owner"}
-    mission = Keyword.get(opts, :mission)
-
-    # `mission_of/1` resolves the subject by the mission's *key* (the run's
-    # subject_id is the key, not the internal uuid), so the subject is the
-    # key the fixture registered the mission under.
-    subject_id = if mission, do: "m-#{mission}", else: nil
 
     insert(
       """
@@ -222,8 +199,8 @@ defmodule Harness.Memory.CheckpointTest do
         Keyword.get(opts, :input, "Make the canary module compile"),
         principal,
         "completed",
-        if(mission, do: "Harness.Mission.Mission"),
-        subject_id
+        nil,
+        nil
       ]
     )
   end
@@ -254,23 +231,15 @@ defmodule Harness.Memory.CheckpointTest do
   end
 
   # A completed run: get deps (fails), write the canary file, run the suite
-  # (zero exit). When `:mission` is set the run's subject links to it.
-  defp fixture(version_id, run_id, opts) do
-    mission_id =
-      case Keyword.get(opts, :mission) do
-        nil -> nil
-        _ -> Ecto.UUID.generate()
-      end
-
+  # (zero exit).
+  defp fixture(version_id, run_id, opts \\ []) do
     # Registered before any write: a fixture that crashes mid-way still gets
     # its partial rows deleted (a delete of missing rows is a no-op).
     on_exit(fn ->
       for {q, params} <- [
             {"DELETE FROM memory_records WHERE source_run_id = $1", [uuid(run_id)]},
-            {"DELETE FROM workspaces WHERE mission_id = $1", [uuid(mission_id)]},
             {"DELETE FROM agent_steps WHERE run_id = $1", [uuid(run_id)]},
             {"DELETE FROM runs WHERE id = $1", [uuid(run_id)]},
-            {"DELETE FROM missions WHERE id = $1", [uuid(mission_id)]},
             {"DELETE FROM agent_versions WHERE id = $1", [uuid(version_id)]}
           ] do
         Ecto.Adapters.SQL.query!(Harness.Repo, q, params)
@@ -281,16 +250,7 @@ defmodule Harness.Memory.CheckpointTest do
 
     insert_version(version_id)
 
-    if mission_id do
-      insert_mission(mission_id, "m-#{mission_id}", %{
-        "goal" => "Build the stale canary module",
-        "acceptance" => "mix test exits 0 and the canary pings"
-      })
-
-      insert_workspace(Ecto.UUID.generate(), Harness.TestTmp.dir("ash-cp-#{run_id}"), mission_id)
-    end
-
-    insert_run(version_id, run_id, Keyword.put(opts, :mission, mission_id))
+    insert_run(version_id, run_id, opts)
 
     insert_step(
       run_id,
@@ -379,39 +339,12 @@ defmodule Harness.Memory.CheckpointTest do
 
   # -- tests -------------------------------------------------------------------
 
-  test "writes a workspace-scoped checkpoint with the seven deterministic fields, no model call",
-       %{counter: counter} do
-    run_id = Ecto.UUID.generate()
-    version_id = Ecto.UUID.generate()
-    fixture(version_id, run_id, mission: true)
-
-    assert {:ok, record} = Checkpoint.checkpoint(run_id)
-
-    assert record.record_type == "checkpoint"
-    assert record.scope == "workspace"
-    assert record.source_run_id == run_id
-    assert record.model_identity == "fake-embed-model"
-    assert record.embedding
-    # Purely deterministic: no model call at all.
-    assert Agent.get(counter, & &1) == 0
-
-    assert record.claim =~ "checkpoint(run #{run_id}"
-    assert record.claim =~ "goal: Make the canary module compile"
-    assert record.claim =~ "acceptance: mix test exits 0 and the canary pings"
-    assert record.claim =~ "changes: lib/harness/dev/stale_canary.ex"
-    assert record.claim =~ "tests_run: mix test (exit 0)"
-    assert record.claim =~ "failed_hypotheses: mix deps.get (exit 3)"
-    assert record.claim =~ "open_uncertainties: none"
-    assert record.claim =~ "next_action: none (run completed)"
-  end
-
   test "fills gaps with LocalChat assist, preserving the deterministic values", %{
     counter: counter
   } do
     run_id = Ecto.UUID.generate()
     version_id = Ecto.UUID.generate()
-    # No mission: no acceptance in the contract -> an assist is needed.
-    fixture(version_id, run_id, mission: nil)
+    fixture(version_id, run_id)
 
     set_completion(%{
       "acceptance" => "tests stable under re-run",
@@ -420,7 +353,11 @@ defmodule Harness.Memory.CheckpointTest do
 
     assert {:ok, record} = Checkpoint.checkpoint(run_id)
 
+    assert record.record_type == "checkpoint"
     assert record.scope == "project"
+    assert record.source_run_id == run_id
+    assert record.model_identity == "fake-embed-model"
+    assert record.embedding
     assert Agent.get(counter, & &1) == 1
 
     # The gap was filled by the model...
@@ -428,14 +365,17 @@ defmodule Harness.Memory.CheckpointTest do
     # ...and deterministic values (goal, next action) stand against it.
     assert record.claim =~ "goal: Make the canary module compile"
     assert record.claim =~ "next_action: none (run completed)"
+    assert record.claim =~ "changes: lib/harness/dev/stale_canary.ex"
     assert record.claim =~ "tests_run: mix test (exit 0)"
+    assert record.claim =~ "failed_hypotheses: mix deps.get (exit 3)"
+    assert record.claim =~ "open_uncertainties: none"
     refute record.claim =~ "model value that must be ignored"
   end
 
   test "a failing assist still writes the checkpoint with the deterministic fields" do
     run_id = Ecto.UUID.generate()
     version_id = Ecto.UUID.generate()
-    fixture(version_id, run_id, mission: nil)
+    fixture(version_id, run_id)
 
     set_status(500)
 

@@ -24,24 +24,11 @@ owner = Harness.Dev.Seeds.owner()
 run_key = System.get_env("HARNESS_EVIDENCE_RUN_KEY", "p4-dogfood-evidence-2")
 mission_key = System.get_env("HARNESS_MISSION_KEY", "p4-dogfood")
 
-{:ok, missions} =
-  Ash.read(
-    Ash.Query.filter(Ash.Query.new(Harness.Mission.Mission), key: mission_key),
-    actor: owner
-  )
-
-mission = List.first(missions)
-
-if mission == nil do
-  IO.puts("no mission #{mission_key}; run priv/p3/workspace_setup.exs first")
-  exit({:shutdown, 1})
-end
-
 {:ok, workspaces} =
   Ash.read(
     Ash.Query.filter(
       Ash.Query.new(Harness.Mission.Workspace),
-      mission_id: mission.id,
+      key: mission_key,
       status: "ready"
     ),
     actor: owner

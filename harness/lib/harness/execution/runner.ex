@@ -4,10 +4,8 @@ defmodule Harness.Execution.Runner do
 
   Every harness run launcher (the mission engine, the benchmark runner, the
   facade) starts runs through `start/2` instead of calling the vendor
-  `:start` create directly: it resolves the run subject's memory scope
-  (`Harness.Memory.Retrieval.scope_for/2`), injects the retrieved
-  `<project-memory>` section ahead of the run input, and then creates the
-  run through the vendor `AshAgent.Run` `:start` action.
+  `:start` create directly: it injects the retrieved `<project-memory>`
+  section ahead of the run input, and then creates the run through the vendor `AshAgent.Run` `:start` action.
 
   Memory is best-effort context for the model — retrieval failure or an
   empty store leaves the input untouched and the run starts as it would
@@ -22,8 +20,8 @@ defmodule Harness.Execution.Runner do
   `attrs` is the map/keyword for the vendor `:start` create (`:input`,
   `:run_key`, `:origin`, `:subject_type`, `:subject_id`, `:mode`, ... plus
   the `:agent` argument). Options: `:actor` (default the owner), `:k`
-  (retrieval hits, default 5), `:scope` (override the subject-resolved
-  scope).
+  (retrieval hits, default 5), `:scope` (the memory scope,
+  default `"project"`).
 
   Returns the vendor create's `{:ok, run}` / `{:error, changeset}`.
   """
@@ -35,10 +33,7 @@ defmodule Harness.Execution.Runner do
 
     attrs =
       if is_binary(input) and String.trim(input) != "" do
-        scope =
-          Keyword.get_lazy(opts, :scope, fn ->
-            Retrieval.scope_for(Map.get(attrs, :subject_type), Map.get(attrs, :subject_id))
-          end)
+        scope = Keyword.get(opts, :scope, "project")
 
         Map.put(
           attrs,

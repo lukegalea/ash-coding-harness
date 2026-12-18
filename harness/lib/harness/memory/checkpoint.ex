@@ -5,14 +5,12 @@ defmodule Harness.Memory.Checkpoint do
   (2026-11-15): goal, acceptance, changes, tests run, failed hypotheses,
   open uncertainties, next action.
 
-  The fields are extracted **deterministically** from the run journal and
-  the mission contract (goal/acceptance) where one is linked. Only when
+  The fields are extracted **deterministically** from the run journal. Only when
   the deterministic extraction leaves a gap does a chat-assist fill it —
   a best-effort call that, if it fails, still writes the checkpoint with
   whatever the journal determined. The record is written through
   `Harness.Memory.Embedder` (claim embedding + identity guard) so it is
-  searchable like any other record. Scope is the run's workspace when a
-  mission with a workspace is linked, else project.
+  searchable like any other record. Its scope is the project.
 
   ## Where to call it — missing hook point
 
@@ -38,8 +36,6 @@ defmodule Harness.Memory.Checkpoint do
   alias Harness.Memory.Embedder
   alias Harness.Memory.Extractor
   alias Harness.Memory.Extractor.ChatAssist
-  alias Harness.Mission.Mission
-  alias Harness.Mission.Workspace
 
   @doc """
   Write the checkpoint record for `run_id`.
@@ -58,14 +54,11 @@ defmodule Harness.Memory.Checkpoint do
       {:ok, run} ->
         case load_steps(run) do
           {:ok, steps} ->
-            mission = mission_of(run)
-            workspace = if mission, do: workspace_of(mission), else: nil
-
-            fields = deterministic_fields(run, steps, mission)
+            fields = deterministic_fields(run, steps)
             fields = assist_if_needed(fields, run, steps)
 
             attrs = %{
-              scope: if(workspace, do: "workspace", else: "project"),
+              scope: "project",
               record_type: "checkpoint",
               claim: claim(run, fields),
               source_run_id: run.id,
@@ -127,96 +120,20 @@ defmodule Harness.Memory.Checkpoint do
     end
   end
 
-  # The run's subject, when it is a mission (runs without a subject get a
-  # project-scoped checkpoint).
-  defp mission_of(run) do
-    case {run.subject_type, run.subject_id} do
-      {type, id} when is_binary(type) and is_binary(id) and id != "" ->
-        if String.contains?(type, "Mission") do
-          # No `limit:` — Ash.read_one/2 has no such option (read-one
-          # semantics are built in); passing one raises a
-          # Spark.Options.ValidationError, which the rescue below would
-          # swallow into a nil mission and silently lose the workspace scope.
-          case Ash.read_one(
-                 Mission
-                 |> Ash.Query.new()
-                 |> Ash.Query.filter(key == ^id),
-                 authorize?: false
-               ) do
-            {:ok, mission} -> mission
-            _ -> nil
-          end
-        else
-          nil
-        end
-
-      _ ->
-        nil
-    end
-  rescue
-    e ->
-      # Log the swallow: an invalid option (e.g. a `limit:` on read_one)
-      # used to fail here and silently degrade to a project-scoped
-      # checkpoint with no trace.
-      Logger.debug("memory: mission resolution failed: #{Exception.message(e)}")
-      nil
-  end
-
-  defp workspace_of(mission) do
-    # No `limit:` — see mission_of/1: read_one has no such option.
-    case Ash.read_one(
-           Workspace
-           |> Ash.Query.new()
-           |> Ash.Query.filter(mission_id == ^mission.id),
-           authorize?: false
-         ) do
-      {:ok, workspace} -> workspace
-      _ -> nil
-    end
-  rescue
-    e ->
-      Logger.debug("memory: workspace resolution failed: #{Exception.message(e)}")
-      nil
-  end
-
   # -- the seven fields -----------------------------------------------------
 
-  defp deterministic_fields(run, steps, mission) do
+  defp deterministic_fields(run, steps) do
     digest = Extractor.steps_digest(steps)
 
     %{
-      goal: run.input || spec_value(mission, "goal"),
-      acceptance: spec_value(mission, "acceptance") || plan_value(mission, "acceptance"),
+      goal: run.input,
+      acceptance: nil,
       changes: changes_of(digest),
       tests_run: tests_of(digest),
       failed_hypotheses: failed_of(digest, run),
       open_uncertainties: open_of(digest, run),
       next_action: next_action_of(run)
     }
-  end
-
-  defp spec_value(nil, _key), do: nil
-
-  defp spec_value(mission, key) do
-    value =
-      mission.spec
-      |> case do
-        map when is_map(map) -> map[key]
-        _ -> nil
-      end
-
-    textify(value)
-  end
-
-  defp plan_value(nil, _key), do: nil
-
-  defp plan_value(mission, key) do
-    mission.plan
-    |> case do
-      map when is_map(map) -> map[key]
-      _ -> nil
-    end
-    |> textify()
   end
 
   @test_tools MapSet.new(~w(run_tests mix_test mix_test_async test))

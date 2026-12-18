@@ -65,28 +65,17 @@ subjects =
   Map.new(groups, fn {key, _} ->
     suffix = Map.fetch!(suffixes, key)
 
-    {:ok, ws_missions} =
-      Ash.read(
-        Ash.Query.filter(
-          Ash.Query.new(Harness.Mission.Mission),
-          key: "fanout-#{ticket}-#{suffix}"
-        ),
-        actor: owner
-      )
-
-    [ws_mission] = ws_missions
-
     {:ok, workspaces} =
       Ash.read(
         Ash.Query.filter(
           Ash.Query.new(Harness.Mission.Workspace),
-          mission_id: ws_mission.id,
+          key: "fanout-#{ticket}-#{suffix}",
           status: "ready"
         ),
         actor: owner
       )
 
-    # An earlier attempt's row for this mission key can still read `ready` after its
+    # An earlier attempt's row for this key can still read `ready` after its
     # worktree is gone; the workspace the script just set up is the newest.
     workspace = Enum.max_by(workspaces, & &1.created_at, DateTime)
 

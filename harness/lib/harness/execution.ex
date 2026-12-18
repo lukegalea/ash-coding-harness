@@ -58,8 +58,7 @@ defmodule Harness.Execution do
 
     The coding mission catalogue (`Harness.Mission.Catalogue`) supplies the
     goals; `Harness.Mission.Missions.define_and_approve/2` writes one of them as
-    a mission. Distinct from `Harness.Mission.Mission`, the workspace-owning
-    project record the bench and the workspace setup use.
+    a mission.
     """
     use Ash.Resource,
       domain: Harness.Domain,

@@ -1,7 +1,7 @@
 # P3.6 acceptance: tear the p3-selfbuild workspace down — stop the daemon,
 # remove the worktree, drop its database, mark the registry stopped.
 #
-#   export HARNESS_WORKTREE=<worktree path>   (optional; fallback: by mission)
+#   export HARNESS_WORKTREE=<worktree path>   (optional; fallback: by key)
 #   mix run priv/p3/teardown.exs
 #
 # Prints: TORN DOWN
@@ -19,21 +19,9 @@ Harness.Daemons.Pool.sweep_orphans()
 workspaces =
   case System.get_env("HARNESS_WORKTREE") do
     nil ->
-      {:ok, missions} =
-        Ash.read(
-          Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key),
-          actor: owner
-        )
-
-      case missions do
-        [] ->
-          []
-
-        [m | _] ->
-          Mission.Workspace
-          |> Ash.Query.filter(mission_id: m.id)
-          |> Ash.read!(actor: owner)
-      end
+      Mission.Workspace
+      |> Ash.Query.filter(key: mission_key)
+      |> Ash.read!(actor: owner)
 
     path ->
       Mission.Workspace
