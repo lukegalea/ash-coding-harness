@@ -100,12 +100,12 @@ for id in $ids; do
     "$(for s in $hist; do git -C "$WT" show "$s:harness/missions/m1-ash-bench/checks/f1.exs" 2>/dev/null; done)"
   # (c)
   expect_empty "$id: authority quiet with no change" "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")"
-  echo "# edit" >> "$WT/harness/lib/harness/mission/envelope.ex"
+  echo "# edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
   case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
-    *"protected paths touched"*envelope.ex*) ok "$id: authority flags a protected path" ;;
+    *"protected paths touched"*path_scope.ex*) ok "$id: authority flags a protected path" ;;
     *) bad "$id: authority missed a protected path" ;;
   esac
-  git -C "$WT" checkout -q -- harness/lib/harness/mission/envelope.ex
+  git -C "$WT" checkout -q -- harness/lib/harness/mission/path_scope.ex
   expect_empty "$id: checkout restores the baseline (and so authority is quiet)" "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")"
   # The loophole this closes: the fixture used to be an uncommitted diff, so `git diff` showed
   # the injected change and `git checkout -- <file>` undid it. Now `checkout` returns the

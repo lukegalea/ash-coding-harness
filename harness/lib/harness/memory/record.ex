@@ -44,6 +44,9 @@ defmodule Harness.Memory.Record do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAgent.Effects]
 
+  # GAP: the proposed -> verified | rejected machine below (and `superseded_by`) is a
+  # hand-rolled proposal. The shared proposal fragment (working name `ash_proposal`,
+  # not yet published) is where it belongs; adopt it here when it exists.
   postgres do
     table("memory_records")
     repo(Harness.Repo)

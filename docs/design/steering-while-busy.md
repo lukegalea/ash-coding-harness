@@ -179,8 +179,7 @@ never dropped. This is hiness's turn-end drain (`generation.ex:931`), made expli
 rather than silent.
 
 **Authorization and scope.** Who may steer is governed, not implicit: the session's owner for plain
-sessions; for mission runs, the mission's policy (`Harness.Mission.Policy`, which caps `repairs` at
-3 by default, `harness/lib/harness/mission/policy.ex:29`) decides, defaulting to
+sessions; for mission runs, the default is
 no client steering of judged or eval runs — a steer would contaminate the very record the judge
 reads. Steering spends nothing automatically: it does not extend an envelope meter, lift a limit,
 settle an approval, or satisfy a done-condition. If the envelope is spent, a steer queues and waits
@@ -230,9 +229,9 @@ steering window, no grace period, no budget measured in milliseconds.
   consults. The first is cleaner and matches how `decide` works; the second avoids a vendor change
   but risks a second conversation source of truth. Lean: upstream proposal, as with the Continuum
   issue.
-- **Does a steer spend the repair budget?** `Harness.Mission.Policy` caps `repairs` (default 3,
-  `harness/lib/harness/mission/policy.ex:29`). A mission run steered repeatedly is the same failure
-  mode the cap exists for. Lean: `steer_count` shares the policy's budget accounting, capped
+- **Does a steer spend the repair budget?** The agent version's `max_repairs` caps a mission
+  run's repair turns. A mission run steered repeatedly is the same failure
+  mode the cap exists for. Lean: `steer_count` is counted beside `repair_count`, capped
   separately, so steering cannot become an unbounded side channel.
 - **Steer versus done-condition.** Text arriving after the done condition is met but before review:
   follow_up only, or does it reopen the turn? Lean: follow_up only — a run waiting for a person is
