@@ -172,6 +172,14 @@ defmodule Harness.Mission.Delegation do
     end
   end
 
+  @doc """
+  `await/2` alone, in `settle/3`'s return shape (nothing respawned): the single-agent baseline
+  runs one child through the same driver without the ladder.
+  """
+  @spec settle_once(%{String.t() => map()}, %{String.t() => map()}, keyword()) ::
+          {%{String.t() => map()}, [String.t()]}
+  def settle_once(children, _subjects, opts \\ []), do: {await(children, opts), []}
+
   @doc "The parent's verdict over the settled children: `Harness.Mission.Fanout.aggregate/1`."
   @spec verdict(%{String.t() => map()}) :: %{String.t() => term()}
   def verdict(children) do

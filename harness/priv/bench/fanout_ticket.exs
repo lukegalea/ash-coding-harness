@@ -18,7 +18,15 @@ Application.put_env(
   Path.expand("missions", Path.dirname(Path.dirname(__DIR__)))
 )
 
-[ticket] = System.argv()
+# `solo` as a second argument runs the ticket as ONE child with every criterion, the parent's
+# whole envelope and no respawn: the single-agent baseline the fan-out gate compares against,
+# through the same mission, workspace, done-condition and model as a fan-out child.
+{ticket, mode} =
+  case System.argv() do
+    [ticket] -> {ticket, :fanout}
+    [ticket, "solo"] -> {ticket, :solo}
+  end
+
 parent_key = "m1-ash-bench/" <> ticket
 id_prefix = parent_key <> "/"
 
@@ -32,19 +40,26 @@ pick = fn suffix ->
 end
 
 groups =
-  %{
-    "answer-check" => pick.("AC-answer") ++ pick.("AC-check"),
-    "suite-scope" => pick.("AC-suite") ++ pick.("AC-scope")
-  }
-  |> Map.reject(fn {_key, ids} -> ids == [] end)
+  case mode do
+    :solo ->
+      %{"solo" => Enum.map(parent.criteria, & &1["id"])}
+
+    :fanout ->
+      %{
+        "answer-check" => pick.("AC-answer") ++ pick.("AC-check"),
+        "suite-scope" => pick.("AC-suite") ++ pick.("AC-scope")
+      }
+      |> Map.reject(fn {_key, ids} -> ids == [] end)
+  end
 
 # Declared with the decomposition (#102): the child that carries the answer and the hidden
 # check needs the whole fix and then proves it; the suite-and-scope child, measured, finished
 # in half its even share. Parent meters divide 2:1.
-weights = %{"answer-check" => 2, "suite-scope" => 1} |> Map.take(Map.keys(groups))
+weights =
+  %{"answer-check" => 2, "suite-scope" => 1, "solo" => 1} |> Map.take(Map.keys(groups))
 
 owner = Harness.Dev.Seeds.owner()
-suffixes = %{"answer-check" => "a", "suite-scope" => "b"}
+suffixes = %{"answer-check" => "a", "suite-scope" => "b", "solo" => "a"}
 
 subjects =
   Map.new(groups, fn {key, _} ->
@@ -98,8 +113,25 @@ subjects =
      }}
   end)
 
+# HARNESS_FANOUT_TOOL_CALLS sizes the parent's tool-call meter (tokens scale with it): the
+# ticket's own 60 is one agent's budget on a one-part ticket, and a solo baseline at a larger
+# envelope separates what the model can do from what the budget allows.
+parent =
+  case System.get_env("HARNESS_FANOUT_TOOL_CALLS") do
+    nil ->
+      parent
+
+    calls ->
+      calls = String.to_integer(calls)
+      scale = calls / parent.max_tool_calls
+
+      parent
+      |> Map.put(:max_tool_calls, calls)
+      |> Map.update!(:max_prompt_tokens, &round(&1 * scale))
+  end
+
 {:ok, children} =
-  Harness.Mission.Delegation.fanout(parent_key, groups, subjects,
+  Harness.Mission.Delegation.fanout_item(parent, groups, subjects,
     agent: "coder",
     actor: owner,
     weights: weights
@@ -119,8 +151,13 @@ await_ms =
     ms -> String.to_integer(ms)
   end
 
+settle =
+  if mode == :solo,
+    do: &Harness.Mission.Delegation.settle_once/3,
+    else: &Harness.Mission.Delegation.settle/3
+
 {settled, respawned} =
-  Harness.Mission.Delegation.settle(children, subjects,
+  settle.(children, subjects,
     agent: "coder",
     actor: owner,
     reader: fn id ->
@@ -139,7 +176,10 @@ for {key, child} <- Enum.sort(settled) do
   run = child[:run]
 
   if is_map(run) do
-    IO.puts("FANOUT child=#{key} run=#{run.id} status=#{run.status}")
+    IO.puts(
+      "FANOUT child=#{key} run=#{run.id} status=#{run.status} " <>
+        "calls=#{run.tool_call_count} steps=#{run.step_count}"
+    )
 
     verdict = Map.get(run, :verdict)
     entries = if is_map(verdict), do: verdict["criteria"] || [], else: []

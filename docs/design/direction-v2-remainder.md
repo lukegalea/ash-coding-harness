@@ -347,3 +347,35 @@ own variance (a single agent solved this ticket in 13 and in 29 calls), and a sp
 60-call parent cannot cover two children that each do the whole fix. The weights are
 mechanism; the level is not settled: either the parent's declared envelope is sized for the
 fan-out (n children, each a ticket's worth) or the criteria split must also split the work.
+
+### Manufactured test: `c1-test-output-pair` (two independent parts, DeepSeek)
+
+The corpus census found no ticket with a solo baseline under about 45% and two or more
+write-disjoint parts, so one was made: `c1-test-output-pair` applies the `h3` and `h12` fixtures
+together (two files in two modules, no shared interface) behind one prompt and one check that runs
+both tickets' steps unchanged. Draws go through the mission driver (`scripts/fanout-ticket.sh
+<ticket> solo`; `scripts/fanout-parts.sh` for the fan-out), so every arm has the same mission,
+workspace, done-condition and model.
+
+| arm | envelope | draws | solved | tool calls per draw | prompt tokens per draw |
+| --- | --- | --- | --- | --- | --- |
+| solo | 60 | 5 | 2/5 | 50, 50, 60\*, 60\*, 60\* | 1.5M, 1.6M, 2.0M\*, 2.1M\*, 2.7M\* |
+| solo | 120 | 3 | 3/3 | 55, 55, 69 | 1.9M, 2.0M, 3.0M |
+| parts fan-out (two children at 60 each, integrated check) | 2 x 60 | 3 | 3/3 | 106, 107, 89 | 3.0M, 3.7M, 2.4M |
+
+\* parked on the tool-call limit with no verdict.
+
+- The solo baseline at the ticket's own 60 is 40%, under the gate, and every failure is the
+  envelope: a run that has done the work parks at call 60. At 120 the same model solves 3 of 3 in
+  55 to 69 calls. So the baseline is a property of ticket and envelope together.
+- The parts fan-out solved all three draws: each part runs as its own mission (its own fixture,
+  prompt, check and 60-call envelope), the children's diffs apply cleanly to a third workspace
+  carrying both defects, and the composite's check and the full suite (1,299 to 1,300 tests) pass
+  there. One draw's `h3` child parked on its limit with no verdict of its own and the integrated
+  tree still passed: the parent's verdict is the integrated check, not the fold of the children.
+- Against a solo run given the same total envelope the fan-out is not better and costs more: about
+  1.7x the tool calls (mean 101 against 60) and 1.3x the prompt tokens (mean 3.0M against 2.3M).
+  What it buys is a per-agent envelope: each agent stays under 60 calls and its own context stays
+  small. Wall time was not measured.
+- Not tested: a hard ticket (neither arm failed on capability), a weaker model, and fan-out where
+  the parts share files. Draws are few: 5, 3 and 3.

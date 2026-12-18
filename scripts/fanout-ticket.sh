@@ -18,6 +18,7 @@
 set -uo pipefail
 
 TICKET=${1:?ticket required}
+MODE=${2:-fanout}   # `solo`: one child, every criterion, the whole envelope (the baseline)
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || echo /workspace)"
 # shellcheck source=scripts/bench-lib.sh
 source "$ROOT/scripts/bench-lib.sh"
@@ -40,8 +41,12 @@ setup_key() { # <suffix> -> the workspace path on stdout
 }
 
 setup_key a > /tmp/fanout-$$-a.path & PA=$!
-setup_key b > /tmp/fanout-$$-b.path & PB=$!
-wait $PA; RA=$?; wait $PB; RB=$?
+if [ "$MODE" = solo ]; then
+  PB=; RB=0; : > /tmp/fanout-$$-b.path
+else
+  setup_key b > /tmp/fanout-$$-b.path & PB=$!
+fi
+wait $PA; RA=$?; [ -z "$PB" ] || { wait $PB; RB=$?; }
 [ "$RA" = 0 ] && [ "$RB" = 0 ] || exit 2
 WT_A=$(cat /tmp/fanout-$$-a.path)
 WT_B=$(cat /tmp/fanout-$$-b.path)
@@ -55,6 +60,7 @@ teardown() {
   [ "${1:-0}" = 0 ] || return 0
 
   for suffix in a b; do
+    [ "$suffix" = a ] || [ "$MODE" != solo ] || continue
     (cd "$ROOT/harness" && HARNESS_MISSION_KEY="fanout-$TICKET-$suffix" \
        timeout 600 mix run priv/p3/teardown.exs > "/tmp/fanout-$TICKET-$suffix-teardown.log" 2>&1) || true
   done
@@ -64,7 +70,7 @@ trap 'teardown "${RC:-1}"' EXIT
 # The fixture and the hide, per worktree, as the bench's harness arm does: the agent
 # sees a standalone repository whose one commit is the post-fixture tree, no bench
 # files, no history.
-for wt in "$WT_A" "$WT_B"; do
+for wt in "$WT_A" ${WT_B:+"$WT_B"}; do
   setup=$(ticket_key setup "$MISSION/tickets/$TICKET.md")
   if [ -n "$setup" ]; then
     # Idempotent: a reused workspace's standalone commit already carries the fixture
@@ -83,6 +89,6 @@ for wt in "$WT_A" "$WT_B"; do
 done
 
 cd "$ROOT/harness"
-mix run priv/bench/fanout_ticket.exs "$TICKET"
+mix run priv/bench/fanout_ticket.exs "$TICKET" ${MODE#fanout}
 RC=$?
 exit $RC
