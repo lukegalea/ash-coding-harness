@@ -405,3 +405,42 @@ fixed prompt and tool schemas (7.3k tokens at call 1) and the model's own turns.
   digest could drop: orientation reads still inform the edit.
 - The six unmet runs are long (101 calls at the median) and large, which confounds size with
   difficulty; nothing here shows context size causing a failure.
+
+### Context replay (can a rule shrink the context without dropping what the run needs?)
+
+`priv/bench/context_replay.exs` replays candidate rules over the same 325 runs: each `read`,
+`grep` or `glob` result above 100 tokens (5,072 of them; tokens = bytes / 4) would be swapped
+for a 100-token handle. A result is "needed" when the run later edits a file it showed or reads
+that file again (an upper bound: a re-read of a different range counts). A needed result costs one
+extra call, priced at that call's input plus the result. `cost_net` re-prices with the corpus's
+94% cache-read share (cached = 0.1 of uncached) and charges a mid-prefix eviction the rewrite of
+everything after it. Percentages are of all input tokens (cost for `cost_net`), all runs.
+
+| rule | saved | net of recovery | cost_net | results dropped | needed later |
+| --- | --- | --- | --- | --- | --- |
+| oracle: drop exactly the never-needed results (not achievable) | 10.4% | 10.4% | 9.1% | 3,727 | 0 |
+| result > 1k tokens, at arrival | 10.8% | 6.8% | 5.4% | 1,157 | 46% |
+| result > 2k tokens, at arrival | 4.8% | 3.7% | 2.7% | 332 | 59% |
+| result > 1k and context > 32k | 1.2% | 0.5% | 0.6% | 199 | 22% |
+| result > 1k and context > 64k | 0.4% | 0.1% | 0.1% | 72 | 18% |
+| age > 5 calls, file untouched | 10.0% | 3.9% | -31.7% | 3,323 | 15% |
+| age > 10 calls, file untouched | 6.9% | 2.8% | -49.0% | 2,594 | 11% |
+| age > 10, untouched, folded every 20 calls | 3.9% | 1.8% | -14.1% | 1,627 | 6% |
+
+- **Ceiling.** Even a rule that knew the future saves about 9% of input cost. The 66% of carried
+  result tokens that are exploration is mostly small results and reads whose file is edited or
+  re-read, so there is little to drop.
+- **Nothing saves tokens without dropping needed reads.** The size rules save the most and have
+  the most misses (46% to 59% of what they drop is needed again, hitting 73% and 45% of
+  runs); the context-gated rules miss less (18% to 22%, hitting 10% and 3% of runs) but drop
+  few results and save at most 1.2%. The age rules miss least (6% to 15%).
+- **Mid-prefix eviction loses money under prefix caching.** Replacing an old result changes the
+  prompt from that point on, so everything after it is re-sent uncached: every age rule has a
+  negative `cost_net` at the 0.1 cache ratio, even folded every 20 calls. They are positive
+  only if the serve has no prefix cache (the "net of recovery" column).
+- **What this leaves.** Only rules that act at arrival are cache-safe, and the best of them
+  recovers about 5% of cost while forcing a re-fetch of nearly half of what it drops. This
+  corpus (one cloud model, 94% cached input) does not justify a live policy or an exploration
+  child on cost grounds. The case would need to come from solve rate (an exploration child
+  that keeps a long run focused) or from a serve with no prefix cache or a small window; this
+  replay measures neither.
