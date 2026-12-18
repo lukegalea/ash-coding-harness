@@ -105,10 +105,12 @@ defmodule Harness.MixProject do
       # harness IR lives under Harness.Induction.*; the kernel proposes and never
       # decides. Upstream extracted it from ash_enterprise into its own repository
       # and deleted the sparse path there, so this pins the standalone repository's
-      # head; bump when upstream moves.
+      # head; bump when upstream moves. `override`: ash_agent_tools pins an earlier commit
+      # of the same repository (an ancestor of this one); drop it when the two pins meet.
       {:ash_induction,
        git: "https://github.com/lukegalea/ash_induction.git",
-       ref: "badf5ce2ab7ad2859540cd9a3565de444ff45f12"},
+       ref: "badf5ce2ab7ad2859540cd9a3565de444ff45f12",
+       override: true},
       # The two vendors disagree on ash_state_machine (ash_agent: `~> 0.2`,
       # ash_agent_tools: `~> 0.2.13`); the intersection is what we pin here
       # with the override that unifies them.
