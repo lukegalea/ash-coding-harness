@@ -28,7 +28,6 @@ defmodule Harness.Memory.Retrieval do
   retrieval, an empty store, or a missing endpoint returns the input
   unchanged and logs — a run must never depend on the memory layer existing.
   """
-  require Ash.Query
   require Logger
 
   alias Harness.Memory.Search
