@@ -4,6 +4,7 @@
 # devenv-enter.sh and logs to /workspace/acceptance/ab/fire-<stamp>.log.
 #
 #   bash scripts/bench-ab.sh <rep> <arm[,arm...]>
+#   bash scripts/bench-ab.sh --check-arms <arm[,arm...]>   # pre-flight: validate the arm tokens, exit
 #   AB_TICKETS=<id,...> bash scripts/bench-ab.sh 0 omp-wb,omp-plain   # A0
 #   AB_MISSION_BASE=<branch>  base the mission workspace (harness arms) and the omp arms' worktree on a branch (default main)
 #   AB_OMP_PROFILE / AB_OMP_MODEL / AB_OMP_CONFIG / AB_OMP_WB_DIR  the omp arms' profile, model, bench overlay and
@@ -30,6 +31,16 @@
 # column carries the whole token, so `pool_draws.exs --base harness --test harness~cap`
 # reads it. Values never carry a secret: the cloud key stays in the container environment.
 #   AB_ENV_cap="HARNESS_REASONING_CAP=1500" bash scripts/bench-ab.sh draw1 harness,harness~cap
+#
+# The command catalog is the arm KIND's, never a variant's: `harness` seeds and runs with it ON,
+# `harness-shell` with it OFF, and a variant's environment reaches those same steps after the pin
+# (the driver builds `VAR=... env $ARM_ENV mix run ...`), so AB_ENV_<name> may not set
+# HARNESS_ACTION_CATALOG at all (either direction, whatever the value, is refused).
+#
+# PRE-FLIGHT. `--check-arms <arm[,arm...]>` applies every arm-token rule above and exits: `ARMS OK`
+# on stdout and status 0, or one REFUSE line on stderr and status 2. It runs FIRST, ahead of the
+# rep/arms arguments, the scratch directories, the migration and the H1 gate, so it answers
+# mid-fire (a fire always has a driver alive: its own) and touches nothing.
 #
 # INTERLEAVED PAIRS. AB_INTERLEAVE=1 with exactly two harness-family arm tokens runs EACH
 # TICKET UNDER BOTH ARMS ADJACENTLY (the first ticket A then B, the second B then A, ...), each
@@ -74,9 +85,8 @@ DATESTAMP="$(date -u +%F)"
 TSV="$AB/${DATESTAMP}-${MODEL_LABEL}.tsv"
 REP=${1:?rep required}
 OMPDB="harness_ab_omp_${REP}"
-ARMS=${2:?arms required}
+ARMS=${2:-}
 HOST="${AB_HOST:-bench}"   # the host label in the rows
-mkdir -p "$TRACES" "$SCRATCH" "$WORKTREES"
 
 # --- arm tokens: <arm>[~<variant>] (see the header) -----------------------------------------
 arm_kind() { printf '%s' "${1%%~*}"; }
@@ -96,34 +106,72 @@ arm_context() {
 ARM_ENV=""; ARM_LABEL=$MODEL_LABEL
 PAIR_ID=""; PAIR_POS=""
 declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_BASE S_PRE   # per-arm workspace state (arm_prepare saves it)
+# The refusal line: one line, exit 2. The fire path prints it on stdout (as it always has);
+# --check-arms prints it on stderr, where a pre-flight's diagnostics belong.
+REFUSE_STDERR=0
+refuse() { # <message>
+  if [ "$REFUSE_STDERR" = 1 ]; then echo "REFUSE: $*" >&2; else echo "REFUSE: $*"; fi
+  exit 2
+}
 validate_arms() {
-  local tok v name val kv n=0
+  local tok v name val kv n=0 kind
   for tok in ${ARMS//,/ }; do
     n=$((n + 1))
+    kind=$(arm_kind "$tok")
+    case "$kind" in
+      harness|harness-shell|harness-budget|harness-mission|omp-wb|omp-plain|omp-wb-fd|omp-plain-fd) ;;
+      *) refuse "unknown arm kind '$kind' in '$tok' (arms: harness, harness-shell, harness-budget, harness-mission, omp-wb, omp-plain, and the -fd forms of the omp arms)" ;;
+    esac
     v=$(arm_variant "$tok")
     [ -n "$v" ] || continue
-    [[ "$v" =~ ^[a-z0-9]+$ ]] || { echo "REFUSE: variant '$v' of '$tok' is not [a-z0-9]+"; exit 2; }
-    case "$(arm_kind "$tok")" in
+    [[ "$v" =~ ^[a-z0-9]+$ ]] || refuse "variant '$v' of '$tok' is not [a-z0-9]+"
+    case "$kind" in
       harness|harness-shell|harness-budget|harness-mission) ;;
-      *) echo "REFUSE: arm variants exist for the harness arms only ('$tok')"; exit 2 ;;
+      *) refuse "arm variants exist for the harness arms only ('$tok')" ;;
     esac
     name="AB_ENV_$v"
-    [ -n "${!name+x}" ] || { echo "REFUSE: variant '$v' of '$tok' needs $name (empty is allowed: the unchanged arm)"; exit 2; }
+    [ -n "${!name+x}" ] || refuse "variant '$v' of '$tok' needs $name (empty is allowed: the unchanged arm)"
     val=${!name}
     for kv in $val; do
-      [[ "$kv" =~ ^[A-Z][A-Z0-9_]*=[A-Za-z0-9_.:,/@+-]*$ ]] || { echo "REFUSE: $name entry '${kv%%=*}' is not KEY=VALUE of plain characters"; exit 2; }
+      # The command catalog belongs to the arm KIND (`harness` seeds and runs with it ON,
+      # `harness-shell` with it OFF; arm_prepare pins it at both steps). A variant's environment
+      # reaches those same steps after the pin (`VAR=... env $ARM_ENV mix run ...`), so a variant
+      # that sets it silently turns one arm into the other while the row still names the arm it
+      # was declared as (one fire was voided end to end that way). Refuse either direction,
+      # whatever the value.
+      case "${kv%%=*}" in
+        HARNESS_ACTION_CATALOG) refuse "$name sets HARNESS_ACTION_CATALOG: the command catalog is the arm kind's (harness ON, harness-shell OFF), never a variant's" ;;
+      esac
+      [[ "$kv" =~ ^[A-Z][A-Z0-9_]*=[A-Za-z0-9_.:,/@+-]*$ ]] || refuse "$name entry '${kv%%=*}' is not KEY=VALUE of plain characters"
       case "${kv%%=*}" in
         HARNESS_MODEL_KEY) ;;
-        *KEY|*TOKEN|*SECRET|*PASSWORD) echo "REFUSE: $name sets ${kv%%=*}: a variant carries no secret"; exit 2 ;;
+        *KEY|*TOKEN|*SECRET|*PASSWORD) refuse "$name sets ${kv%%=*}: a variant carries no secret" ;;
       esac
     done
   done
   if [ "${AB_INTERLEAVE:-0}" = 1 ]; then
-    [ "$n" = 2 ] || { echo "REFUSE: AB_INTERLEAVE=1 needs exactly two arm tokens (got $n)"; exit 2; }
+    [ "$n" = 2 ] || refuse "AB_INTERLEAVE=1 needs exactly two arm tokens (got $n)"
     local a=${ARMS%%,*} b=${ARMS#*,}
-    [ "$a" != "$b" ] || { echo "REFUSE: the two arm tokens of an interleaved pair must differ (use a variant: harness,harness~rerun with AB_ENV_rerun=\"\")"; exit 2; }
+    [ "$a" != "$b" ] || refuse "the two arm tokens of an interleaved pair must differ (use a variant: harness,harness~rerun with AB_ENV_rerun=\"\")"
   fi
 }
+
+# --- --check-arms: the pre-flight arm validation (see the header) ------------------------------
+# A fire always has a driver alive (its own), so a mode dispatched behind the H1 gate could never
+# validate arms during a fire — the only window a pre-flight exists in. This runs FIRST, before
+# the rep/arms arguments are read, before the scratch directories, the migration and the H1 scan:
+# it validates the arm tokens and exits, touching nothing (no database command, no daemon, no
+# worktree, no TSV, no file writes).
+if [ "${1:-}" = --check-arms ]; then
+  REFUSE_STDERR=1
+  [ -n "$ARMS" ] || refuse "--check-arms needs an arm list"
+  validate_arms
+  echo "ARMS OK $ARMS"
+  exit 0
+fi
+
+ARMS=${ARMS:?arms required}
+mkdir -p "$TRACES" "$SCRATCH" "$WORKTREES"
 validate_arms
 
 # --- H1 gate -----------------------------------------------------------------
