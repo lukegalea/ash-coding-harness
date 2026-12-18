@@ -22,20 +22,11 @@ suffixes = ~w(a b c d)
 owner = Harness.Dev.Seeds.owner()
 
 workspace_for = fn suffix ->
-  {:ok, [ws_mission]} =
-    Ash.read(
-      Ash.Query.filter(
-        Ash.Query.new(Harness.Mission.Mission),
-        key: "fanout-#{parent_ticket}-#{suffix}"
-      ),
-      actor: owner
-    )
-
   {:ok, workspaces} =
     Ash.read(
       Ash.Query.filter(
         Ash.Query.new(Harness.Mission.Workspace),
-        mission_id: ws_mission.id,
+        key: "fanout-#{parent_ticket}-#{suffix}",
         status: "ready"
       ),
       actor: owner

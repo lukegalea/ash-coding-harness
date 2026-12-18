@@ -7,7 +7,7 @@
 #   WORKSPACE READY <worktree path>
 #   DAEMON READY port=<port>
 #
-# Re-runnable: an existing ready workspace for the mission is reused.
+# Re-runnable: an existing ready workspace under the key is reused.
 
 require Ash.Query
 alias Harness.Mission
@@ -37,44 +37,6 @@ Harness.Dev.Seeds.run(project_root, owner)
 # are adopted, never killed.
 Harness.Daemons.Pool.sweep_orphans()
 
-{:ok, missions} =
-  Ash.read(
-    Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key),
-    actor: owner
-  )
-
-mission =
-  case missions do
-    [m | _] ->
-      m
-
-    [] ->
-      # A2 (A/B bench): the bench driver pins the goal and base ref per
-      # mission via env; defaults keep the original P3 selfbuild behaviour.
-      mission_goal =
-        System.get_env(
-          "HARNESS_MISSION_GOAL",
-          "Add a priority attribute to Harness.Note and verify it"
-        )
-
-      {:ok, m} =
-        Ash.create(
-          Mission.Mission,
-          %{
-            key: mission_key,
-            spec: %{goal: mission_goal},
-            plan: %{},
-            state: "active"
-          },
-          action: :declare,
-          actor: owner,
-          upsert?: true,
-          upsert_identity: :unique_key
-        )
-
-      m
-  end
-
 # Worktrees live on disk under <root>/worktrees (a pool of them in P3.4+
 # needs the real disk, not the 8G tmpfs). Set HARNESS_WORKTREES_DIR to
 # override (e.g. /tmp for a single light run).
@@ -85,7 +47,7 @@ File.mkdir_p!(worktrees_dir)
 
 existing =
   Mission.Workspace
-  |> Ash.Query.filter(mission_id: mission.id)
+  |> Ash.Query.filter(key: mission_key)
   |> Ash.Query.filter(status: "ready")
   |> Ash.read!(actor: owner)
 
@@ -140,7 +102,7 @@ workspace =
           Mission.Workspace,
           %{
             path: path,
-            mission_id: mission.id,
+            key: mission_key,
             base: System.get_env("HARNESS_MISSION_BASE", "main"),
             db_name: "harness_ws_#{mission_key}"
           },

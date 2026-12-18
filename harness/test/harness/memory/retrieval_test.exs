@@ -168,12 +168,4 @@ defmodule Harness.Memory.RetrievalTest do
     assert out =~ "a stable fact"
     refute out =~ "[stale] a stable fact"
   end
-
-  test "scope_for: mission subjects resolve, everything else falls back to project" do
-    assert Retrieval.scope_for(nil, nil) == "project"
-    assert Retrieval.scope_for("Some.Other.Subject", "k") == "project"
-    assert Retrieval.scope_for("Harness.Mission.Mission", "") == "project"
-    # A mission key with no row: no workspace, no crash.
-    assert Retrieval.scope_for("Harness.Mission.Mission", "no-such-mission") == "project"
-  end
 end

@@ -18,8 +18,7 @@ defmodule Harness.Introspection do
   * `runtime_probe/1` — a bounded read-only health snapshot of this BEAM:
     system, loaded registry, oban queue counts, the daemon registry.
   * `context_packet/1` — one packed bundle of the run's own world: run
-    state, pinned agent version, mission, workspace, registry size, recent
-    steps, recent tool calls.
+    state, pinned agent version, registry size, recent steps, recent tool calls.
 
   Pure by the workbench gates doctrine: every function only reads — the
   loaded registry (`Ash.Resource.Info` over the modules this BEAM has
@@ -34,7 +33,7 @@ defmodule Harness.Introspection do
   read degrades to a `:unavailable` marker instead of failing the packet.
   """
 
-  alias Harness.{Execution, Mission}
+  alias Harness.Execution
 
   require Ash.Query
 
@@ -168,8 +167,7 @@ defmodule Harness.Introspection do
 
   @doc """
   The packed context bundle for one run: its state, its pinned agent
-  version, the mission and workspace it serves (when the run's subject is
-  one), the loaded registry, its recent steps, and its recent tool calls.
+  version, the loaded registry, its recent steps, and its recent tool calls.
   One call, deterministic shape, no side effects.
   """
   @spec context_packet(Execution.Run.record() | String.t() | nil) :: result()
@@ -180,8 +178,6 @@ defmodule Harness.Introspection do
      %{
        run: run_section(run),
        agent_version: agent_version_section(run),
-       mission: mission_section(run),
-       workspace: workspace_section(run),
        registry: registry_snapshot(),
        recent_steps: steps_section(run),
        tool_calls: tool_calls_section(run)
@@ -361,85 +357,6 @@ defmodule Harness.Introspection do
         else
           _ -> nil
         end
-    end
-  end
-
-  # A run is about its mission when its subject names the mission resource
-  # (the subject is the stable key; the fragment stores it as a string).
-  defp mission_section(nil), do: nil
-
-  defp mission_section(run) do
-    with %{subject_type: subject_type, subject_id: subject_id} = run,
-         true <- is_binary(subject_type) and is_binary(subject_id) and subject_id != "",
-         true <- subject_type in ["Harness.Mission.Mission", "Mission.Mission"],
-         {:ok, mission} <-
-           Ash.read_one(
-             Ash.Query.filter(
-               Ash.Query.new(Mission.Mission),
-               key == ^subject_id
-             ),
-             authorize?: false
-           ) do
-      if is_nil(mission) do
-        nil
-      else
-        Map.new(
-          Enum.map(
-            [:key, :state, :created_at],
-            fn key -> {key, Map.get(mission, key)} end
-          )
-        )
-      end
-    else
-      _ -> nil
-    end
-  end
-
-  # Workspace rows carry the P2 fields (`:path`, `:lease`) and pick up the
-  # P3 ones (`:worktree_path`, `:base`, `:db_name`, `:status`) as they land:
-  # every key the row actually has is copied, whichever set that is.
-  defp workspace_section(nil), do: nil
-
-  defp workspace_section(run) do
-    with %{subject_type: subject_type, subject_id: subject_id} = run,
-         true <- is_binary(subject_type) and is_binary(subject_id) and subject_id != "",
-         true <- subject_type in ["Harness.Mission.Mission", "Mission.Mission"],
-         {:ok, mission} <-
-           Ash.read_one(
-             Ash.Query.filter(
-               Ash.Query.new(Mission.Mission),
-               key == ^subject_id
-             ),
-             authorize?: false
-           ),
-         true <- not is_nil(mission),
-         {:ok, workspace} <-
-           Ash.read_one(
-             Ash.Query.filter(
-               Ash.Query.new(Mission.Workspace),
-               mission_id == ^mission.id
-             ),
-             authorize?: false
-           ) do
-      if is_nil(workspace) do
-        nil
-      else
-        known = [
-          :id,
-          :path,
-          :worktree_path,
-          :base,
-          :db_name,
-          :status,
-          :lease,
-          :mission_id,
-          :created_at
-        ]
-
-        Map.new(Enum.map(known, fn key -> {key, Map.get(workspace, key)} end))
-      end
-    else
-      _ -> nil
     end
   end
 

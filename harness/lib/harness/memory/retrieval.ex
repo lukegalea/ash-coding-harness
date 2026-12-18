@@ -10,8 +10,7 @@ defmodule Harness.Memory.Retrieval do
   lifecycle yet). So durable memory reaches a run only if the host puts it in
   the input at start — which is what `injected_input/2` does:
 
-  1. Query `Harness.Memory.Search.search/3` with the run's input text
-     (scope from `scope_for/2`).
+  1. Query `Harness.Memory.Search.search/3` with the run's input text.
   2. Prepend a bounded, delimited section:
 
          <project-memory count="3">
@@ -32,34 +31,9 @@ defmodule Harness.Memory.Retrieval do
   require Ash.Query
   require Logger
 
-  alias Harness.Mission.{Mission, Workspace}
   alias Harness.Memory.Search
 
   @claim_chars 240
-
-  @doc """
-  The memory scope for a run subject.
-
-  A run whose subject is a mission with a linked workspace scopes to that
-  workspace (the same scoping `Harness.Memory.Checkpoint` uses for its
-  writes); everything else — including a mission without a workspace and
-  unresolvable subjects — scopes to `"project"`. Never raises.
-  """
-  def scope_for(subject_type, subject_id) do
-    if is_binary(subject_type) and String.contains?(subject_type, "Mission") and
-         is_binary(subject_id) and subject_id != "" do
-      case workspace_of_mission_key(subject_id) do
-        nil -> "project"
-        _ -> "workspace"
-      end
-    else
-      "project"
-    end
-  catch
-    :error, exception ->
-      Logger.debug("memory: subject scope resolution raised #{inspect(exception)}")
-      "project"
-  end
 
   @doc """
   `input` with a `<project-memory>` section prepended from the current store.
@@ -67,8 +41,7 @@ defmodule Harness.Memory.Retrieval do
   Options:
 
     * `:k` — maximum hits (default 5; the search caps it further).
-    * `:scope` — the memory scope (default `"project"`; pass
-      `scope_for/2` for subject-aware scoping).
+    * `:scope` — the memory scope (default `"project"`).
 
   Returns the input unchanged when the store is empty, the query is blank,
   or the retrieval fails.
@@ -108,32 +81,6 @@ defmodule Harness.Memory.Retrieval do
   rescue
     e ->
       {:error, {:raised, Exception.message(e)}}
-  end
-
-  # A subject key (the run's `subject_id` is the mission's key) to workspace.
-  defp workspace_of_mission_key(key) do
-    mission =
-      case Ash.read_one(
-             Mission
-             |> Ash.Query.new()
-             |> Ash.Query.filter(key == ^key),
-             authorize?: false
-           ) do
-        {:ok, mission} -> mission
-        _ -> nil
-      end
-
-    if mission do
-      case Ash.read_one(
-             Workspace
-             |> Ash.Query.new()
-             |> Ash.Query.filter(mission_id == ^mission.id),
-             authorize?: false
-           ) do
-        {:ok, workspace} -> workspace
-        _ -> nil
-      end
-    end
   end
 
   # Search returns flat maps (the selected record attributes plus `:score`

@@ -16,7 +16,6 @@ defmodule Harness.Domain do
     resource(Harness.Execution.Run)
     resource(Harness.Execution.Step)
     resource(Harness.Execution.Invocation)
-    resource(Harness.Mission.Mission)
     resource(Harness.Mission.Workspace)
     resource(Harness.Mission.DaemonRegistry)
     resource(Harness.ModelCall)

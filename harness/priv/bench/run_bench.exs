@@ -133,19 +133,9 @@ end
 
 # --- workspace + daemon ----------------------------------------------------
 
-{:ok, missions} =
-  Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key), actor: owner)
-
-# (List.first, not `[m | _] = missions || raise`: an empty list is
-# truthy, so the || raise would never fire and the pattern would raise a
-# bare MatchError instead of the explanatory message.)
-mission =
-  List.first(missions) ||
-    raise "no mission row for #{mission_key}; run the workspace setup first"
-
 workspaces =
   Mission.Workspace
-  |> Ash.Query.filter(mission_id: mission.id)
+  |> Ash.Query.filter(key: mission_key)
   |> Ash.Query.filter(status: "ready")
   |> Ash.read!(actor: owner)
 
@@ -252,29 +242,18 @@ defmodule Bench do
     # The dispatch resolves the worktree through the run's subject
     # (run -> Harness.Mission.Workspace -> path); without it every tool call
     # degrades to workspace_unavailable. The bench's acceptance brought the
-    # mission's workspace up first (workspace_setup.exs, same key).
+    # workspace up first (workspace_setup.exs, same key).
     workspace =
-      case Ash.read(Ash.Query.filter(Ash.Query.new(Mission.Mission), key: mission_key),
+      case Ash.read(
+             Ash.Query.filter(Ash.Query.new(Mission.Workspace),
+               key: mission_key,
+               status: "ready"
+             ),
              actor: owner
            ) do
-        {:ok, [m]} ->
-          case Ash.read(
-                 Ash.Query.filter(Ash.Query.new(Mission.Workspace),
-                   mission_id: m.id,
-                   status: "ready"
-                 ),
-                 actor: owner
-               ) do
-            {:ok, [ws]} -> ws
-            {:ok, []} -> nil
-            {:error, err} -> raise "workspace read failed: #{inspect(err)}"
-          end
-
-        {:ok, []} ->
-          nil
-
-        {:error, err} ->
-          raise "mission read failed: #{inspect(err)}"
+        {:ok, [ws]} -> ws
+        {:ok, []} -> nil
+        {:error, err} -> raise "workspace read failed: #{inspect(err)}"
       end
 
     # `is nil` does not work here: this Elixir build (1.20.5) parses
@@ -282,7 +261,7 @@ defmodule Bench do
     # script-form bindings (the same quirk selfbuild_run.exs documents;
     # `== nil` is the safe form — identity and == agree for nil).
     if workspace == nil do
-      raise "no ready workspace under mission #{mission_key}; run workspace_setup first"
+      raise "no ready workspace under #{mission_key}; run workspace_setup first"
     end
 
     # The bench hides its own files behind a parentless baseline commit

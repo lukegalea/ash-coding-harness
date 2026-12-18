@@ -202,7 +202,6 @@ defmodule Harness.Memory.ExtractorTest do
     # repo's Postgrex JSONB encoder — a pre-encoded string becomes a jsonb
     # string scalar the Ash Map type cannot load (run reads fail as `no_run`).
     principal = %{"type" => "person", "id" => "owner"}
-    mission = Keyword.get(opts, :mission)
 
     insert(
       """
@@ -217,8 +216,8 @@ defmodule Harness.Memory.ExtractorTest do
         "Make the test suite pass",
         principal,
         "completed",
-        if(mission, do: "Harness.Mission.Mission"),
-        mission
+        nil,
+        nil
       ]
     )
   end
