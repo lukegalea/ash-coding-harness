@@ -444,3 +444,32 @@ everything after it. Percentages are of all input tokens (cost for `cost_net`), 
   child on cost grounds. The case would need to come from solve rate (an exploration child
   that keeps a long run focused) or from a serve with no prefix cache or a small window; this
   replay measures neither.
+
+### The 262k window (does a smaller window change the context decision?)
+
+The earlier census was DeepSeek only (1M windows). Rep 17 gave the first usage data for the cloud
+27B, whose window is 262,144 tokens (`context_census.exs`, 26 runs, 1,590 calls): input per call
+p50 90k, p90 190k, max 262k; per-run peak p50 96k, p90 214k; 38% of runs peak above 128k and
+3 of 26 above 235k (90% of the window). One run reached it: `f10`'s last call failed with the
+provider's 400 at 262,145 tokens, after 175 calls.
+
+- **Exploration eviction cannot protect the window.** `context_replay.exs` over the 27B runs
+  alone: the oracle (drop exactly the results never needed again) lowers the largest peak only
+  from 262k to 249k, and every rule leaves the same three runs above 235k. Rules that act only
+  once the context passes 128k, 160k or 200k drop 2 to 55 results and save at most 1.3%, net
+  negative after recovery.
+- **What fills it is replayed reasoning.** `replayed_reasoning.exs` splits the messages sent
+  at each run's peak call: in the four largest 27B runs (214k to 262k tokens), `thinking` parts of
+  earlier assistant turns are 42% to 50% of the input (91k to 130k tokens), against 20k to 37k
+  tokens of text parts (tool results and replies). The same split on DeepSeek's three largest runs
+  is 53% to 63%. The vendored stepper replays earlier turns' reasoning and strips it only when the
+  prompt fingerprint changed (`ash_agent` `run/stepper.ex`, `strip_reasoning`).
+- **Decision.** An exploration child or digest stays unjustified on cost and on capacity. The
+  lever for a small window is the replay of old reasoning. Dropping every earlier turn's
+  reasoning on every call keeps the prefix stable (one cold call, then cache reads as before),
+  but whether a model or provider needs earlier reasoning to keep a tool-call loop coherent is
+  unverified here, and the stepper has no switch for it (the strip is conditioned on the
+  fingerprint only). The next step is an upstream option in `ash_agent` and a 27B A/B on the
+  long tickets (`f10`, `f11`, `f5`) for solve rate and peak context. Until then the 27B is
+  exposed to the window on long tickets; a run guard that stops or compacts at 90% of the window
+  is the minimum.

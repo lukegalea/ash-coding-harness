@@ -172,6 +172,7 @@ defmodule Replay do
         needed: o != nil,
         tool: tc.tool,
         from: from,
+        gain: gain,
         pos_j: tc.j,
         pos: Enum.at(run.inputs, tc.j, 0)
       }
@@ -182,7 +183,9 @@ end
 runs =
   Harness.Repo.all(
     from(m in "model_calls",
-      where: like(m.caller, "run:%") and not is_nil(m.usage),
+      where:
+        like(m.caller, "run:%") and not is_nil(m.usage) and
+          like(m.model, ^"#{System.get_env("REPLAY_MODEL", "")}%"),
       select: %{caller: m.caller, usage: m.usage, done: m.completed_at}
     )
   )
@@ -247,6 +250,11 @@ rules =
     {"size>2k and context>64k",
      fn run, tc -> if tc.tokens > 2_000 and Enum.at(run.inputs, tc.j, 0) > 64_000, do: tc.j end}
   ] ++
+    for ctx <- [128_000, 160_000, 200_000], min <- [500, 1_000] do
+      {"size>#{min} and context>#{div(ctx, 1000)}k",
+       fn run, tc -> if tc.tokens > min and Enum.at(run.inputs, tc.j, 0) > ctx, do: tc.j end}
+    end ++
+    [] ++
     for {k, b} <- [{5, 1}, {10, 1}, {10, 10}, {10, 20}, {20, 10}], b == 1 or true do
       {"age>#{k} calls, file untouched, folded every #{b} call(s)",
        fn run, tc ->
@@ -302,11 +310,38 @@ score = fn label, rule, group ->
 
   hit_runs = Enum.count(per_run, fn rs -> Enum.any?(rs, & &1.needed) end)
 
+  # The peak the rule would leave: at call k the context is the input minus what was already
+  # dropped (an eviction at call f shrinks the calls after f). Reported against the window.
+  window = String.to_integer(System.get_env("REPLAY_WINDOW", "262144"))
+
+  peaks =
+    for {run, items} <- Enum.zip(group, per_run) do
+      before = Enum.max(run.inputs)
+
+      after_peak =
+        run.inputs
+        |> Enum.with_index()
+        |> Enum.map(fn {input, k} ->
+          input - (items |> Enum.filter(&(&1.from < k)) |> Enum.map(& &1.gain) |> Enum.sum())
+        end)
+        |> Enum.max()
+
+      {before, after_peak}
+    end
+
+  near = trunc(window * 0.9)
+
+  window_note =
+    "peak>#{div(near, 1000)}k #{Enum.count(peaks, &(elem(&1, 0) > near))}->" <>
+      "#{Enum.count(peaks, &(elem(&1, 1) > near))} " <>
+      "max #{div(peaks |> Enum.map(&elem(&1, 0)) |> Enum.max(), 1000)}k->" <>
+      "#{div(peaks |> Enum.map(&elem(&1, 1)) |> Enum.max(), 1000)}k"
+
   IO.puts(
     "REPLAY #{label}: saved=#{pct.(saved, total)}% net=#{pct.(saved - penalty, total)}% " <>
       "cost_net=#{Float.round(cost_net, 1)}% " <>
       "affected=#{length(all)} needed=#{needed} (#{pct.(needed, length(all))}%) " <>
-      "runs_hit=#{pct.(hit_runs, length(group))}%"
+      "runs_hit=#{pct.(hit_runs, length(group))}% | #{window_note}"
   )
 end
 
