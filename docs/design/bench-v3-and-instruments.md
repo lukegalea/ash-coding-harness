@@ -68,7 +68,8 @@ and `FixturesApplyTest` guards `h1` to `h14`.
 them; the patches were not kept). The weak-model tier column: one draw,
 recorded on the private line.
 
-**Re-run here since.** DeepSeek on all 14 (rep 16, 2026-12-15, the `harness`
+**Re-run here since.** The weak-model column now has two draws (above).
+DeepSeek on all 14 (rep 16, 2026-12-15, the `harness`
 arm): 12/14 resolved. The misses are `f12` (still hard, 0/2) and `h13`, which
 flips its tier to `discriminating`: its fix passed the run's own check with a
 clean contamination scan, and the evaluator's suite step failed in
@@ -128,9 +129,34 @@ tokens). A calibration draw of the cloud 27B resolved 15 of 25 tickets (60%)
 for $2.63. Per-ticket tiers (`missions/m1-ash-bench/tiers.tsv`, read by
 `Harness.Bench.Tiers`) classify a ticket `easy` (a weak and a strong model both
 solve it every time: the regression set), `discriminating` (they disagree or
-one flips between draws) or `hard` (neither solves it). Tiers read one weak
-draw and one to three strong draws; a label can be a lucky or unlucky single
-draw.
+one flips between draws) or `hard` (neither solves it). Tiers read two weak
+draws and one to three strong draws; a label can be a lucky or unlucky draw.
+
+**Second weak draw (rep 17, 2026-12-18, the `harness` arm, cloud 27B).** The
+25 tickets that carry a tier plus `c1`: 17 resolved. Against draw 15, eight
+tickets changed outcome, which is the flip rate the single draw had hidden
+(8 of 25 tiered tickets, 0.32; the earlier same-arm repeat measured 0.40):
+`f6` and `h4` went from solved to unsolved (`h4` passed its ticket check and
+failed the suite in `test/lint/suite_hygiene_test.exs`, the same miss class as
+`h13`), `h5` too; `f7`, `f9`, `f13`, `h3` and `h12` went from failed to
+solved. Two tickets move tier on that evidence: `f6` and `h4` from `easy` to
+`discriminating`, so the regression set is now ten tickets (`h1`, `h2`, `h6`,
+`h8` to `h11`, `h14`, `x1`, `x2`), the discriminating set thirteen and the
+hard set two (`f5`, `f12`). Every ticket the 27B failed in draw 15 and DeepSeek
+solves stays `discriminating` whether or not the 27B solved it this time:
+the second draw does not remove the disagreement, it shows that for `f7`,
+`f9`, `f13`, `h3` and `h12` it is a coin the 27B sometimes wins.
+
+Casualties of the wall cap, not model readings: `f10` ran 45 minutes and its
+last call failed with the provider's 400 (the prompt reached 262,145 tokens,
+one over the model's 262,144-token window, after 175 model calls); `f11`,
+`f5` and `h7` ran to the cap as well. The `f10` row reads `crashed` with zero
+steps because the driver killed the run before it counted; the model-call
+journal shows the 175 calls. `h12` resolved with a `PROBED` contamination
+flag (one read of `mission/workspace_ops.ex`, advisory); it counts as solved.
+`c1`, the two-defect ticket written for the fan-out measurement, is not tiered:
+the 27B did not solve it in this one draw (check failed, 63 calls) and no
+DeepSeek draw of it has run through this driver.
 
 The rule for calling the weak-model instrument useful, written before the
 result: on the discriminating set, `harness` against `harness-shell` must
