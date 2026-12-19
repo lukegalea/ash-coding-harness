@@ -1,32 +1,32 @@
 # Difficulty tiers of the bench tickets (docs/design/bench-v3-and-instruments.md). ticket<TAB>tier<TAB>basis.
 # easy = a weak and a strong model both solve it every time drawn: the regression set, never retired.
 #   discriminating = the two models disagree, or one of them flips between draws. hard = neither solves it.
-# One weak-model draw: a tier is a reading of these draws, not a property proven by repeats.
-# The weak-model column is one draw (15, recorded on the private line). DeepSeek h7 to x2 now has two draws:
-#   15 (private line) and 16 (this repository, 2026-12-15).
+# A tier is a reading of these draws, not a property proven by repeats: two weak-model draws (15, recorded on
+#   the private line, and 17, this repository, 2026-12-18); each basis line counts the DeepSeek draws behind it.
+# Draw 17 ran the 45-minute wall cap: a run it kills reads as unresolved.
 ticket	tier	basis
-f5-note-pin	hard	neither solves it: 27B failed it (draw 15, 7747044 tokens), DeepSeek 0/2
-f6-note-upsert	easy	27B solved it (draw 15, 757 s, 109 calls); DeepSeek 2/2
-f7-note-bulk	discriminating	27B failed it (draw 15, 503 s, 1287084 tokens) where DeepSeek solves 2/2
-f8-note-auditor	discriminating	27B solved it (draw 15) but DeepSeek flips between draws (1/2)
-f9-note-replies	discriminating	27B failed it (draw 15, 951 s, 7671966 tokens) where DeepSeek solves 2/2
-h1-pool-probe	easy	27B solved it (draw 15, 240 s, 26 calls); DeepSeek 2/2
-h2-exit-code	easy	27B solved it (draw 15, 262 s, 40 calls); DeepSeek 2/2
-h3-suite-classifier	discriminating	27B failed it (draw 15, 342 s, 1725597 tokens) where DeepSeek solves 2/2
-h4-ghost-workspace	easy	27B solved it (draw 15, 144 s, 19 calls); DeepSeek 2/2
-h5-oban-test-race	discriminating	27B solved it (draw 15) but DeepSeek flips between draws (1/2)
-h6-guard-journal-shape	easy	27B solved it (draw 15, 82 s, 22 calls); DeepSeek 2/2
-h7-seq-owner	discriminating	27B failed it (draw 15, 92 s, 369583 tokens) DeepSeek 2/2
-h8-route-failure-class	easy	27B solved it (draw 15, 154 s, 29 calls); DeepSeek 2/2
-h9-edit-input-wrapper	easy	27B solved it (draw 15, 114 s, 26 calls); DeepSeek 2/2
-h10-success-facts	easy	27B solved it (draw 15, 112 s, 23 calls); DeepSeek 2/2
-h11-clause-dedupe	easy	27B solved it (draw 15, 198 s, 29 calls); DeepSeek 2/2
-h12-setup-error	discriminating	27B failed it (draw 15, 254 s, 1011063 tokens) DeepSeek 2/2
-h13-stale-cited-digest	discriminating	27B solved it (draw 15) but DeepSeek flips between draws (1/2): rep 16's fix passed its check and the run was clean, the evaluator's suite step failed in test/lint/suite_hygiene_test.exs
-h14-hermetic-test-env	easy	27B solved it (draw 15, 114 s, 20 calls); DeepSeek 2/2
-f10-note-share	discriminating	27B failed it (draw 15, 581 s, 4538476 tokens) DeepSeek 2/2
-f11-note-revisions	discriminating	27B failed it (draw 15, 1651 s, 18233046 tokens) DeepSeek 2/2
-f12-note-expiry	hard	neither solves it: 27B failed it (draw 15, 2293936 tokens), DeepSeek 0/2
-f13-note-quota	discriminating	27B failed it (draw 15, 164 s, 555186 tokens) DeepSeek 2/2
-x1-record-fingerprint	easy	27B solved it (draw 15, 224 s, 32 calls); DeepSeek 2/2
-x2-catalog-declaration	easy	27B solved it (draw 15, 238 s, 26 calls); DeepSeek 2/2
+f5-note-pin	hard	neither solves it: 27B failed it twice (draw 15, 7747044 tokens; draw 17, 170 calls, 17.8M tokens), DeepSeek 0/2
+f6-note-upsert	discriminating	27B flips: solved it in draw 15 (757 s, 109 calls), failed in draw 17 (206 s, the upsert action returned an error); DeepSeek 2/2
+f7-note-bulk	discriminating	27B flips: failed in draw 15 (503 s, 1287084 tokens), solved in draw 17 (96 calls); DeepSeek solves 2/2
+f8-note-auditor	discriminating	27B solved it twice (draws 15, 17) but DeepSeek flips between draws (1/2)
+f9-note-replies	discriminating	27B flips: failed in draw 15 (951 s, 7671966 tokens), solved in draw 17 (116 calls); DeepSeek solves 2/2
+h1-pool-probe	easy	27B solved it twice (draw 15, 240 s, 26 calls; draw 17, 37 calls); DeepSeek 2/2
+h2-exit-code	easy	27B solved it twice (draw 15, 262 s, 40 calls; draw 17, 40 calls); DeepSeek 2/2
+h3-suite-classifier	discriminating	27B flips: failed in draw 15 (342 s, 1725597 tokens), solved in draw 17 (30 calls); DeepSeek solves 2/2
+h4-ghost-workspace	discriminating	27B flips: solved in draw 15 (144 s, 19 calls); draw 17 passed the ticket check but the suite failed in test/lint/suite_hygiene_test.exs; DeepSeek 2/2
+h5-oban-test-race	discriminating	27B flips: solved in draw 15, failed in draw 17 (the ticket check and the lint tests); DeepSeek also flips between draws (1/2)
+h6-guard-journal-shape	easy	27B solved it twice (draw 15, 82 s, 22 calls; draw 17, 35 calls); DeepSeek 2/2
+h7-seq-owner	discriminating	27B failed it twice (draw 15, 92 s, 369583 tokens; draw 17, 77 calls, wall cap) where DeepSeek solves 2/2
+h8-route-failure-class	easy	27B solved it twice (draw 15, 154 s, 29 calls; draw 17, 38 calls); DeepSeek 2/2
+h9-edit-input-wrapper	easy	27B solved it twice (draw 15, 114 s, 26 calls; draw 17, 30 calls); DeepSeek 2/2
+h10-success-facts	easy	27B solved it twice (draw 15, 112 s, 23 calls; draw 17, 29 calls); DeepSeek 2/2
+h11-clause-dedupe	easy	27B solved it twice (draw 15, 198 s, 29 calls; draw 17, 16 calls); DeepSeek 2/2
+h12-setup-error	discriminating	27B flips: failed in draw 15 (254 s, 1011063 tokens), solved in draw 17 (30 calls; the contamination scan flagged one read of mission/workspace_ops.ex as PROBED, advisory); DeepSeek 2/2
+h13-stale-cited-digest	discriminating	27B solved it twice (draws 15, 17) but DeepSeek flips between draws (1/2): rep 16's fix passed its check and the run was clean, the evaluator's suite step failed in test/lint/suite_hygiene_test.exs
+h14-hermetic-test-env	easy	27B solved it twice (draw 15, 114 s, 20 calls; draw 17, 48 calls); DeepSeek 2/2
+f10-note-share	discriminating	27B failed it twice (draw 15, 581 s, 4538476 tokens; draw 17 hit the wall cap and the model's 262144-token window at 175 calls) where DeepSeek solves 2/2
+f11-note-revisions	discriminating	27B failed it twice (draw 15, 1651 s, 18233046 tokens; draw 17, 220 calls, 32.7M tokens) where DeepSeek solves 2/2
+f12-note-expiry	hard	neither solves it: 27B failed it twice (draw 15, 2293936 tokens; draw 17, 129 calls), DeepSeek 0/2
+f13-note-quota	discriminating	27B flips: failed in draw 15 (164 s, 555186 tokens), solved in draw 17 (185 calls); DeepSeek solves 2/2
+x1-record-fingerprint	easy	27B solved it twice (draw 15, 224 s, 32 calls; draw 17, 53 calls); DeepSeek 2/2
+x2-catalog-declaration	easy	27B solved it twice (draw 15, 238 s, 26 calls; draw 17, 62 calls); DeepSeek 2/2
