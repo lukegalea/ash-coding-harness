@@ -475,3 +475,28 @@ provider's 400 at 262,145 tokens, after 175 calls.
   long tickets (`f10`, `f11`, `f5`) for solve rate and peak context. Until then the 27B is
   exposed to the window on long tickets; a run guard that stops or compacts at 90% of the window
   is the minimum.
+
+**The A/B (rep 18, cloud 27B, `f10`/`f11`/`f5`, one interleaved pair each, `run_peaks.exs`).**
+The option does what it is for and breaks something else.
+
+| ticket | arm | model calls | peak input | end |
+|---|---|---|---|---|
+| f10 | keep | 143 | 231k | deadline |
+| f10 | drop | 16 | 29k | `no_progress_reading` kill |
+| f11 | keep | 147 | 259k | deadline |
+| f11 | drop | 96 | 113k | deadline |
+| f5 | keep | 106 | 220k | completed, check failed |
+| f5 | drop | 71 | 37k | `no_progress_reading` kill |
+
+- **Context:** with the replay dropped the input at call 60 is 32k to 72k, against 141k to 182k kept;
+  no drop run came near the window (peak 113k at most). The three kept runs peaked at 220k to 259k.
+- **Behaviour:** none of the six runs resolved, and two of the three drop runs were stopped by the
+  `no_progress_reading` guard (reads with no edit), after 16 and 71 calls; no kept run was. The model
+  without its earlier reasoning re-reads what it has already concluded about. One draw per arm cannot
+  size that, but it is the direction a solve-rate loss would take, and the guard kills the run.
+- **Decision:** `HARNESS_REASONING_REPLAY=drop` stays off and is not a default lever on its own. What
+  is untested is a middle path that keeps the latest few turns' reasoning and drops the rest, or drops
+  it only above a share of the window, which would leave the short runs untouched. A second rep of
+  this pair adds little (two of three guard kills is already the finding); the middle path needs a
+  keep-last-N option and its own pair.
+
