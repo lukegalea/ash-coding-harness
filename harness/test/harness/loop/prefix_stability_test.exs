@@ -24,8 +24,11 @@ defmodule Harness.Loop.PrefixStabilityTest do
 
   setup do
     loop = Application.get_env(:harness, :loop)
+    replay = Application.get_env(:harness, :reasoning_replay)
 
     on_exit(fn ->
+      Application.put_env(:harness, :reasoning_replay, replay)
+
       if loop,
         do: Application.put_env(:harness, :loop, loop),
         else: Application.delete_env(:harness, :loop)
@@ -186,6 +189,31 @@ defmodule Harness.Loop.PrefixStabilityTest do
         assert kept < length_before
         assert after_count - before_count == 8
       end
+    end
+  end
+
+  # --- replayed reasoning ------------------------------------------------------------
+
+  test "with the replay dropped no earlier turn's reasoning is sent, and the prefix still holds" do
+    plan = steering_plan()
+
+    reasoning? = fn rendered ->
+      Enum.any?(rendered, &String.contains?(&1, "Reasoning for step"))
+    end
+
+    kept = for n <- [5, 20], do: render(plan, n)
+
+    assert Enum.all?(kept, reasoning?),
+           "the default must send the reasoning (the fixture's premise)"
+
+    Application.put_env(:harness, :reasoning_replay, :drop)
+    renders = for n <- 1..length(plan), do: render(plan, n)
+
+    refute Enum.any?(renders, reasoning?)
+
+    for {this, next} <- Enum.zip(renders, tl(renders)) do
+      stable = without_trailing_steering(this)
+      assert common_prefix(stable, next) == length(stable)
     end
   end
 end

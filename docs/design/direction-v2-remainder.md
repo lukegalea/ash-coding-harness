@@ -469,7 +469,9 @@ provider's 400 at 262,145 tokens, after 175 calls.
   reasoning on every call keeps the prefix stable (one cold call, then cache reads as before),
   but whether a model or provider needs earlier reasoning to keep a tool-call loop coherent is
   unverified here, and the stepper has no switch for it (the strip is conditioned on the
-  fingerprint only). The next step is an upstream option in `ash_agent` and a 27B A/B on the
+  fingerprint only). The host already has the hook for it (`c:AshAgent.Runtime.prepare_messages/2`), so no upstream
+  change is needed: `HARNESS_REASONING_REPLAY=drop` (`config :harness, :reasoning_replay`) strips it on
+  every call, off by default. The next step is a 27B A/B on the
   long tickets (`f10`, `f11`, `f5`) for solve rate and peak context. Until then the 27B is
   exposed to the window on long tickets; a run guard that stops or compacts at 90% of the window
   is the minimum.
