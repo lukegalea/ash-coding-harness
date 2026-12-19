@@ -388,6 +388,18 @@ config :harness,
          do: if(System.get_env("HARNESS_RERUN_GUARD") == "progress", do: :progress)
        )
 
+# Replayed reasoning (`Harness.AgentRuntime.prepare_messages/2`): HARNESS_REASONING_REPLAY=drop leaves every
+# earlier assistant turn's reasoning out of the conversation sent to the model, on every call (the package
+# leaves it out only when the instructions or tools changed). At the peak call of the long cloud-27B runs it
+# is 42-50% of the input (docs/design/direction-v2-remainder.md). The conversation sent stays prefix-stable
+# call to call, so the provider's cache is unaffected after the first call.
+# Default unset: the package's behaviour, unchanged. Test ignores the variable; tests set the config.
+config :harness,
+       :reasoning_replay,
+       if(config_env() != :test,
+         do: if(System.get_env("HARNESS_REASONING_REPLAY") == "drop", do: :drop)
+       )
+
 # The S2 observation compiler's proposed answers (`Harness.Intent.Observation`,
 # appended by `Harness.AgentRuntime.prepare_messages/2`). The journal-replay
 # hit rate over the draw 4/draw 5 corpora (docs/design/intent-plane.md) put it in

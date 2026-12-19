@@ -103,6 +103,8 @@ defmodule Harness.AgentRuntime do
   # a proposal, never enforced, and no model call).
   @impl true
   def prepare_messages(run, messages) do
+    messages = drop_replayed_reasoning(messages)
+
     # Compaction's writer (rollout stage three, `compaction: [writer: true]`):
     # summarise once, read the accepted summary back, and hand the model the
     # projected view. Flag off means the conversation is returned untouched.
@@ -119,6 +121,16 @@ defmodule Harness.AgentRuntime do
     |> uphold_rerun_kill(messages, loop_opts)
     |> add_edit_policy_note(messages, run)
     |> add_observation_note(run)
+  end
+
+  # `config :harness, :reasoning_replay` (`HARNESS_REASONING_REPLAY=drop`), default unset: the package
+  # strips earlier turns' reasoning only when the instructions or tools changed. `:drop` strips it from
+  # every earlier assistant turn on every call. It runs before the fold and the guards, so their window
+  # arithmetic sees what the model is sent; the stripped conversation is the same prefix call to call.
+  defp drop_replayed_reasoning(messages) do
+    if Application.get_env(:harness, :reasoning_replay) == :drop,
+      do: AshAi.Transcript.strip_reasoning(messages),
+      else: messages
   end
 
   # `config :harness, :rerun_guard` (`HARNESS_RERUN_GUARD=progress`), default off: the package's
