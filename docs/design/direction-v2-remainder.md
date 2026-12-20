@@ -518,3 +518,22 @@ The option does what it is for and breaks something else.
   draws 15 and 17): if it resolves as often as keeping everything, it earns the 27B's registry default;
   if not, the window guard (stop or compact at 90%) is the answer instead.
 
+**The gate pair (rep 20, `keep:8` against keep-all, the five tickets the 27B sometimes solves).**
+
+| ticket | keep all | `keep:8` | calls (keep all / `keep:8`) | peak input (keep all / `keep:8`) |
+|---|---|---|---|---|
+| f13 | deadline | completed, check failed | 158 / 191 | 204k / 184k |
+| f7 | resolved | resolved | 80 / 122 | 185k / 109k |
+| f9 | check failed | resolved | 79 / 101 | 100k / 83k |
+| h12 | resolved | resolved | 33 / 63 | 81k / 98k |
+| h3 | resolved | check failed | 22 / 28 | 32k / 51k |
+
+- **Solve rate:** 3 of 5 each (keep all: f7, h12, h3; `keep:8`: f7, f9, h12), with f9 and h3 swapping
+  sides, which one draw per arm cannot tell from the 27B's own flip noise. No loop-guard kill in either arm.
+- **Cost:** `keep:8` used more calls on every ticket, 505 against 372 in total (+36%), and its peak
+  was lower only on the long runs (f7, f13, f9); on the short ones it was higher.
+- **Decision:** `keep:N` does not earn the 27B's registry default: it ties on solve rate, costs a third
+  more calls, and helps only the runs that were already long. It stays an opt-in for long tickets or
+  small windows. What protects a long 27B run from the 262k window is the run guard that stops or
+  compacts at 90% of the window, which the harness does not have yet.
+
