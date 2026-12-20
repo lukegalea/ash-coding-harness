@@ -216,4 +216,34 @@ defmodule Harness.Loop.PrefixStabilityTest do
       assert common_prefix(stable, next) == length(stable)
     end
   end
+
+  test "keeping the latest turns' reasoning keeps n to 2n-1 turns of it and breaks the prefix once per n turns" do
+    plan = steering_plan()
+    Application.put_env(:harness, :reasoning_replay, {:keep, 4})
+
+    reasoning_steps = fn rendered ->
+      for json <- rendered,
+          [_, i] <- [Regex.run(~r/Reasoning for step (\d+)/, json)],
+          do: String.to_integer(i)
+    end
+
+    renders = for n <- 1..length(plan), do: render(plan, n)
+
+    # The turns whose reasoning is sent: the last 4 to 7, never an older one.
+    for {rendered, n} <- Enum.with_index(renders, 1) do
+      kept = reasoning_steps.(rendered)
+      assert length(kept) in min(n, 4)..min(n, 7)
+      assert Enum.max(kept) == n
+      assert Enum.min(kept) >= n - 7 + 1
+    end
+
+    # The prefix holds from call to call except where the cut moves (every 4th call).
+    for {{this, next}, n} <- Enum.zip(renders, tl(renders)) |> Enum.with_index(1) do
+      stable = without_trailing_steering(this)
+
+      if rem(n + 1, 4) != 0 or n + 1 < 8 do
+        assert common_prefix(stable, next) == length(stable), "prefix broke at call #{n + 1}"
+      end
+    end
+  end
 end
