@@ -160,7 +160,8 @@ defmodule Harness.Loop.PrefixStabilityTest do
 
   test "the fold breaks the prefix only when its block grows, at the first newly folded result" do
     # A window small enough for the fold (60% of it) to engage within the fixture.
-    Application.put_env(:harness, :loop, context_window: 14_000)
+    # The window guard is off: this window is far under what the fixture holds, and the subject is the fold.
+    Application.put_env(:harness, :loop, context_window: 14_000, window_guard: false)
 
     plan = List.duplicate({"repo_file_read_file", 4_000}, 30)
 

@@ -119,6 +119,7 @@ defmodule Harness.AgentRuntime do
 
     AshAgent.Loop.prepare_messages(messages, loop_opts)
     |> uphold_rerun_kill(messages, loop_opts)
+    |> guard_window(loop_opts[:context_window])
     |> add_edit_policy_note(messages, run)
     |> add_observation_note(run)
   end
@@ -155,6 +156,62 @@ defmodule Harness.AgentRuntime do
       end)
 
     out
+  end
+
+  # The window guard (`config :harness, :loop, window_guard: 0.9`, `false` turns it off). The package's
+  # fold shortens old tool results; what fills a long run's window is the reasoning replayed from earlier
+  # turns (42-50% of the input at the peak call of the largest 27B runs), which the fold leaves alone.
+  # When the prompt is estimated to reach the share of the window, the call is made without part of it:
+  # first all but the latest turns' reasoning, then all of it. The journal is untouched, so a run that
+  # passes the line stays on the cut conversation call to call (one cache break, at the line). If it
+  # still does not fit, the run fails here as `context_window`, not on the provider's refusal after an
+  # oversized call. The package's estimate (`AshAgent.Loop.Fold.tokens/1`) reads about 1.26-1.3 times
+  # low against the provider's own count at 100k-260k input; `@estimate_factor` corrects for it.
+  @estimate_factor 1.3
+  @window_keep_turns 4
+
+  defp guard_window({:ok, prepared}, window) do
+    case Application.get_env(:harness, :loop, [])[:window_guard] do
+      false -> {:ok, prepared}
+      share -> window_check(prepared, window, share || 0.9)
+    end
+  end
+
+  defp guard_window(other, _window), do: other
+
+  defp window_check(prepared, window, share) do
+    limit = window * share
+    over? = fn msgs -> AshAgent.Loop.Fold.tokens(msgs) * @estimate_factor >= limit end
+    partial = if over?.(prepared), do: keep_recent_reasoning(prepared, @window_keep_turns)
+    stripped = if partial && over?.(partial), do: AshAi.Transcript.strip_reasoning(prepared)
+
+    cond do
+      is_nil(partial) ->
+        {:ok, prepared}
+
+      not over?.(partial) ->
+        window_event(:partly_stripped, prepared, window)
+        {:ok, partial}
+
+      not over?.(stripped) ->
+        window_event(:stripped, prepared, window)
+        {:ok, stripped}
+
+      true ->
+        window_event(:failed, prepared, window)
+
+        {:fail, :permanent, "context_window",
+         "the conversation is estimated at #{round(AshAgent.Loop.Fold.tokens(stripped) * @estimate_factor)} " <>
+           "of #{window} tokens with no replayed reasoning left"}
+    end
+  end
+
+  defp window_event(action, prepared, window) do
+    :telemetry.execute(
+      [:harness, :loop, :window_guard],
+      %{estimated: round(AshAgent.Loop.Fold.tokens(prepared) * @estimate_factor), window: window},
+      %{action: action}
+    )
   end
 
   # `config :harness, :rerun_guard` (`HARNESS_RERUN_GUARD=progress`), default off: the package's

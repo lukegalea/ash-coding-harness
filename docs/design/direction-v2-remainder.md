@@ -537,3 +537,12 @@ The option does what it is for and breaks something else.
   small windows. What protects a long 27B run from the 262k window is the run guard that stops or
   compacts at 90% of the window, which the harness does not have yet.
 
+**The window guard (built).** `Harness.AgentRuntime.prepare_messages/2` now checks the prompt against
+90% of the window (`config :harness, :loop, window_guard: 0.9`; `false` turns it off). The package's
+token estimate reads 1.26 to 1.3 times low against the provider's own count from 100k input up (400
+recent 27B calls), so the guard scales it by 1.3. Past the line the call is made without part of the
+conversation: all but the latest four turns' reasoning, then all of it; if it still does not fit the
+run fails as `context_window` before the call, not on the provider's 400 after it. The journal is
+untouched, so the cut holds call to call after the first (one cache break, at the line). Events:
+`[:harness, :loop, :window_guard]` with `action` `:partly_stripped`, `:stripped` or `:failed`.
+
