@@ -415,6 +415,23 @@ config :harness,
            end
        )
 
+# The context window the loop works to (`Harness.AgentRuntime.prepare_messages/2`: the fold, the nudge and
+# the window guard). HARNESS_CONTEXT_WINDOW=<tokens> sets it; unset keeps the built-in 262144 (the cloud
+# 27B's). It is one number for every model until the registry carries each model's own. Test ignores the
+# variable; tests set the config.
+if config_env() != :test do
+  case System.get_env("HARNESS_CONTEXT_WINDOW") do
+    nil ->
+      :ok
+
+    value ->
+      case Integer.parse(value) do
+        {n, ""} when n > 0 -> config :harness, :loop, context_window: n
+        _ -> raise "HARNESS_CONTEXT_WINDOW must be a positive integer, got #{inspect(value)}"
+      end
+  end
+end
+
 # The S2 observation compiler's proposed answers (`Harness.Intent.Observation`,
 # appended by `Harness.AgentRuntime.prepare_messages/2`). The journal-replay
 # hit rate over the draw 4/draw 5 corpora (docs/design/intent-plane.md) put it in
