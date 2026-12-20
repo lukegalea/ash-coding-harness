@@ -500,3 +500,21 @@ The option does what it is for and breaks something else.
   this pair adds little (two of three guard kills is already the finding); the middle path needs a
   keep-last-N option and its own pair.
 
+**The middle path (rep 19, `keep:8`, `f10`/`f5`, one interleaved pair each).**
+
+| ticket | arm | model calls | peak input | input at call 60 | end |
+|---|---|---|---|---|---|
+| f10 | keep all | 179 | 259k | 144k | deadline |
+| f10 | `keep:8` | 203 | 187k | 67k | completed, check failed |
+| f5 | `keep:8` | 115 | 121k | 56k | completed, check failed |
+| f5 | keep all | 173 | 251k | 107k | wall cap |
+
+- **The loop holds:** no `no_progress_reading` kill in either `keep:8` run (the full drop had two in three),
+  and both finished on their own while both keep-all runs hit a cap. Peak input is 28% to 52% lower.
+- **Solve rate is not shown:** all four runs failed their check, as every earlier 27B draw of these two
+  tickets did bar one. A pair on tickets the 27B fails every time cannot show a regression or a gain.
+- **Decision:** `keep:N` stays off by default. The gate for turning it on for the 27B is an interleaved
+  pair on tickets the 27B solves some of the time (`f7`, `f9`, `f13`, `h3`, `h12`, which flipped between
+  draws 15 and 17): if it resolves as often as keeping everything, it earns the 27B's registry default;
+  if not, the window guard (stop or compact at 90%) is the answer instead.
+
