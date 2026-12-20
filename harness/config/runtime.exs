@@ -390,14 +390,29 @@ config :harness,
 
 # Replayed reasoning (`Harness.AgentRuntime.prepare_messages/2`): HARNESS_REASONING_REPLAY=drop leaves every
 # earlier assistant turn's reasoning out of the conversation sent to the model, on every call (the package
-# leaves it out only when the instructions or tools changed). At the peak call of the long cloud-27B runs it
+# leaves it out only when the instructions or tools changed). HARNESS_REASONING_REPLAY=keep:N keeps the
+# reasoning of the latest N to 2N-1 assistant turns and drops the rest, in blocks of N turns (the prefix
+# breaks once per N turns, not every call). At the peak call of the long cloud-27B runs it
 # is 42-50% of the input (docs/design/direction-v2-remainder.md). The conversation sent stays prefix-stable
 # call to call, so the provider's cache is unaffected after the first call.
 # Default unset: the package's behaviour, unchanged. Test ignores the variable; tests set the config.
 config :harness,
        :reasoning_replay,
        if(config_env() != :test,
-         do: if(System.get_env("HARNESS_REASONING_REPLAY") == "drop", do: :drop)
+         do:
+           case System.get_env("HARNESS_REASONING_REPLAY") do
+             "drop" ->
+               :drop
+
+             "keep:" <> n ->
+               case Integer.parse(n) do
+                 {n, ""} when n > 0 -> {:keep, n}
+                 _ -> raise "HARNESS_REASONING_REPLAY=keep:N needs a positive integer N"
+               end
+
+             _ ->
+               nil
+           end
        )
 
 # The S2 observation compiler's proposed answers (`Harness.Intent.Observation`,

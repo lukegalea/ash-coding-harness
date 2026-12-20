@@ -128,9 +128,33 @@ defmodule Harness.AgentRuntime do
   # every earlier assistant turn on every call. It runs before the fold and the guards, so their window
   # arithmetic sees what the model is sent; the stripped conversation is the same prefix call to call.
   defp drop_replayed_reasoning(messages) do
-    if Application.get_env(:harness, :reasoning_replay) == :drop,
-      do: AshAi.Transcript.strip_reasoning(messages),
-      else: messages
+    case Application.get_env(:harness, :reasoning_replay) do
+      :drop -> AshAi.Transcript.strip_reasoning(messages)
+      {:keep, n} -> keep_recent_reasoning(messages, n)
+      _ -> messages
+    end
+  end
+
+  # `{:keep, n}`: the latest n to 2n-1 assistant turns keep their reasoning, the earlier ones lose
+  # it. The cut moves forward n turns at a time, so the conversation sent is the same prefix call
+  # to call except once per n turns (a sliding cut would break the provider's cache every call).
+  defp keep_recent_reasoning(messages, n) do
+    turns = Enum.count(messages, &(&1.role == :assistant))
+    cut = max(div(turns, n) - 1, 0) * n
+
+    {out, _seen} =
+      Enum.map_reduce(messages, 0, fn
+        %{role: :assistant} = message, seen when seen < cut ->
+          {hd(AshAi.Transcript.strip_reasoning([message])), seen + 1}
+
+        %{role: :assistant} = message, seen ->
+          {message, seen + 1}
+
+        message, seen ->
+          {message, seen}
+      end)
+
+    out
   end
 
   # `config :harness, :rerun_guard` (`HARNESS_RERUN_GUARD=progress`), default off: the package's
