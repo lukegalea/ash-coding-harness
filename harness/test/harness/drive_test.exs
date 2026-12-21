@@ -175,6 +175,10 @@ defmodule Harness.DriveTest do
 
       assert Enum.all?(criteria, &(&1.verdict == "met" and is_list(&1.reasons)))
 
+      # What the run said: a read-only task's reply is read from here.
+      assert {:ok, %{answer: answer}} = Drive.verdict(run_id)
+      assert is_binary(answer) and answer =~ "done"
+
       assert {:ok, %{files: [%{"path" => "lib/greeting.txt"}], patch: patch, outside_scope: []}} =
                Drive.diff(run_id)
 

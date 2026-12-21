@@ -12,7 +12,7 @@ defmodule Harness.Drive do
   | `status/1` | where the run is: `status` and a closed `blocked_on` (`blocked_on_values/0`) |
   | `events/2` | the run's tool calls after a cursor; a caller polls with the `cursor` it was given |
   | `diff/1` | what the run changed, as a patch with its digest |
-  | `verdict/1` | the done-condition's verdict per criterion, how the run ended, cost against the envelope |
+  | `verdict/1` | the done-condition's verdict per criterion, the run's final `answer`, how the run ended, cost against the envelope |
   | `decide/3` | a person's decision on a run waiting for review: accept (bound to the diff digest), reject, repair |
   | `cancel/1` | cancel a run that has not finished |
   | `release/1` | remove a finished task's checkout; the branch stays when it holds an accepted change |
@@ -290,7 +290,7 @@ defmodule Harness.Drive do
     end
   end
 
-  @doc "The done-condition's verdict, how the run ended, and what it cost against its envelope."
+  @doc "The done-condition's verdict, the run's final answer, how it ended, and what it cost against its envelope."
   @spec verdict(String.t()) :: {:ok, map()} | {:error, :not_found}
   def verdict(run_id) do
     with {:ok, run} <- fetch(run_id) do
@@ -311,6 +311,7 @@ defmodule Harness.Drive do
              }
            end,
          decision: verdict["decision"],
+         answer: answer(run),
          ended: %{status: run.status, error_code: run.error_code, repairs: run.repair_count},
          cost: %{
            tool_calls: run.tool_call_count,
@@ -321,6 +322,10 @@ defmodule Harness.Drive do
        }}
     end
   end
+
+  # What the run said when it finished: the reply a read-only task asks for, the summary of any other.
+  defp answer(%{output: %{"value" => value}}), do: value
+  defp answer(_run), do: nil
 
   # --- decide, cancel ---------------------------------------------------------------------
 
