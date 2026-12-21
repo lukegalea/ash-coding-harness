@@ -2,7 +2,7 @@ defmodule Harness.Mission.Evidence do
   @moduledoc """
   A mission run's code checks as evidence beyond the run: what the
   done-condition read, stamped with what the harness knows about where the
-  checks ran, recorded on the run's trace, and read back for an evidence
+  checks ran, recorded as a row (`Harness.Execution.Evidence`), and read back for an evidence
   producer (`AshAcceptance.MissionEvidence`).
 
   ## The stamp (`stamp/3`)
@@ -28,27 +28,25 @@ defmodule Harness.Mission.Evidence do
 
   ## The record (`record/3`)
 
-  A `mission.evidence` span on the run's trace (`Harness.Telemetry.Span`),
-  written synchronously each time the done-condition gathers evidence: the run,
-  its tree and the stamped checks. The latest one is what the run was decided
-  on.
+  A `Harness.Execution.Evidence` row, written synchronously each time the
+  done-condition gathers evidence: the run and its mission, its tree and the
+  stamped checks. The newest row of a run is what it was decided on, and a
+  reader can point at the row by its id (`latest/1`).
 
   ## The read (`decided_runs/2`)
 
   The runs function an evidence producer calls
   (`use AshAcceptance.MissionEvidence, runs: {Harness.Mission.Evidence, :decided_runs, []}`):
   every finished run of a mission with goal item `mission` that has a recorded
-  verdict and an evidence span, as `%{run: AgentRun.t(), verdict: ..., decided_at: ...}`.
+  verdict and an evidence row, as `%{run: AgentRun.t(), verdict: ..., decided_at: ...}`.
   `decided_at` is when the evidence it was decided on was gathered.
   """
 
   require Ash.Query
 
   alias AshAcceptance.AgentRun
-  alias Harness.Execution.{Mission, Run}
-  alias Harness.Telemetry.Span
+  alias Harness.Execution.{Evidence, Mission, Run}
 
-  @span "mission.evidence"
   @finished [:completed, :failed, :cancelled]
 
   @environments Enum.map(AshJourneys.Manifest.environments(), &Atom.to_string/1)
@@ -87,22 +85,23 @@ defmodule Harness.Mission.Evidence do
   @doc "Record the evidence of `run` (see the moduledoc). `:ok` or `{:error, message}`."
   @spec record(Ash.Resource.record(), [map()], map() | nil) :: :ok | {:error, String.t()}
   def record(run, checks, tree) do
-    now = System.os_time(:microsecond)
+    attrs = %{run_id: run.id, mission_id: run.mission_id, checks: checks, tree: tree}
 
-    attrs = %{
-      trace_id: Harness.Telemetry.trace_id(run),
-      span_id: :crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower),
-      name: @span,
-      kind: :internal,
-      start_us: now,
-      end_us: now,
-      status: :ok,
-      attributes: %{"run_id" => run.id, "tree" => tree, "checks" => checks}
-    }
-
-    case Ash.create(Span, attrs, action: :record, authorize?: false) do
-      {:ok, _span} -> :ok
+    case Ash.create(Evidence, attrs, action: :record, authorize?: false) do
+      {:ok, _row} -> :ok
       {:error, error} -> {:error, Exception.message(error)}
+    end
+  end
+
+  @doc "The newest evidence row of `run_id`, or nil when none was recorded."
+  @spec latest(String.t()) :: Evidence.t() | nil
+  def latest(run_id) do
+    Evidence
+    |> Ash.Query.for_read(:latest_for_run, %{run_id: run_id}, authorize?: false)
+    |> Ash.read_one()
+    |> case do
+      {:ok, row} -> row
+      _ -> nil
     end
   end
 
@@ -123,33 +122,19 @@ defmodule Harness.Mission.Evidence do
   end
 
   defp entry(run) do
-    with %{attributes: attrs, end_us: at} <- latest_span(run),
+    with %{checks: checks, tree: tree, recorded_at: at} <- latest(run.id),
          {:ok, agent_run} <-
            AgentRun.new(%{
              "id" => run.id,
              "agent" => run.agent_key,
              "version" => run.agent_version_id,
              "status" => to_string(run.status),
-             "tree" => attrs["tree"],
-             "checks" => attrs["checks"] || []
+             "tree" => tree,
+             "checks" => checks
            }),
          verdict when is_binary(verdict) <- run.verdict["verdict"] do
-      %{run: agent_run, verdict: verdict, decided_at: DateTime.from_unix!(at, :microsecond)}
+      %{run: agent_run, verdict: verdict, decided_at: at}
     else
-      _ -> nil
-    end
-  end
-
-  defp latest_span(run) do
-    trace = Harness.Telemetry.trace_id(run)
-
-    Span
-    |> Ash.Query.filter(trace_id == ^trace and name == ^@span)
-    |> Ash.Query.sort(end_us: :desc)
-    |> Ash.Query.limit(1)
-    |> Ash.read_one(authorize?: false)
-    |> case do
-      {:ok, span} -> span
       _ -> nil
     end
   end

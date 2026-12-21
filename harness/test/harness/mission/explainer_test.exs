@@ -101,7 +101,12 @@ defmodule Harness.Mission.ExplainerTest do
     assert approver == "owner"
     assert %{"verdict" => "met"} = verdict
 
-    assert [%EntityRef{resource: "mission_evidence", id: _}] = evidence
+    assert [%EntityRef{resource: "mission_evidence", id: ref_id}] = evidence
+
+    # The entry names the row the verdict rests on, and the decision time is when it was written.
+    row = Harness.Mission.Evidence.latest(run.id)
+    assert ref_id == row.id
+    assert Harness.Mission.Explainer.run_map(run.id) |> elem(1) |> Map.get(:at) == row.recorded_at
   end
 
   test "the explanation: the plan and the verdict address on the steps", ctx do
@@ -279,6 +284,7 @@ defmodule Harness.Mission.ExplainerTest do
     id = Ecto.UUID.dump!(version_id)
 
     for sql <- [
+          "DELETE FROM evidence WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
           "DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
           "DELETE FROM runs WHERE agent_version_id = $1",
           "DELETE FROM agent_missions WHERE agent_version_id = $1",

@@ -112,6 +112,13 @@ defmodule Harness.Execution do
         AshAgent.Delegation
       ]
 
+    # When a row was created and last written: what a run's reading is made from
+    # (`Harness.Execution.RunReadings`). The fragments leave them to the host.
+    attributes do
+      create_timestamp(:created_on, public?: true)
+      update_timestamp(:modified_on, public?: true)
+    end
+
     postgres do
       table("runs")
       repo(Harness.Repo)
@@ -369,6 +376,13 @@ defmodule Harness.Execution do
         AshAgent.Step
       ]
 
+    # When a row was created and last written: what a run's reading is made from
+    # (`Harness.Execution.RunReadings`). The fragments leave them to the host.
+    attributes do
+      create_timestamp(:created_on, public?: true)
+      update_timestamp(:modified_on, public?: true)
+    end
+
     postgres do
       table("agent_steps")
       repo(Harness.Repo)
@@ -406,6 +420,13 @@ defmodule Harness.Execution do
       fragments: [
         AshAgent.Invocation
       ]
+
+    # When a row was created and last written: what a run's reading is made from
+    # (`Harness.Execution.RunReadings`). The fragments leave them to the host.
+    attributes do
+      create_timestamp(:created_on, public?: true)
+      update_timestamp(:modified_on, public?: true)
+    end
 
     postgres do
       table("invocations")

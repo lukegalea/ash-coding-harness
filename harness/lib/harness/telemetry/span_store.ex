@@ -7,8 +7,6 @@ defmodule Harness.Telemetry.SpanStore do
   name of this module), which
   `Harness.Telemetry` does not attach to (and it also skips any event whose
   metadata names this domain).
-
-  # GAP: span store/capture belongs in an ash_agent fragment (AGT ticket)
   """
   use Ash.Domain
 

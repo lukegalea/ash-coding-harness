@@ -39,7 +39,7 @@ add() {
   echo "vendor/$repo @ $sha"
 }
 
-add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "64a36109bb3cd35321499388547ae4f520f7db50"
+add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "4c079592c38c2f1d775424b4c457888f5e7e538c"
 add ash_agent_tools "https://github.com/lukegalea/ash_agent_tools.git" "dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b"
 add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "a8db513d03b04f6354549fd391bea6725d7063e9"
 add ash_acceptance  "https://github.com/lukegalea/ash_acceptance.git"  "abc4cf22015c5e3f3cdf62f737ece02ee53d4b41"

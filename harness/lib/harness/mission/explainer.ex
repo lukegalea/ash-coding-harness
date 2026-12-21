@@ -6,14 +6,13 @@ defmodule Harness.Mission.Explainer do
   evidence that verdict rests on.
 
   `run_map/1` builds the package's plain run map from the harness's own rows
-  (the run, its goal-bound mission, the `mission.evidence` spans on its
-  trace); `explain/4` addresses the subject and walks it.
+  (the run, its goal-bound mission, its evidence rows); `explain/4` addresses the subject and walks it.
 
   ## Where each field comes from
 
-    * `at` — the run's decision time: the latest `mission.evidence` span's
-      end, which is when the evidence it was decided on was gathered. A run
-      with no evidence span has no recorded run time, so `at` is nil: the run
+    * `at` — the run's decision time: the newest evidence row's `recorded_at`,
+      which is when the evidence it was decided on was gathered. A run
+      with no evidence row has no recorded run time, so `at` is nil: the run
       fragment itself records no timestamp to fall back on.
     * `execution_context` — the harness's environment class
       (`Harness.Mission.Evidence.environment_class/0`), the same stamp the
@@ -28,9 +27,9 @@ defmodule Harness.Mission.Explainer do
       principal map (its `"id"`). The package wants a display label, never an
       identifier; here the label *is* the principal id, the one-person shop's
       only person.
-    * `evidence` — every `mission.evidence` span on the run's trace, as an
-      `AshProvenance.EntityRef` with resource `"mission_evidence"`. A run
-      with no spans has `evidence: []`: the verdict rests on nothing
+    * `evidence` — every evidence row of the run, as an
+      `AshProvenance.EntityRef` with resource `"mission_evidence"` and the row's
+      id. A run with no rows has `evidence: []`: the verdict rests on nothing
       recorded, which is an answer, not a gap.
 
   ## The subject address
@@ -50,10 +49,8 @@ defmodule Harness.Mission.Explainer do
 
   alias AshProvenance.{Address, EntityRef}
   alias Harness.Execution.{Mission, Run}
-  alias Harness.Telemetry.Span
 
   @default_base "http://harness.local"
-  @span "mission.evidence"
 
   @doc """
   The plain run map the package's `AshProvenance.AgentRun.explain/3` reads
@@ -144,40 +141,28 @@ defmodule Harness.Mission.Explainer do
   end
 
   # The run's decision time: when the evidence it was decided on was gathered
-  # (the latest `mission.evidence` span's end), nil when none was recorded.
+  # (the newest evidence row's `recorded_at`), nil when none was recorded.
   defp decided_at(run) do
-    trace = Harness.Telemetry.trace_id(run)
-
-    Span
-    |> Ash.Query.filter(trace_id == ^trace and name == ^@span)
-    |> Ash.Query.sort(end_us: :desc)
-    |> Ash.Query.limit(1)
-    |> Ash.read_one(authorize?: false)
-    |> case do
-      {:ok, %{end_us: end_us}} when is_integer(end_us) ->
-        DateTime.from_unix!(end_us, :microsecond)
-
-      _ ->
-        nil
+    case Harness.Mission.Evidence.latest(run.id) do
+      %{recorded_at: at} -> at
+      nil -> nil
     end
   end
 
-  # Every evidence span of the run, oldest first, as package entity refs.
+  # Every evidence row of the run, oldest first, as package entity refs.
   # An empty list is an answer (the verdict rests on nothing recorded); a
-  # span that fails to become a ref is an error, never a silent drop.
+  # row that fails to become a ref is an error, never a silent drop.
   defp evidence(run) do
-    trace = Harness.Telemetry.trace_id(run)
-
-    with {:ok, spans} <-
-           Span
-           |> Ash.Query.filter(trace_id == ^trace and name == ^@span)
-           |> Ash.Query.sort(end_us: :asc)
+    with {:ok, rows} <-
+           Harness.Execution.Evidence
+           |> Ash.Query.filter(run_id == ^run.id)
+           |> Ash.Query.sort(recorded_at: :asc)
            |> Ash.read(authorize?: false) do
       refs =
-        Enum.reduce_while(spans, {:ok, []}, fn span, {:ok, acc} ->
-          case EntityRef.new(resource: "mission_evidence", id: span.id) do
+        Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
+          case EntityRef.new(resource: "mission_evidence", id: row.id) do
             {:ok, ref} -> {:cont, {:ok, [ref | acc]}}
-            {:error, reason} -> {:halt, {:error, {:invalid_evidence, span.id, reason}}}
+            {:error, reason} -> {:halt, {:error, {:invalid_evidence, row.id, reason}}}
           end
         end)
 

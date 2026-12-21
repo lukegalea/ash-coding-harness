@@ -25,5 +25,6 @@ defmodule Harness.Domain do
     resource(Harness.ToolCall)
     resource(Harness.Checkpoint)
     resource(Harness.Objection)
+    resource(Harness.Execution.Evidence)
   end
 end
