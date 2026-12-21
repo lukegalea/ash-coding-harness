@@ -104,7 +104,7 @@ workspace =
             path: path,
             key: mission_key,
             base: System.get_env("HARNESS_MISSION_BASE", "main"),
-            db_name: "harness_ws_#{mission_key}"
+            store_name: "harness_ws_#{mission_key}"
           },
           action: :create,
           actor: owner
