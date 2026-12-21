@@ -60,6 +60,10 @@ defmodule Harness.ToolCall.Actions do
 
     duration = System.monotonic_time(:millisecond) - started
 
+    # What an edit applied, from the kit (`:__applied`, see `Harness.Tools.Kit`): journaled with
+    # the call, never shown to the model.
+    {outcome, applied} = split_applied(outcome)
+
     {result, exit} =
       case outcome do
         {:ok, payload} ->
@@ -85,7 +89,9 @@ defmodule Harness.ToolCall.Actions do
     # The normalized `args` is a local of the try above — it is unbound
     # when `argmap` raised (an earlier incident), so the journal takes the
     # raw vendor arguments (Jason encodes nil, maps and lists all).
-    journal_id = journal(context, input, tool, input.arguments, result, status, exit, duration)
+    journal_id =
+      journal(context, input, tool, input.arguments, result, status, exit, duration, applied)
+
     object_to(status, outcome, context, input, tool, journal_id)
 
     # The intent record at the mechanism-tag point — one row
@@ -294,6 +300,35 @@ defmodule Harness.ToolCall.Actions do
 
   # --- the journal --------------------------------------------------------
 
+  defp split_applied({:ok, %{__applied: applied} = payload}),
+    do: {{:ok, Map.delete(payload, :__applied)}, applied}
+
+  defp split_applied(outcome), do: {outcome, nil}
+
+  # The files the call read or wrote: the file an applied edit changed, else the one the call
+  # names. (A rewrite's files are in its result, which the journal keeps whole.)
+  defp paths_of(_tool, _args, %{path: path}), do: [path]
+
+  defp paths_of(_tool, args, nil) do
+    case args do
+      %{"path" => path} when is_binary(path) and path != "" -> [path]
+      %{"input" => %{"path" => path}} when is_binary(path) and path != "" -> [path]
+      _ -> []
+    end
+  end
+
+  # The workspace a run works in, when its subject is one.
+  defp workspace_id_of(nil), do: nil
+
+  defp workspace_id_of(run_id) do
+    case Ash.get(Harness.Execution.Run, run_id, authorize?: false) do
+      {:ok, %{subject_type: "Harness.Mission.Workspace", subject_id: id}} when is_binary(id) -> id
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
   # A call a gate or a scope turned away is `:refused`: it changed nothing and says why. Any other
   # failure is `:error`.
   defp status_of({:ok, _payload}), do: :ok
@@ -324,7 +359,7 @@ defmodule Harness.ToolCall.Actions do
   defp object_to(_status, _outcome, _context, _input, _tool, _journal_id), do: :ok
 
   # Best-effort: a journal failure must never fail the tool.
-  defp journal(context, input, tool, args, result, status, exit, duration) do
+  defp journal(context, input, tool, args, result, status, exit, duration, applied) do
     run_id =
       case input.context[:ash_agent] || %{} do
         %{run_id: run_id} when is_binary(run_id) ->
@@ -340,12 +375,16 @@ defmodule Harness.ToolCall.Actions do
     Harness.ToolCall.Journal.record(
       %{
         run_id: run_id,
+        workspace_id: workspace_id_of(run_id),
         tool: tool,
         args: args,
         result: result,
         status: status,
         exit_code: exit,
-        duration_ms: duration
+        duration_ms: duration,
+        paths: paths_of(tool, args, applied),
+        digest_before: applied && applied.before,
+        digest_after: applied && applied.after
       },
       actor: context.actor,
       tenant: context.tenant

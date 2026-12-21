@@ -560,6 +560,10 @@ defmodule Harness.ToolCall do
   # refused `exists_read_first`), written through temp-file + rename, so a
   # crash during one requeues instead of parking a person
   # (docs/design/direction-v2-remainder.md, durability question 2).
+  # An edit's own writes besides the file: the journal row of the call, and the objection a refused
+  # one is kept as. A description for the footprint; it refuses nothing.
+  @journal_writes [{Harness.ToolCall, [:create]}, {Harness.Objection, [:create]}]
+
   effects do
     action(:ash_describe, kind: :read, idempotent?: true, open_world?: true)
     action(:ash_search, kind: :read, idempotent?: true, open_world?: true)
@@ -577,24 +581,63 @@ defmodule Harness.ToolCall do
     action(:read_file, kind: :read, idempotent?: true, open_world?: true)
     action(:list_files, kind: :read, idempotent?: true, open_world?: true)
     action(:run_tests, kind: :read, read_only?: false, open_world?: true)
-    action(:ash_edit, kind: :edit, destructive?: false, open_world?: true)
+    action(:ash_edit, kind: :edit, destructive?: false, open_world?: true, edits: @journal_writes)
     action(:memory_search, kind: :read, idempotent?: true, open_world?: true)
     action(:kit_read, kind: :read, idempotent?: true, open_world?: true)
     action(:kit_grep, kind: :search, idempotent?: true, open_world?: true)
     action(:kit_glob, kind: :search, idempotent?: true, open_world?: true)
-    action(:kit_edit, kind: :edit, destructive?: false, open_world?: true)
-    action(:kit_apply_edit, kind: :edit, destructive?: false, open_world?: true)
-    action(:kit_write, kind: :edit, destructive?: false, idempotent?: true, open_world?: true)
+    action(:kit_edit, kind: :edit, destructive?: false, open_world?: true, edits: @journal_writes)
+
+    action(:kit_apply_edit,
+      kind: :edit,
+      destructive?: false,
+      open_world?: true,
+      edits: @journal_writes
+    )
+
+    action(:kit_write,
+      kind: :edit,
+      destructive?: false,
+      idempotent?: true,
+      open_world?: true,
+      edits: @journal_writes
+    )
+
     action(:kit_shell, kind: :execute, read_only?: false, open_world?: true)
     # The catalog's declaration carries the effect class per verb;
     # the tool executes shell-shaped commands, so it rides kit_shell's lane.
     action(:kit_run, kind: :execute, read_only?: false, open_world?: true)
     action(:kit_test, kind: :execute, read_only?: false, open_world?: true)
     action(:kit_diagnostics, kind: :execute, read_only?: false, open_world?: true)
-    action(:kit_edit_symbol, kind: :edit, destructive?: false, open_world?: true)
-    action(:kit_edit_section, kind: :edit, destructive?: false, open_world?: true)
-    action(:kit_edit_json, kind: :edit, destructive?: false, open_world?: true)
-    action(:kit_rewrite, kind: :edit, destructive?: false, open_world?: true)
+
+    action(:kit_edit_symbol,
+      kind: :edit,
+      destructive?: false,
+      open_world?: true,
+      edits: @journal_writes
+    )
+
+    action(:kit_edit_section,
+      kind: :edit,
+      destructive?: false,
+      open_world?: true,
+      edits: @journal_writes
+    )
+
+    action(:kit_edit_json,
+      kind: :edit,
+      destructive?: false,
+      open_world?: true,
+      edits: @journal_writes
+    )
+
+    action(:kit_rewrite,
+      kind: :edit,
+      destructive?: false,
+      open_world?: true,
+      edits: @journal_writes
+    )
+
     action(:handle_peek, kind: :read, idempotent?: true, open_world?: true)
     action(:handle_grep, kind: :read, idempotent?: true, open_world?: true)
   end
