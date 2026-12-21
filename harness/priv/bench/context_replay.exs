@@ -70,10 +70,20 @@ defmodule Replay do
         j = Enum.count(mcs, &(NaiveDateTime.compare(&1.done, tc.at) != :gt)) - 1
 
         if j >= 0 do
+          # The journal keeps arguments as a JSON object; a journal older than that has text.
           args =
-            case Jason.decode(tc.args || "") do
-              {:ok, %{} = a} -> a
-              _ -> %{}
+            case tc.args do
+              %{} = a ->
+                a
+
+              text when is_binary(text) ->
+                case Jason.decode(text) do
+                  {:ok, %{} = a} -> a
+                  _ -> %{}
+                end
+
+              _ ->
+                %{}
             end
 
           [

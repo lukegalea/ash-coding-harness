@@ -81,6 +81,43 @@ defmodule Harness.Loop.Objections do
 
   alias Harness.Loop.ObjectionDecision
 
+  @doc """
+  Writes a gate's `decision` as a `Harness.Objection` row and returns it.
+
+  `ctx` names the run (`:run_id`), the gate (`:gate`) and, when the decision was about one call,
+  that call's journal row (`:tool_call_id`). An `:allow` raised nothing, so nothing is written
+  (`:ok`); a `:nudge` is written with severity `:nudge` and a `:block` with severity `:block`. A
+  decision carries its text as `reason` (a block) or `additional_context` (a nudge). Never raises:
+  an objection that cannot be kept must not stop the call it was about (`{:error, reason}`).
+  """
+  @spec record(ObjectionDecision.t() | nil, map(), keyword()) ::
+          {:ok, struct()} | :ok | {:error, term()}
+  def record(decision, ctx, opts \\ [])
+  def record(nil, _ctx, _opts), do: :ok
+  def record(%ObjectionDecision{action: :allow}, _ctx, _opts), do: :ok
+
+  def record(%ObjectionDecision{} = decision, ctx, opts) do
+    attrs = %{
+      run_id: ctx.run_id,
+      tool_call_id: Map.get(ctx, :tool_call_id),
+      gate: ctx.gate,
+      severity: decision.action,
+      path: decision.path,
+      reason: decision.reason || decision.additional_context,
+      markers: decision.markers
+    }
+
+    Harness.Objection
+    |> Ash.Changeset.for_create(
+      :raise_objection,
+      attrs,
+      Keyword.put_new(opts, :authorize?, false)
+    )
+    |> Ash.create()
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
   @ash_tool_re ~r/ash_(describe|validate|can|search|context|forbidden|rules|transitions|process_graph|process_instance|processes|decisions|decision_evaluate|daemon_status|reload|inspect|edit)/
 
   @dsl_markers [

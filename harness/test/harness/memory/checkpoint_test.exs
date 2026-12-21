@@ -13,6 +13,8 @@ defmodule Harness.Memory.CheckpointTest do
   """
   use ExUnit.Case, async: false
 
+  require Ash.Query
+
   alias Harness.Memory.Checkpoint
 
   defmodule FakeLocalChat do
@@ -370,6 +372,21 @@ defmodule Harness.Memory.CheckpointTest do
     assert record.claim =~ "failed_hypotheses: mix deps.get (exit 3)"
     assert record.claim =~ "open_uncertainties: none"
     refute record.claim =~ "model value that must be ignored"
+
+    # The same fields are a row: numbered within the run, of kind completion.
+    assert [row] = checkpoint_rows(run_id)
+
+    assert %{seq: 1, kind: :completion, goal: "Make the canary module compile"} = row
+    assert row.acceptance == [%{"criterion" => "tests stable under re-run"}]
+    assert row.changes == [%{"path" => "lib/harness/dev/stale_canary.ex"}]
+    assert row.tests_run == [%{"command" => "mix test (exit 0)"}]
+    assert row.failed_hypotheses == ["mix deps.get (exit 3)"]
+    assert row.open_uncertainties == []
+    assert row.next_action == "none (run completed)"
+
+    # A second checkpoint of the run is the next number, and a restart says so.
+    assert {:ok, _} = Checkpoint.checkpoint(run_id, kind: :restart)
+    assert [%{seq: 1}, %{seq: 2, kind: :restart}] = checkpoint_rows(run_id)
   end
 
   test "a failing assist still writes the checkpoint with the deterministic fields" do
@@ -392,6 +409,13 @@ defmodule Harness.Memory.CheckpointTest do
   end
 
   # -- helpers -----------------------------------------------------------------
+
+  defp checkpoint_rows(run_id) do
+    Harness.Checkpoint
+    |> Ash.Query.filter(run_id == ^run_id)
+    |> Ash.Query.sort(:seq)
+    |> Ash.read!(authorize?: false)
+  end
 
   defp memory_table? do
     case Ecto.Adapters.SQL.query(Harness.Repo, "SELECT to_regclass('memory_records')") do

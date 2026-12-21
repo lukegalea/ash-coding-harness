@@ -22,72 +22,16 @@ defmodule Harness.ToolCall do
     domain: Harness.Domain,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshAgent.Effects, AshAi]
+    extensions: [AshAgent.Effects, AshAi],
+    fragments: [AshAgent.ToolCall]
 
   postgres do
     table("tool_calls")
     repo(Harness.Repo)
-  end
 
-  attributes do
-    uuid_primary_key(:id)
-
-    attribute :run_id, :uuid do
-      public?(true)
-      writable?(true)
-      allow_nil?(true)
+    custom_indexes do
+      index([:run_id])
     end
-
-    attribute :seq, :integer do
-      public?(true)
-      writable?(true)
-      allow_nil?(true)
-    end
-
-    attribute :tool, :string do
-      public?(true)
-      writable?(true)
-      allow_nil?(false)
-      constraints(max_length: 128)
-    end
-
-    attribute :args, :string do
-      public?(true)
-      writable?(true)
-      allow_nil?(true)
-      sensitive?(true)
-    end
-
-    attribute :result, :string do
-      public?(true)
-      writable?(true)
-      allow_nil?(true)
-      sensitive?(true)
-    end
-
-    attribute :exit_code, :integer do
-      public?(true)
-      writable?(true)
-      allow_nil?(true)
-    end
-
-    attribute :duration_ms, :integer do
-      public?(true)
-      writable?(true)
-      allow_nil?(true)
-    end
-
-    attribute :recorded_at, :utc_datetime do
-      public?(true)
-      writable?(false)
-      default(&DateTime.utc_now/0)
-    end
-  end
-
-  identities do
-    # Postgres treats NULLs as distinct in a unique index, so rows with a
-    # nil run_id or seq never collide.
-    identity(:run_seq, [:run_id, :seq])
   end
 
   # Ash's string cast trims every argument that does not say `trim?: false` and turns
@@ -111,14 +55,9 @@ defmodule Harness.ToolCall do
   @exact_text_or_empty [trim?: false, allow_empty?: true]
 
   actions do
-    defaults([:read])
-
-    # The journal row's own create: internal, called from the tool
-    # implementations (never offered as a tool).
-    create :journalize do
-      description("Insert one tool-call journal row.")
-      accept([:run_id, :seq, :tool, :args, :result, :exit_code, :duration_ms])
-    end
+    # The fragment's `record` writes the journal row (`Harness.ToolCall.Journal` numbers it) and
+    # its `read` reads it. `record` is internal, called from the tool implementations, never
+    # offered as a tool.
 
     # --- the workspace tools ----------------------------------------------
     #
