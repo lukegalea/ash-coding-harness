@@ -261,7 +261,7 @@ defmodule Harness.Mission.MissionsTest do
       assert %{"verdict" => "met", "criteria" => criteria} = reload(run).verdict
       assert Enum.all?(criteria, &(&1["verdict"] == "met"))
 
-      # The checks it was decided on are on its trace, stamped with the
+      # The checks it was decided on are in its evidence row, stamped with the
       # environment class; and no tree, since lib/new.ex was uncommitted when
       # they ran, so no tree SHA names that code.
       {:ok, decided} = Harness.Mission.Evidence.decided_runs("m1-ash-bench/f1-note-priority", [])
@@ -421,6 +421,7 @@ defmodule Harness.Mission.MissionsTest do
     id = Ecto.UUID.dump!(version_id)
 
     for sql <- [
+          "DELETE FROM evidence WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
           "DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
           "DELETE FROM runs WHERE agent_version_id = $1",
           "DELETE FROM agent_missions WHERE agent_version_id = $1",

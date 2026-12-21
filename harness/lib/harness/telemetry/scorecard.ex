@@ -17,7 +17,7 @@ defmodule Harness.Telemetry.Scorecard do
       , the summed list-price cost of its model calls and the distinct
       `{model, provider}` pairs that served them (nil and `[]` otherwise).
 
-  # GAP: span store/capture belongs in an ash_agent fragment (AGT ticket)
+  # GAP: the capture has one user; it moves to ash_agent when a second host needs it
   """
   require Ash.Query
 

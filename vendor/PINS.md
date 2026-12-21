@@ -9,10 +9,16 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `7ecc10c350cd4c2266c3e5e92d9711963d83ba13` | `main` (head after #99, 2026-12-21: the four execution fragments, a journaled call's digests, a mission's pins, a declared write footprint) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `4c079592c38c2f1d775424b4c457888f5e7e538c` | `main` (head after #102, 2026-12-21: the run-readings gatherer, the evidence and span fragments, the review-packet rules and the four roles as agents) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+2026-12-21: ash_agent `7ecc10c` → `4c07959` — the package gathers the facts a run's reading is made from
+(`AshAgent.Run.Readings`), keeps what a done-condition read as a row (`AshAgent.Evidence`) and ships the
+span store as a fragment (`AshAgent.Span`); the harness uses all three (docs/design/2026-12-21-run-readings-and-evidence.md).
+The delta also carries the pure review-packet rules and the four roles as agents declared in code
+(`AshAgent.ReviewPacket`, `AshAgent.Roles`), which the harness does not use yet and which change no table.
 
 2026-12-21: ash_agent `f5b4dde` → `7ecc10c` — the package ships four fragments for what a run leaves in a
 workspace (`AshAgent.Workspace`, `ToolCall`, `Checkpoint`, `Objection`), which the harness now uses in

@@ -18,7 +18,7 @@ defmodule Harness.Exemplar.Runner do
     * the **gates**: that the approval gates refuse what they must (a draft mission, a mission
       edited after its approval, an approval by an automation, a proposal approved from inside a
       run, by an automation, or over lines that moved since it was assembled);
-    * the **proof**: the `mission.evidence` spans on the run's trace, the judge ledger spans, and
+    * the **proof**: the run's evidence rows, the judge ledger spans, and
       the provenance explanation of the proposal (`Harness.Mission.Explainer`).
   """
 
@@ -353,7 +353,10 @@ defmodule Harness.Exemplar.Runner do
       end
 
     %{
-      "evidence_spans" => Enum.count(spans, &(&1.name == "mission.evidence")),
+      "evidence_rows" =>
+        Harness.Execution.Evidence
+        |> Ash.Query.filter(run_id == ^run.id)
+        |> Ash.count!(authorize?: false),
       "judge_spans" => Enum.count(spans, &String.starts_with?(&1.name, "acceptance.judge")),
       "mission_digest" => mission.approval_digest,
       "approved_by" => mission.approved_by,

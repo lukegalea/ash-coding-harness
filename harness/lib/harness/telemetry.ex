@@ -23,7 +23,7 @@ defmodule Harness.Telemetry do
   `Harness.AI.GuardedReqLLM`. Spans with no trace are dropped: work outside
   any run (cron sweeps, boot) is not part of a run's record.
 
-  # GAP: span store/capture belongs in an ash_agent fragment (AGT ticket)
+  # GAP: the capture has one user; it moves to ash_agent when a second host needs it
   """
 
   alias Harness.Telemetry.Writer

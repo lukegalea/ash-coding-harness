@@ -13,7 +13,7 @@ defmodule Harness.Telemetry.Writer do
   string. A sync `completion` emits its stop event before its journal row
   is opened, so an unmatched caller is retried on the next few flushes.
 
-  # GAP: span store/capture belongs in an ash_agent fragment (AGT ticket)
+  # GAP: the capture has one user; it moves to ash_agent when a second host needs it
   """
   use GenServer
   require Ash.Query
