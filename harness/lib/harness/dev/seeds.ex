@@ -26,8 +26,34 @@ defmodule Harness.Dev.Seeds do
     seed_repo_files(repo_root, owner)
     seed_project(repo_root, owner)
     seed_agent(owner)
+    seed_roles(owner)
 
     :ok
+  end
+
+  @doc """
+  Publish the four role agents (`Harness.Execution.Roles`). Idempotent: an agent whose declared
+  content is already the key's latest version writes nothing; a changed declaration writes a new
+  draft, which is published.
+  """
+  def seed_roles(owner \\ owner()) do
+    for agent <- Harness.Execution.Roles.agents() do
+      version =
+        Execution.AgentVersion
+        |> Ash.ActionInput.for_action(:register_from_code, %{agent: agent}, actor: owner)
+        |> Ash.run_action!()
+
+      case version.status do
+        :draft ->
+          Ash.update!(version, %{authority: %{"type" => "requester"}},
+            action: :apply_publish,
+            actor: owner
+          )
+
+        _published_or_retired ->
+          version
+      end
+    end
   end
 
   defp seed_repo_files(repo_root, owner) do

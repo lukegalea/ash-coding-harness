@@ -104,15 +104,24 @@ defmodule Harness.Execution do
       notifiers: [Harness.Events.Notifier],
       extensions: [
         AshOban,
-        AshAgent.Effects
+        AshAgent.Effects,
+        AshAi
       ],
       fragments: [
-        AshAgent.Run
+        AshAgent.Run,
+        AshAgent.Delegation
       ]
 
     postgres do
       table("runs")
       repo(Harness.Repo)
+
+      # A run's children are read when it ends and by everyone who looks at it; a tree is read
+      # from any run of it.
+      custom_indexes do
+        index([:parent_run_id])
+        index([:root_run_id])
+      end
     end
 
     relationships do
@@ -259,7 +268,35 @@ defmodule Harness.Execution do
       end
     end
 
+    # The one tool a run offers a model: giving a part of the task to a role agent. An agent
+    # may call it only when its version's toolset holds `Harness.Execution.Run.delegate`.
+    tools do
+      tool(:delegate, :delegate)
+    end
+
+    calculations do
+      calculate :agent_role,
+                :atom,
+                Harness.Execution.Roles.RoleOf do
+        description(
+          "The role the run's agent plays (planner, coder, reviewer, verifier), or nil."
+        )
+
+        public?(true)
+        constraints(one_of: [:planner, :coder, :reviewer, :verifier])
+      end
+    end
+
     effects do
+      # Starting a child writes only here, in the transaction of the call that asked.
+      action(:delegate,
+        kind: :execute,
+        destructive?: false,
+        open_world?: false,
+        intent: :execute,
+        edits: [{Harness.Execution.Run, [:create, :update]}]
+      )
+
       action(:describe_resource, kind: :read, open_world?: false)
       action(:explain_policy, kind: :read, open_world?: false)
       action(:actions_catalog, kind: :read, open_world?: false)
