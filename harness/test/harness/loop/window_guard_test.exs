@@ -86,4 +86,24 @@ defmodule Harness.Loop.WindowGuardTest do
     {:ok, prepared} = Harness.AgentRuntime.prepare_messages(nil, conversation(9))
     assert reasoning_steps(prepared) == Enum.to_list(1..9)
   end
+
+  describe "context_window/0" do
+    test "follows the active registry model, and the override wins" do
+      reg = Application.get_env(:harness, Harness.Model.Registry)
+
+      on_exit(fn -> Application.put_env(:harness, Harness.Model.Registry, reg) end)
+
+      Application.put_env(
+        :harness,
+        Harness.Model.Registry,
+        Keyword.put(reg || [], :active, "sonnet-5-5")
+      )
+
+      Application.delete_env(:harness, :loop)
+      assert Harness.AgentRuntime.context_window() == 1_000_000
+
+      Application.put_env(:harness, :loop, context_window: 50_000)
+      assert Harness.AgentRuntime.context_window() == 50_000
+    end
+  end
 end
