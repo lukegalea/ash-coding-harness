@@ -171,7 +171,7 @@ defmodule Harness.Mission.DoneCondition do
   defp specs(mission) do
     case Catalogue.item(mission.goal_item) do
       {:ok, item} -> Catalogue.checks_for(item.checks, mission.criteria || [])
-      {:error, _} -> []
+      {:error, _} -> Catalogue.checks_from_criteria(mission.criteria || [])
     end
   end
 

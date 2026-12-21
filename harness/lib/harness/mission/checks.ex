@@ -9,6 +9,7 @@ defmodule Harness.Mission.Checks do
   | `compile` | `mix compile` in the worktree's `harness/` | `warnings`: the diagnostics `Harness.Edit.Diagnostics` keeps (vendor/deps baseline dropped) |
   | `test` | `mix test <argv>` in the worktree's `harness/` | `tests`, `failures` (`Harness.Tools.TestReport`) |
   | `probe` | `mix run <script>`, with a scratch database when `db` is set (the A/B evaluator's recipe) | none |
+  | `command` | `sh -c <command>` in the worktree (or a directory under it), recorded as a `probe`: exit status only | none |
 
   A check that cannot be run (no shell, a timeout) is left out, not recorded
   as failed: an observation over it is then `unknown`, and unknown never passes.
@@ -98,6 +99,20 @@ defmodule Harness.Mission.Checks do
     case sh(dir, command) do
       {:ok, exit, out} -> record(id, "probe", run, exit, out, nil)
       :error -> nil
+    end
+  end
+
+  # A task's own test command (`Harness.Drive.Task`): any repository, not only this one. Recorded as a
+  # probe so the observation reads its exit status. `cwd` stays inside the worktree.
+  defp run_one(worktree, %{"kind" => "command", "id" => id, "command" => command} = spec)
+       when is_binary(command) do
+    dir = Path.expand(spec["cwd"] || ".", worktree)
+
+    if dir == worktree or String.starts_with?(dir, worktree <> "/") do
+      case sh(dir, command) do
+        {:ok, exit, out} -> record(id, "probe", command, exit, out, nil)
+        :error -> nil
+      end
     end
   end
 
