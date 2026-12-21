@@ -9,9 +9,8 @@ defmodule Harness.Execution.RunReadings do
 
   The actor is the owner unless one is given. Nothing is written, and nothing is asked of a model.
 
-  The harness's runs do not carry `AshAgent.Delegation`, so each run is read alone: a run's children
-  are linked by its mission's goal item, which a reading does not follow. The limits are the
-  package's, the sweeps being every minute.
+  A run's children (`AshAgent.Delegation`) are read beside it, and a pause above a run reaches it. The
+  limits are the package's, the sweeps being every minute.
   """
 
   alias Harness.Execution.{Identity, Invocation, Run, Step}

@@ -76,6 +76,30 @@ defmodule Harness.Execution.RunReadingsTest do
     assert :lease_expired in Enum.map(readings[run.id].reasons, & &1.code)
   end
 
+  test "a child is read beside its parent, and a pause above it reaches it", ctx do
+    parent = start!(ctx.key)
+    child = start!(ctx.key)
+    paused = DateTime.add(DateTime.utc_now(), -30)
+
+    Ecto.Adapters.SQL.query!(
+      Repo,
+      "UPDATE runs SET parent_run_id = $1, root_run_id = $1 WHERE id = $2",
+      [Ecto.UUID.dump!(parent.id), Ecto.UUID.dump!(child.id)]
+    )
+
+    Ecto.Adapters.SQL.query!(Repo, "UPDATE runs SET paused_at = $1 WHERE id = $2", [
+      paused,
+      Ecto.UUID.dump!(parent.id)
+    ])
+
+    assert {:ok, readings} = RunReadings.read([parent.id, child.id])
+    assert readings[parent.id].reading == :paused
+    assert [%{run_id: child_id}] = readings[parent.id].children
+    assert child_id == child.id
+    assert readings[child.id].reading == :paused
+    assert :paused_above in Enum.map(readings[child.id].reasons, & &1.code)
+  end
+
   test "an id that is no run has no entry" do
     assert {:ok, readings} = RunReadings.read([Ecto.UUID.generate()])
     assert readings == %{}

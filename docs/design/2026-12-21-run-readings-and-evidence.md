@@ -30,10 +30,10 @@ takes the three resources, an actor and a tenant, and four things that differ be
 | `:limits` | seconds before a due step or a lapsed lease is a stall | the defaults; the sweeps are every minute, as in the package's own guidance |
 | `:person`, `:child` | the `effect_system` of a call handed on to a person or to a child run | the defaults |
 
-A run resource without `AshAgent.Delegation` has no `parent_run_id` or `root_run_id`. The gatherer
-reads it alone, and says nothing about a tree it cannot see. The harness's runs do not carry the
-fragment yet (children are linked by the mission's `goal_item`), so each run is read by itself until
-delegation is adopted; that is a different change.
+The harness's run carries `AshAgent.Delegation` (the four roles delegate through it), so a reading
+follows a run's tree by `root_run_id`: a child is read beside its parent, a pause above reaches it,
+and a parent that waits on a stalled child names it. A host whose run does not carry the fragment is
+read run by run, and the gatherer says nothing about a tree it cannot see.
 
 ### Timestamps
 
@@ -89,7 +89,6 @@ read are untouched.
 
 ## What is not adopted
 
-- Reading a tree of runs by `root_run_id`: needs `AshAgent.Delegation` on the harness's run.
 - A decided-at instant from a task: the harness has no task a person settles.
 - Moving the capture into the package: one user.
 - Deleting the old spans.
@@ -110,7 +109,8 @@ Package (`AshAgent.Run.Readings`, `AshAgent.Evidence`, `AshAgent.Span`):
 
 Harness:
 
-- `RunReadings.read/2` reads a harness run as the owner; a run with a turn lately is not stalled.
+- `RunReadings.read/2` reads a harness run as the owner: a finished run reads as it ended, a running run whose
+  lease lapsed reads as stalled, a child is read beside its parent, and a reader who is not the owner is refused.
 - Recording evidence writes one row for the run, with its mission, its stamped checks and its tree
   (nil over a dirty worktree), and no span.
 - `decided_runs/2` finds a run decided on a row, and the explainer's evidence entry names the row.
