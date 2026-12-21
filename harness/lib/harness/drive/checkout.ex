@@ -1,0 +1,130 @@
+defmodule Harness.Drive.Checkout do
+  @moduledoc """
+  A task's own checkout of a repository: a git worktree on a new branch `harness/<key>`, cut from a
+  commit of the repository the task names. The repository's own branches and working tree are never
+  touched; the worktree lives under `HARNESS_DRIVE_WORKTREES` (default
+  `~/.local/share/ash-coding-harness/worktrees`), outside the repository.
+
+  Unlike `Harness.Mission.WorkspaceOps.create_worktree/3`, which makes the harness's own worktree
+  (vendor links, a compile), this makes a plain one: whatever the repository is.
+  """
+
+  @branch_prefix "harness/"
+
+  @doc "The directory worktrees are made under."
+  @spec root() :: String.t()
+  def root do
+    System.get_env("HARNESS_DRIVE_WORKTREES") ||
+      Path.join([System.user_home!(), ".local", "share", "ash-coding-harness", "worktrees"])
+  end
+
+  @doc "The branch prefix of a task's checkout."
+  @spec branch_prefix() :: String.t()
+  def branch_prefix, do: @branch_prefix
+
+  @doc "A name for a task that no earlier task (in this VM or an earlier one) has."
+  @spec new_key() :: String.t()
+  def new_key, do: "t" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
+
+  @doc """
+  Make the checkout of `repo` (a path to the repository's top level) for task `key`, cut from `base`
+  (a commit-ish; default `HEAD`). `{:ok, %{path:, base:, branch:}}` with `base` the commit's sha, or
+  `{:error, reason}` with nothing left behind.
+  """
+  @spec create(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def create(repo, key, opts \\ []) do
+    repo = Path.expand(repo)
+    dir = Path.join(root(), key)
+    branch = @branch_prefix <> key
+
+    with :ok <- top_level(repo),
+         {:ok, sha} <- commit(repo, Keyword.get(opts, :base, "HEAD")),
+         :ok <- File.mkdir_p(root()) |> mkdir_result(),
+         {:ok, _} <- git(repo, ["worktree", "add", "-b", branch, dir, sha]) do
+      {:ok, %{path: dir, base: sha, branch: branch}}
+    end
+  end
+
+  defp mkdir_result(:ok), do: :ok
+
+  defp mkdir_result({:error, reason}),
+    do: {:error, "cannot make #{root()}: #{:file.format_error(reason)}"}
+
+  defp top_level(repo) do
+    case git(repo, ["rev-parse", "--show-toplevel"]) do
+      {:ok, out} ->
+        if Path.expand(String.trim(out)) == repo,
+          do: :ok,
+          else: {:error, "#{repo} is not the top level of a git repository"}
+
+      {:error, _} ->
+        {:error, "#{repo} is not a git repository"}
+    end
+  end
+
+  defp commit(repo, ref) do
+    case git(repo, ["rev-parse", "--verify", "--quiet", ref <> "^{commit}"]) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, _} -> {:error, "#{ref} is not a commit of #{repo}"}
+    end
+  end
+
+  @doc """
+  Commit what the task changed in `path` to its branch: `{:ok, sha}`, or `{:ok, nil}` when nothing
+  changed. The commit is the task's (author `Ash Coding Harness`); the repository's own branches are
+  not involved.
+  """
+  @spec commit_all(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
+  def commit_all(path, message) do
+    with {:ok, _} <- git(path, ["add", "-A"]),
+         {:ok, status} <- git(path, ["status", "--porcelain"]) do
+      if String.trim(status) == "" do
+        {:ok, nil}
+      else
+        with {:ok, _} <-
+               git(path, [
+                 "-c",
+                 "user.name=Ash Coding Harness",
+                 "-c",
+                 "user.email=harness@localhost",
+                 "commit",
+                 "-q",
+                 "-m",
+                 message
+               ]),
+             {:ok, sha} <- git(path, ["rev-parse", "HEAD"]) do
+          {:ok, String.trim(sha)}
+        end
+      end
+    end
+  end
+
+  @doc """
+  Remove the checkout at `path`. Its branch is deleted unless it holds a commit past `base` (an
+  accepted task's work), which is kept for the person to merge. `{:ok, :kept | :deleted}`.
+  """
+  @spec release(String.t(), String.t(), String.t()) ::
+          {:ok, :kept | :deleted} | {:error, String.t()}
+  def release(path, branch, base) do
+    with {:ok, common} <- git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+         repo = common |> String.trim() |> Path.dirname(),
+         {:ok, ahead} <- git(repo, ["rev-list", "--count", base <> ".." <> branch]),
+         {:ok, _} <- git(repo, ["worktree", "remove", "--force", path]) do
+      if String.trim(ahead) == "0" do
+        git(repo, ["branch", "-D", branch])
+        {:ok, :deleted}
+      else
+        {:ok, :kept}
+      end
+    end
+  end
+
+  defp git(dir, args) do
+    case System.cmd("git", ["-C", dir | args], stderr_to_stdout: true) do
+      {out, 0} -> {:ok, out}
+      {out, _code} -> {:error, String.trim(out)}
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+end
