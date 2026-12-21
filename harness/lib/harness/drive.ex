@@ -303,7 +303,12 @@ defmodule Harness.Drive do
          verdict: verdict["verdict"],
          criteria:
            for c <- verdict["criteria"] || [] do
-             %{id: c["id"], verdict: c["verdict"], detail: c["detail"] || c["reason"]}
+             %{
+               id: c["id"],
+               verdict: c["verdict"],
+               stage: c["stage"],
+               reasons: c["reasons"] || []
+             }
            end,
          decision: verdict["decision"],
          ended: %{status: run.status, error_code: run.error_code, repairs: run.repair_count},

@@ -173,7 +173,7 @@ defmodule Harness.DriveTest do
       assert {:ok, %{verdict: "met", criteria: criteria, ended: %{status: :completed}}} =
                Drive.verdict(run_id)
 
-      assert Enum.all?(criteria, &(&1.verdict == "met"))
+      assert Enum.all?(criteria, &(&1.verdict == "met" and is_list(&1.reasons)))
 
       assert {:ok, %{files: [%{"path" => "lib/greeting.txt"}], patch: patch, outside_scope: []}} =
                Drive.diff(run_id)
@@ -204,6 +204,12 @@ defmodule Harness.DriveTest do
       assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
 
       assert {:ok, %{status: :waiting, blocked_on: "review"}} = Drive.status(run_id)
+
+      # The criterion the checks could not decide says why.
+      assert {:ok, %{verdict: verdict, criteria: criteria}} = Drive.verdict(run_id)
+      assert verdict in ["insufficient", "review"]
+      assert %{reasons: [_ | _]} = Enum.find(criteria, &(&1.verdict != "met"))
+
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
 
       # No digest, a stale digest: refused, the run still waits.
