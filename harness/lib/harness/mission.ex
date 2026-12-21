@@ -19,6 +19,7 @@ defmodule Harness.Mission do
       domain: Harness.Domain,
       data_layer: AshPostgres.DataLayer,
       authorizers: [Ash.Policy.Authorizer],
+      notifiers: [Harness.Events.Notifier],
       extensions: [AshAgent.Effects],
       fragments: [AshAgent.Workspace]
 

@@ -26,21 +26,29 @@ defmodule Harness.ToolCall.Journal do
     attrs = Map.update(attrs, :args, %{}, &args_map/1)
 
     # The number is read and used under one lock on the run, so two calls written at once cannot
-    # take the same one. The lock is released when the transaction ends.
+    # take the same one. The lock is released when the transaction ends. The write's notifications
+    # are held back and sent once the transaction has committed (`Harness.Events`); inside a
+    # caller's own transaction they are not sent, as Ash does not send them.
     case Harness.Repo.transaction(fn ->
            Harness.Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [run_id])
 
+           create = Map.put(attrs, :seq, next_seq(run_id))
+
            case Ash.create(
                   Harness.ToolCall,
-                  Map.put(attrs, :seq, next_seq(run_id)),
-                  [action: :record] ++ opts
+                  create,
+                  [action: :record, return_notifications?: true] ++ opts
                 ) do
-             {:ok, row} -> row.id
+             {:ok, row, notifications} -> {row.id, notifications}
              {:error, error} -> Harness.Repo.rollback(error)
            end
          end) do
-      {:ok, id} -> id
-      {:error, _} -> nil
+      {:ok, {id, notifications}} ->
+        unless Harness.Repo.in_transaction?(), do: Ash.Notifier.notify(notifications)
+        id
+
+      {:error, _} ->
+        nil
     end
   rescue
     _ -> nil
