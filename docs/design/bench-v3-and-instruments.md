@@ -155,8 +155,24 @@ steps because the driver killed the run before it counted; the model-call
 journal shows the 175 calls. `h12` resolved with a `PROBED` contamination
 flag (one read of `mission/workspace_ops.ex`, advisory); it counts as solved.
 `c1`, the two-defect ticket written for the fan-out measurement, is not tiered:
-the 27B did not solve it in this one draw (check failed, 63 calls) and no
-DeepSeek draw of it has run through this driver.
+the 27B did not solve it in this one draw (check failed, 63 calls); DeepSeek
+solved it once through this driver (rep 24, below).
+
+**Third strong draw (rep 24, 2026-12-21, `main` 669ae22, the `harness` arm,
+DeepSeek).** 26 tickets including `c1`: 21 resolved.
+Five did not resolve: `f7` (the check failed on an
+`Ash.run_action` error), `f13` (the check failed on the quota's public
+calculations; contamination `PROBED`, advisory), `h5` (the check failed on
+the Oban test config, plus three lint and engine suite failures), `h4`
+(its check passed, the suite failed in `test/lint/suite_hygiene_test.exs`
+again) and `h7` (the check returned nil for the sequence it asserts). `f5` and
+`f12`, which DeepSeek had failed twice, resolved. The hard set is now empty:
+both tickets move to `discriminating` (DeepSeek 1 of 3, the 27B 0 of 2),
+leaving ten easy and fifteen discriminating. `h11`'s row reads `failed` with
+`resolved` true (check and suite passed); it counts as solved and stays `easy`.
+Tiers still rest on few draws: three strong, two weak. The program census
+(`priv/bench/census_programs.exs`) on the larger corpus still finds no
+candidate (best edit-bearing gram `edit -> shell -> read`, support 30).
 
 The rule for calling the weak-model instrument useful, written before the
 result: on the discriminating set, `harness` against `harness-shell` must
