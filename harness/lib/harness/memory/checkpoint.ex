@@ -43,6 +43,11 @@ defmodule Harness.Memory.Checkpoint do
   Options:
 
     * `:actor` — the writing principal (default: the owner).
+    * `:kind` — why it is written: `:completion` (default), `:progress`, `:restart` or `:resume`.
+
+  The memory record is what retrieval searches. The same fields are also written as a
+  `Harness.Checkpoint` row, numbered within the run, so a reader that wants them as data (how many
+  times a run restarted, what it had changed) does not parse the claim.
 
   Returns `{:ok, Harness.Memory.Record}` or `{:error, reason}`. Never
   raises; the run is unaffected either way.
@@ -67,8 +72,12 @@ defmodule Harness.Memory.Checkpoint do
             }
 
             case Embedder.write(attrs, actor) do
-              {:ok, record} -> {:ok, record}
-              {:error, reason} -> {:error, reason}
+              {:ok, record} ->
+                write_row(run, fields, Keyword.get(opts, :kind, :completion), actor)
+                {:ok, record}
+
+              {:error, reason} ->
+                {:error, reason}
             end
 
           {:error, reason} ->
@@ -91,6 +100,53 @@ defmodule Harness.Memory.Checkpoint do
       Logger.warning("memory: checkpoint for run #{run_id} raised #{message}")
       {:error, {:raised, message}}
   end
+
+  # The checkpoint as a row. Best-effort like the record: a row that cannot be written leaves the
+  # run and its memory record as they are. Numbered one past the run's last; the identity turns a
+  # lost race into an error, which is retried once.
+  defp write_row(run, fields, kind, actor), do: write_row(run, fields, kind, actor, 2)
+
+  defp write_row(_run, _fields, _kind, _actor, 0), do: :error
+
+  defp write_row(run, fields, kind, actor, attempts) do
+    top =
+      Harness.Checkpoint
+      |> Ash.Query.filter(run_id == ^run.id)
+      |> Ash.aggregate!({:top, :max, field: :seq}, authorize?: false)
+      |> Map.get(:top)
+
+    attrs = %{
+      run_id: run.id,
+      seq: (top || 0) + 1,
+      workspace_id: workspace_id(run),
+      kind: kind,
+      goal: fields.goal,
+      acceptance: rows(fields.acceptance, "criterion"),
+      changes: rows(fields.changes, "path"),
+      tests_run: rows(fields.tests_run, "command"),
+      failed_hypotheses: strings(fields.failed_hypotheses),
+      open_uncertainties: strings(fields.open_uncertainties),
+      next_action: fields.next_action
+    }
+
+    case Ash.create(Harness.Checkpoint, attrs, action: :record, actor: actor) do
+      {:ok, row} -> {:ok, row}
+      {:error, _} -> write_row(run, fields, kind, actor, attempts - 1)
+    end
+  rescue
+    _ -> :error
+  end
+
+  defp workspace_id(%{subject_type: "Harness.Mission.Workspace", subject_id: id}), do: id
+  defp workspace_id(_run), do: nil
+
+  # A field that is text becomes one row, a list one row each; `key` names the text in the row.
+  defp rows(nil, _key), do: []
+  defp rows(text, key) when is_binary(text), do: [%{key => text}]
+  defp rows(list, key) when is_list(list), do: Enum.map(list, &%{key => textify(&1)})
+
+  defp strings(list) when is_list(list), do: Enum.map(list, &textify/1)
+  defp strings(_), do: []
 
   # -- run / mission loading ----------------------------------------------
 

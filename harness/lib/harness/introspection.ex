@@ -622,63 +622,25 @@ defmodule Harness.Introspection.Actions do
     end
   end
 
-  # Journals the call; never fails the surface. The resource is slice 2's —
-  # until it lands the journal is skipped (logged), and the surface answers
-  # from the registry alone.
-  # `status`/`started_at` are retained in the signature for callers; the
-  # ToolCall resource (and the `:journalize` action) has no such fields, so
-  # the underscored names are unused by design.
+  # Journals the call; never fails the surface. `status` and `started_at` are kept in the
+  # signature for callers; the journal row carries the call's exit code instead.
   def journal(run_id, tool, args, result, _status, _started_at) do
-    cond do
-      is_nil(run_id) ->
-        :no_run
+    if is_nil(run_id) do
+      :no_run
+    else
+      case Harness.ToolCall.Journal.record(
+             %{run_id: run_id, tool: tool, args: args, result: result},
+             actor: nil,
+             authorize?: false
+           ) do
+        nil ->
+          log_skip("journal failed")
+          :failed
 
-      not Code.ensure_loaded?(Harness.ToolCall) ->
-        log_skip("journal skipped: Harness.ToolCall is not loaded yet")
-        :skipped
-
-      not create_action?(Harness.ToolCall) ->
-        log_skip("journal skipped: Harness.ToolCall declares no create action")
-        :skipped
-
-      true ->
-        # Only the attributes `:journalize` accepts: the resource has no
-        # status/started_at/completed_at, and the pinned Ash defaults
-        # `primary?` to false, so the action must be named explicitly.
-        # Wrapped in rescue: this is a best-effort journal and must never
-        # fail the surface.
-        try do
-          case Ash.create(
-                 Harness.ToolCall,
-                 %{
-                   run_id: run_id,
-                   tool: tool,
-                   args: args,
-                   result: result
-                 },
-                 action: :journalize,
-                 actor: nil,
-                 authorize?: false
-               ) do
-            {:ok, _call} ->
-              :journaled
-
-            {:error, error} ->
-              log_skip("journal failed: #{Exception.message(error)}")
-              :failed
-          end
-        rescue
-          _ ->
-            log_skip("journal raised; surface continues")
-            :failed
-        end
+        _id ->
+          :journaled
+      end
     end
-  end
-
-  defp create_action?(resource) do
-    resource
-    |> Ash.Resource.Info.actions()
-    |> Enum.any?(&(&1.type == :create))
   end
 
   defp log_skip(message) do

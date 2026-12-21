@@ -17,6 +17,10 @@ defmodule Harness.ToolCall.Actions do
   alias Harness.Execution.Executor
   alias Harness.Mission.PathScope
 
+  # The error kinds that are a refusal, not a failure: a write outside the mission's scope, and a
+  # timeout above a tool's ceiling.
+  @refusals [:out_of_scope, :timeout_above_ceiling]
+
   @doc false
   def dispatch(input, _opts, context, tool) do
     started = System.monotonic_time(:millisecond)
@@ -70,6 +74,8 @@ defmodule Harness.ToolCall.Actions do
           {encode(%{"ok" => false, "error" => "internal: " <> inspect(other)}), 1}
       end
 
+    status = status_of(outcome)
+
     # R2 (2026-12-02): the journal keeps the FULL result; only the model's
     # view (the return value, and the invocation row the vendor may replay)
     # is capped. Before this, the cap ran first and the dropped tail was
@@ -79,7 +85,8 @@ defmodule Harness.ToolCall.Actions do
     # The normalized `args` is a local of the try above — it is unbound
     # when `argmap` raised (an earlier incident), so the journal takes the
     # raw vendor arguments (Jason encodes nil, maps and lists all).
-    journal_id = journal(context, input, tool, input.arguments, result, exit, duration)
+    journal_id = journal(context, input, tool, input.arguments, result, status, exit, duration)
+    object_to(status, outcome, context, input, tool, journal_id)
 
     # The intent record at the mechanism-tag point — one row
     # per apply_edit call, routed or fallen back (a route rejection is the
@@ -287,8 +294,37 @@ defmodule Harness.ToolCall.Actions do
 
   # --- the journal --------------------------------------------------------
 
+  # A call a gate or a scope turned away is `:refused`: it changed nothing and says why. Any other
+  # failure is `:error`.
+  defp status_of({:ok, _payload}), do: :ok
+  defp status_of({:error, {kind, _message}}) when kind in @refusals, do: :refused
+  defp status_of(_other), do: :error
+
+  # A refusal is also an objection: a `:block` row naming the gate, keyed to the call it was
+  # about, so a person reads what was turned away and what became of it.
+  defp object_to(:refused, {:error, {gate, message}}, context, input, tool, journal_id) do
+    case run_id_of(input) do
+      nil ->
+        :ok
+
+      run_id ->
+        Harness.Loop.Objections.record(
+          %Harness.Loop.ObjectionDecision{
+            action: :block,
+            reason: message,
+            markers: [tool]
+          },
+          %{run_id: run_id, tool_call_id: journal_id, gate: Atom.to_string(gate)},
+          actor: context.actor,
+          tenant: context.tenant
+        )
+    end
+  end
+
+  defp object_to(_status, _outcome, _context, _input, _tool, _journal_id), do: :ok
+
   # Best-effort: a journal failure must never fail the tool.
-  defp journal(context, input, tool, args, result, exit, duration) do
+  defp journal(context, input, tool, args, result, status, exit, duration) do
     run_id =
       case input.context[:ash_agent] || %{} do
         %{run_id: run_id} when is_binary(run_id) ->
@@ -301,27 +337,19 @@ defmodule Harness.ToolCall.Actions do
           nil
       end
 
-    attributes = %{
-      run_id: run_id,
-      seq: nil,
-      tool: tool,
-      args: encode(args),
-      result: result,
-      exit_code: exit,
-      duration_ms: duration
-    }
-
-    case Ash.create(Harness.ToolCall, attributes,
-           action: :journalize,
-           actor: context.actor,
-           tenant: context.tenant
-         ) do
-      {:ok, row} ->
-        row.id
-
-      {:error, _} ->
-        nil
-    end
+    Harness.ToolCall.Journal.record(
+      %{
+        run_id: run_id,
+        tool: tool,
+        args: args,
+        result: result,
+        status: status,
+        exit_code: exit,
+        duration_ms: duration
+      },
+      actor: context.actor,
+      tenant: context.tenant
+    )
   rescue
     _ ->
       nil

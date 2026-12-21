@@ -23,5 +23,7 @@ defmodule Harness.Domain do
     resource(Harness.Memory.Record)
     resource(Harness.RepoFile)
     resource(Harness.ToolCall)
+    resource(Harness.Checkpoint)
+    resource(Harness.Objection)
   end
 end

@@ -49,7 +49,7 @@ select row_to_json(x) from (
 SQL
   q <<'SQL'
 select row_to_json(x) from (
-  select 'call' as t, r.run_key, extract(epoch from c.recorded_at)::float8 as ts, c.tool, c.args, c.result,
+  select 'call' as t, r.run_key, extract(epoch from c.recorded_at)::float8 as ts, c.tool, c.args::text as args, c.result,
          c.exit_code, c.duration_ms
   from tool_calls c join runs r on r.id = c.run_id
   where r.agent_key like 'coder-bench%'

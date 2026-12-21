@@ -8,6 +8,8 @@ defmodule Harness.Mission.PathScopeTest do
   """
   use ExUnit.Case, async: false
 
+  require Ash.Query
+
   alias AshAgent.Mission.Approval
   alias Harness.Execution.{AgentVersion, Identity, Mission, Run}
   alias Harness.Mission.{Catalogue, PathScope}
@@ -77,6 +79,37 @@ defmodule Harness.Mission.PathScopeTest do
         assert %{"ok" => true} = call(ctx, "apply_edit", args)
         assert File.read!(Path.join(ctx.root, "harness/lib/a.ex")) =~ "do: #{to}"
       end
+    end
+
+    test "a refusal is journaled as refused and kept as an open blocking objection", ctx do
+      input =
+        %Harness.ToolCall{}
+        |> Map.put(:arguments, %{"path" => "docs/a.ex", "content" => "new"})
+        |> Map.put(:context, %{ash_agent: %{run_id: ctx.run.id}})
+
+      assert {:ok, result} = Actions.dispatch(input, [], %Context{actor: @owner}, "write")
+      assert %{"ok" => false} = Jason.decode!(result)
+
+      assert [call] = rows(Harness.ToolCall, ctx.run.id)
+      assert %{seq: 1, tool: "write", status: :refused, exit_code: 1} = call
+      assert %{"path" => "docs/a.ex"} = call.args
+
+      assert [objection] = rows(Harness.Objection, ctx.run.id)
+
+      assert %{severity: :block, status: :open, gate: "out_of_scope", tool_call_id: id} =
+               objection
+
+      assert id == call.id
+      assert objection.reason =~ "outside the mission's write scope"
+
+      # The owner may set a block aside, and says why.
+      assert {:error, _} = Ash.update(objection, %{}, action: :override, actor: @owner)
+
+      assert {:ok, %{status: :overridden}} =
+               Ash.update(objection, %{resolution_note: "the file is meant to change"},
+                 action: :override,
+                 actor: @owner
+               )
     end
 
     test "a rewrite that would change a file outside them changes none", ctx do
@@ -195,6 +228,10 @@ defmodule Harness.Mission.PathScopeTest do
 
     {:ok, result} = Actions.dispatch(input, [], %Context{}, tool)
     Jason.decode!(result)
+  end
+
+  defp rows(resource, run_id) do
+    resource |> Ash.Query.filter(run_id == ^run_id) |> Ash.read!(authorize?: false)
   end
 
   defp run!(ctx, scope) do

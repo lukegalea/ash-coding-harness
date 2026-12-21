@@ -8,85 +8,37 @@ defmodule Harness.Mission do
     A workspace: a checkout (P3: a git worktree of the
     project, one dedicated branch each) and its lease.
 
-    `path` is the worktree path; `base` is the ref the worktree was cut
-    from; `db_name` is the per-workspace database (created for `mix test`);
-    `status` tracks the lifecycle: creating -> ready -> torn_down. The
-    daemon for this worktree is tracked separately in
+    The row is the `AshAgent.Workspace` fragment (path, base, branch, lease, the scratch store's
+    name, status, `creating -> ready -> torn_down`), plus a `key`. `create` makes the worktree and
+    marks the row ready; `remove` takes the worktree, daemon and database away and marks it torn
+    down. `provision` and `tear_down` are the fragment's: they record what happened and make
+    nothing. The daemon for this worktree is tracked separately in
     `Harness.Mission.DaemonRegistry` (port, pid, liveness).
     """
     use Ash.Resource,
       domain: Harness.Domain,
       data_layer: AshPostgres.DataLayer,
       authorizers: [Ash.Policy.Authorizer],
-      extensions: [AshAgent.Effects]
+      extensions: [AshAgent.Effects],
+      fragments: [AshAgent.Workspace]
 
     postgres do
       table("workspaces")
       repo(Harness.Repo)
     end
 
+    # What the fragment does not hold: a key that groups the workspaces one script run set up,
+    # so later steps find them.
     attributes do
-      uuid_primary_key(:id)
-
-      attribute :path, :string do
-        public?(true)
-        writable?(true)
-        allow_nil?(false)
-        constraints(max_length: 1024)
-      end
-
-      # Groups the workspaces one script run set up, so later steps find them.
       attribute :key, :string do
         public?(true)
         writable?(true)
         allow_nil?(true)
         constraints(max_length: 255)
       end
-
-      attribute :lease, :string do
-        public?(true)
-        writable?(true)
-        allow_nil?(true)
-        constraints(max_length: 64)
-      end
-
-      attribute :base, :string do
-        public?(true)
-        writable?(true)
-        allow_nil?(true)
-        constraints(max_length: 255)
-      end
-
-      attribute :db_name, :string do
-        public?(true)
-        writable?(true)
-        allow_nil?(true)
-        constraints(max_length: 255)
-      end
-
-      attribute :status, :string do
-        public?(true)
-        writable?(true)
-        allow_nil?(false)
-        default("creating")
-      end
-
-      attribute :created_at, :utc_datetime do
-        public?(true)
-        writable?(false)
-        default(&DateTime.utc_now/0)
-      end
     end
 
     actions do
-      defaults([:read])
-
-      create :provision do
-        description("Record a provisioned workspace.")
-        # Explicit accept: Ash >= 3.0 accepts no attributes by default.
-        accept([:path, :key, :lease])
-      end
-
       # The filesystem reads (read_file/list_files) and the test run live
       # in Harness.Mission.WorkspaceOps, called directly by the acceptance
       # scripts and the tool layer: Ash read actions return records, and a
@@ -95,7 +47,7 @@ defmodule Harness.Mission do
       create :create do
         description("Create the git worktree and its vendor symlinks.")
 
-        accept([:path, :key, :lease, :base, :db_name, :status])
+        accept([:path, :key, :lease, :base, :branch, :store_name, :mission_id, :run_id, :status])
 
         # The git worktree + vendor symlink work happens in this change.
         # The caller passes the intended worktree path (e.g.
@@ -104,10 +56,10 @@ defmodule Harness.Mission do
         change({Harness.Mission.Workspace.Changes.Worktree, []})
       end
 
-      update :tear_down do
+      update :remove do
         description("Stop the daemon, remove the worktree, drop the database.")
 
-        accept([:status])
+        accept([])
 
         # git/psql teardown runs outside any database transaction.
         require_atomic?(false)
@@ -119,7 +71,8 @@ defmodule Harness.Mission do
     effects do
       action(:provision, kind: :edit, read_only?: false, open_world?: false)
       action(:create, kind: :edit, read_only?: false, open_world?: true)
-      action(:tear_down, kind: :delete, read_only?: false, open_world?: true, destructive?: true)
+      action(:remove, kind: :delete, read_only?: false, open_world?: true, destructive?: true)
+      action(:tear_down, kind: :delete, read_only?: false, open_world?: false, destructive?: true)
     end
 
     policies do

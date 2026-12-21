@@ -9,10 +9,18 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `f5b4ddea0b8df5674a1d724eeba39f4577b93a9f` | `main` (head after #89, 2026-12-18: a tool's result can be checked before the model reads it; tests of what a mission's approval and envelope hold to) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `7ecc10c350cd4c2266c3e5e92d9711963d83ba13` | `main` (head after #99, 2026-12-21: the four execution fragments, a journaled call's digests, a mission's pins, a declared write footprint) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+2026-12-21: ash_agent `f5b4dde` → `7ecc10c` — the package ships four fragments for what a run leaves in a
+workspace (`AshAgent.Workspace`, `ToolCall`, `Checkpoint`, `Objection`), which the harness now uses in
+place of its own (docs/design/2026-12-21-execution-fragments.md). A journaled call may carry
+`digest_before` and `digest_after`; a mission records the code revision, policy version and evaluator
+suite it was approved under (`code_revision`, `policy_version`, `evaluator_suite`: new columns); an
+action may declare the files it writes (`edits:`); a grant change inside a mission's write scope is
+refused. The vendor brings `scoped_env` (a git dependency, pure Elixir) in `mix.lock`.
 
 2026-12-18: ash_agent `ce7f70c` → `f5b4dde` — a tool may declare a check of its result, run before
 the model reads it (`AshAgent.ResultCheck`); no tool here declares one, and no table changes.

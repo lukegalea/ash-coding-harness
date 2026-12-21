@@ -39,7 +39,11 @@ defmodule Harness.Mission.Workspace.Changes.Worktree do
       case Harness.Mission.WorkspaceOps.create_worktree(project_root, path, base) do
         {:ok, worktree, _out} ->
           changeset
-          |> Ash.Changeset.change_attributes(path: worktree, status: "ready")
+          |> Ash.Changeset.change_attributes(
+            path: worktree,
+            status: :ready,
+            ready_at: DateTime.utc_now()
+          )
 
         {:error, reason} ->
           Ash.Changeset.add_error(changeset,
@@ -65,12 +69,12 @@ defmodule Harness.Mission.Workspace.Changes.TearDown do
   @impl true
   def change(changeset, _options, _context) do
     path = Ash.Changeset.get_attribute(changeset, :path)
-    db_name = Ash.Changeset.get_attribute(changeset, :db_name)
+    store_name = Ash.Changeset.get_attribute(changeset, :store_name)
 
     if path do
       result =
         try do
-          Harness.Mission.WorkspaceOps.teardown(path, Path.dirname(path), db_name)
+          Harness.Mission.WorkspaceOps.teardown(path, Path.dirname(path), store_name)
         rescue
           e -> {:error, Exception.message(e)}
         end
@@ -87,6 +91,9 @@ defmodule Harness.Mission.Workspace.Changes.TearDown do
       end
     end
 
-    Ash.Changeset.change_attributes(changeset, status: "torn_down")
+    Ash.Changeset.change_attributes(changeset,
+      status: :torn_down,
+      torn_down_at: DateTime.utc_now()
+    )
   end
 end
