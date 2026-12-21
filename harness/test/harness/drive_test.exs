@@ -180,6 +180,13 @@ defmodule Harness.DriveTest do
 
       assert patch =~ "+hello"
       assert {:ok, %{events: [], cursor: 0}} = Drive.events(run_id, 0)
+
+      # A met run is completed already; accepting it is the person's act over the diff, bound to its digest.
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+      assert {:error, {:diff_changed, ^digest}} = Drive.decide(run_id, :accept, digest: "0")
+
+      assert {:ok, %{status: :completed, decision: :accept}} =
+               Drive.decide(run_id, :accept, digest: digest)
     end
 
     test "a run the checks cannot decide waits for review; accept is bound to the diff the person read",
@@ -252,6 +259,168 @@ defmodule Harness.DriveTest do
     end
   end
 
+  describe "a task in a repository of its own" do
+    setup do
+      {:ok, _} = Application.ensure_all_started(:harness)
+
+      unless table?("agent_missions"),
+        do: raise("harness test database is not migrated (agent_missions missing)")
+
+      runtime = Application.get_env(:harness, Harness.AgentRuntime, [])
+      done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+      Application.put_env(
+        :harness,
+        Harness.AgentRuntime,
+        runtime
+        |> Keyword.put(:req_llm, ScriptedModel)
+        |> Keyword.put_new(:model, "openai:gpt-4o-mini")
+      )
+
+      # No check records: the test criterion is unknown, so the run waits for a person.
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs -> [] end
+      )
+
+      repo = git_repo!()
+      worktrees = Harness.TestTmp.dir("drive-worktrees")
+      System.put_env("HARNESS_DRIVE_WORKTREES", worktrees)
+      key = "drive-repo-#{System.unique_integer([:positive])}"
+      version = publish!(key)
+
+      on_exit(fn ->
+        System.delete_env("HARNESS_DRIVE_WORKTREES")
+        Application.put_env(:harness, Harness.AgentRuntime, runtime)
+
+        if done,
+          do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+          else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+
+        cleanup_repo_task(version.id)
+        File.rm_rf!(repo)
+        File.rm_rf!(worktrees)
+      end)
+
+      %{repo: repo, key: key, worktrees: worktrees}
+    end
+
+    test "accept commits the reviewed diff to the task's branch and touches nothing of the repository's",
+         %{repo: repo, key: key} do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      main_before = git!(repo, ["rev-parse", "main"])
+
+      assert {:ok, %{run_id: run_id, branch: "harness/" <> _ = branch, workspace_id: wid}} =
+               Drive.submit(@task, repo: repo, agent: key)
+
+      workspace = Ash.get!(Workspace, wid, actor: @owner)
+      assert workspace.base == main_before
+      assert File.dir?(workspace.path)
+      assert File.read!(Path.join(workspace.path, "lib/keep.txt")) == "keep\n"
+
+      # The test plays the agent: it writes in the task's checkout, not in the repository.
+      File.write!(Path.join(workspace.path, "lib/greeting.txt"), "hello\n")
+      refute File.exists?(Path.join(repo, "lib/greeting.txt"))
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{blocked_on: "review"}} = Drive.status(run_id)
+
+      assert {:ok, %{digest: digest, files: [%{"path" => "lib/greeting.txt"}]}} =
+               Drive.diff(run_id)
+
+      assert {:ok, %{status: :completed, branch: ^branch, commit: commit}} =
+               Drive.decide(run_id, :accept, digest: digest)
+
+      assert is_binary(commit)
+      assert git!(repo, ["rev-parse", "main"]) == main_before
+      assert git!(repo, ["show", branch <> ":lib/greeting.txt"]) == "hello"
+      refute File.exists?(Path.join(repo, "lib/greeting.txt"))
+      # The commit does not move the diff the person accepted.
+      assert {:ok, %{digest: ^digest}} = Drive.diff(run_id)
+
+      assert {:ok, %{branch_kept: true}} = Drive.release(run_id)
+      refute File.exists?(workspace.path)
+      assert git!(repo, ["show", branch <> ":lib/greeting.txt"]) == "hello"
+    end
+
+    test "a met run's change stays uncommitted until the person accepts its diff", %{
+      repo: repo,
+      key: key
+    } do
+      Application.delete_env(:harness, Harness.Mission.DoneCondition)
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+      assert {:ok, %{run_id: run_id, branch: branch, workspace_id: wid}} =
+               Drive.submit(@task, repo: repo, agent: key)
+
+      workspace = Ash.get!(Workspace, wid, actor: @owner)
+      File.write!(Path.join(workspace.path, "lib/greeting.txt"), "hello\n")
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{verdict: "met"}} = Drive.verdict(run_id)
+
+      # Completed, and nothing is on the branch: the diff is waiting for a person.
+      assert git!(repo, ["rev-list", "--count", workspace.base <> ".." <> branch]) == "0"
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+
+      assert {:ok, %{commit: commit, branch: ^branch}} =
+               Drive.decide(run_id, :accept, digest: digest)
+
+      assert is_binary(commit)
+      assert git!(repo, ["rev-list", "--count", workspace.base <> ".." <> branch]) == "1"
+
+      # Accepting twice commits nothing more.
+      assert {:ok, %{commit: nil}} = Drive.decide(run_id, :accept, digest: digest)
+    end
+
+    test "release deletes the branch of a task nobody accepted, and only a finished task is released",
+         %{repo: repo, key: key} do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+      assert {:ok, %{run_id: run_id, branch: branch, workspace_id: wid}} =
+               Drive.submit(@task, repo: repo, agent: key)
+
+      path = Ash.get!(Workspace, wid, actor: @owner).path
+      assert {:error, {:not_ended, :queued}} = Drive.release(run_id)
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{status: :failed}} = Drive.decide(run_id, :reject, reason: "no")
+
+      assert {:ok, %{branch_kept: false}} = Drive.release(run_id)
+      refute File.exists?(path)
+
+      assert {:error, _} =
+               System.cmd("git", ["-C", repo, "rev-parse", "--verify", "-q", branch])
+               |> as_result()
+    end
+
+    test "a path that is not a repository's top level, a bad base and both-or-neither are refused, leaving nothing",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      assert {:error, [msg]} = Drive.submit(@task, repo: Path.join(repo, "lib"), agent: key)
+      assert msg =~ "not the top level"
+      assert {:error, [msg]} = Drive.submit(@task, repo: "/nonexistent-" <> key, agent: key)
+      assert msg =~ "not a git repository"
+      assert {:error, [msg]} = Drive.submit(@task, repo: repo, base: "no-such-ref", agent: key)
+      assert msg =~ "not a commit"
+      assert {:error, [msg]} = Drive.submit(@task, repo: repo, workspace: "x", agent: key)
+      assert msg =~ "not both"
+      assert {:error, [msg]} = Drive.submit(@task, agent: key)
+      assert msg =~ "needs one"
+      assert not File.dir?(worktrees) or File.ls!(worktrees) == []
+    end
+
+    test "a task whose mission cannot be defined leaves no checkout behind", %{
+      repo: repo,
+      worktrees: worktrees
+    } do
+      assert {:error, [_]} = Drive.submit(@task, repo: repo, agent: "no-such-agent-version")
+      assert not File.dir?(worktrees) or File.ls!(worktrees) == []
+      assert git!(repo, ["branch", "--list", "harness/*"]) == ""
+    end
+  end
+
   test "blocked_on/2 maps every waiting reason to the closed set" do
     values = Drive.blocked_on_values()
 
@@ -293,6 +462,27 @@ defmodule Harness.DriveTest do
     end
 
     dir
+  end
+
+  defp git!(dir, args) do
+    {out, 0} = System.cmd("git", ["-C", dir | args], stderr_to_stdout: true)
+    String.trim(out)
+  end
+
+  defp as_result({out, 0}), do: {:ok, out}
+  defp as_result({out, _}), do: {:error, out}
+
+  defp cleanup_repo_task(version_id) do
+    id = Ecto.UUID.dump!(version_id)
+
+    for sql <- [
+          "DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+          "DELETE FROM runs WHERE agent_version_id = $1",
+          "DELETE FROM agent_missions WHERE agent_version_id = $1",
+          "DELETE FROM agent_versions WHERE id = $1"
+        ] do
+      Ecto.Adapters.SQL.query(Repo, sql, [id])
+    end
   end
 
   defp workspace!(repo) do

@@ -15,6 +15,7 @@ defmodule Harness.Drive do
   | `verdict/1` | the done-condition's verdict per criterion, how the run ended, cost against the envelope |
   | `decide/3` | a person's decision on a run waiting for review: accept (bound to the diff digest), reject, repair |
   | `cancel/1` | cancel a run that has not finished |
+  | `release/1` | remove a finished task's checkout; the branch stays when it holds an accepted change |
 
   The record is the rows. Nothing here keeps state; a caller that lost its cursor reads again.
 
@@ -23,14 +24,18 @@ defmodule Harness.Drive do
   Every verb acts as the owner (`Harness.Execution.Identity.owner_actor/0`), the one person this
   host knows. The runtime chooses the model (`HARNESS_MODEL_KEY`, a cloud model only with its
   approval variable, checked when the runtime boots); a task cannot pick one, and one that names a
-  model the runtime does not run is refused. `decide(:accept)` never applies the change to
-  anything: it completes the run with its worktree left as it is, and the diff digest it was
-  bound to is the one the person read.
+  model the runtime does not run is refused.
+
+  A task names a repository (`repo:`) or an existing workspace. A repository gets its own git
+  worktree on a branch `harness/<key>` (`Harness.Drive.Checkout`); its own branches and working
+  tree are never touched. `decide(:accept)` is bound to the diff digest the person read, completes
+  the run and commits that diff to the task's branch, for the person to merge; it applies it to
+  nothing else.
   """
 
   require Ash.Query
 
-  alias Harness.Drive.{Diff, Task}
+  alias Harness.Drive.{Checkout, Diff, Task}
   alias Harness.Execution.{Identity, Run, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
@@ -49,22 +54,22 @@ defmodule Harness.Drive do
   # --- submit -----------------------------------------------------------------------------
 
   @doc """
-  Submit a task (a `Harness.Drive.Task`, or the text of a task file) to run in `opts[:workspace]`,
-  a ready workspace's id. `{:ok, %{run_id:, mission_id:, workspace_id:}}` or `{:error, reasons}`.
+  Submit a task (a `Harness.Drive.Task`, or the text of a task file) to run in `opts[:repo]` (a
+  repository's top level; the run gets its own checkout of it, cut from `opts[:base]`, default
+  `HEAD`) or in `opts[:workspace]` (a ready workspace's id).
+  `{:ok, %{run_id:, mission_id:, workspace_id:, branch:}}` or `{:error, reasons}`.
 
-  Options: `:workspace` (required), `:agent` (default `"coder"`), `:envelope` (overrides of
-  `Harness.Drive.Task.envelope/0`), `:key` (the task's name; default unique).
+  Options: `:agent` (default `"coder"`), `:envelope` (overrides of `Harness.Drive.Task.envelope/0`),
+  `:key` (the task's name; default unique).
   """
   @spec submit(String.t() | Task.t(), keyword()) :: {:ok, map()} | {:error, [String.t()]}
   def submit(task, opts) do
     actor = Identity.owner_actor()
+    key = Keyword.get(opts, :key) || Checkout.new_key()
 
     with {:ok, task} <- parse(task),
          :ok <- check_model(task),
-         {:ok, workspace} <- workspace(Keyword.get(opts, :workspace), actor) do
-      key =
-        Keyword.get(opts, :key) || "t" <> Integer.to_string(System.unique_integer([:positive]))
-
+         {:ok, workspace, checkout} <- workspace(opts, key, actor) do
       item = Task.to_item(task, key)
 
       mission_opts =
@@ -76,9 +81,17 @@ defmodule Harness.Drive do
 
       with {:ok, mission} <- Missions.define_and_approve_item(item, mission_opts),
            {:ok, run} <- start(mission, task, workspace, key, actor) do
-        {:ok, %{run_id: run.id, mission_id: mission.id, workspace_id: workspace.id}}
+        {:ok,
+         %{
+           run_id: run.id,
+           mission_id: mission.id,
+           workspace_id: workspace.id,
+           branch: workspace.branch
+         }}
       else
-        {:error, reason} -> {:error, [format(reason)]}
+        {:error, reason} ->
+          if checkout, do: discard(workspace, checkout)
+          {:error, [format(reason)]}
       end
     end
   end
@@ -102,14 +115,52 @@ defmodule Harness.Drive do
     end
   end
 
-  defp workspace(nil, _actor), do: {:error, ["no workspace: submit needs one (workspace: <id>)"]}
+  defp workspace(opts, key, actor) do
+    case {Keyword.get(opts, :repo), Keyword.get(opts, :workspace)} do
+      {nil, nil} -> {:error, ["no repository or workspace: submit needs one (repo: <path>)"]}
+      {repo, nil} -> checkout(repo, key, opts, actor)
+      {nil, id} -> existing(id, actor)
+      {_, _} -> {:error, ["give a repository or a workspace, not both"]}
+    end
+  end
 
-  defp workspace(id, actor) do
+  defp existing(id, actor) do
     case Ash.get(Workspace, id, actor: actor) do
-      {:ok, %{status: :ready} = workspace} -> {:ok, workspace}
+      {:ok, %{status: :ready} = workspace} -> {:ok, workspace, nil}
       {:ok, %{status: status}} -> {:error, ["workspace is #{status}, not ready"]}
       {:error, _} -> {:error, ["no workspace #{inspect(id)}"]}
     end
+  end
+
+  defp checkout(repo, key, opts, actor) do
+    with {:ok, checkout} <- Checkout.create(repo, key, base: Keyword.get(opts, :base, "HEAD")),
+         {:ok, workspace} <- provision(checkout, actor) do
+      {:ok, workspace, checkout}
+    else
+      {:error, reason} -> {:error, [format(reason)]}
+    end
+  end
+
+  defp provision(checkout, actor) do
+    with {:ok, workspace} <-
+           Ash.create(
+             Workspace,
+             Map.take(checkout, [:path, :base, :branch]),
+             action: :provision,
+             actor: actor
+           ),
+         {:ok, workspace} <- Ash.update(workspace, %{}, action: :mark_ready, actor: actor) do
+      {:ok, workspace}
+    else
+      {:error, error} ->
+        Checkout.release(checkout.path, checkout.branch, checkout.base)
+        {:error, format(error)}
+    end
+  end
+
+  defp discard(workspace, checkout) do
+    Checkout.release(checkout.path, checkout.branch, checkout.base)
+    Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
   end
 
   defp start(mission, task, workspace, key, actor) do
@@ -272,7 +323,10 @@ defmodule Harness.Drive do
   A person's decision on a run waiting for review.
 
     * `:accept`, with `digest:` the digest `diff/1` returned: refused when the worktree has moved
-      since, so a diff nobody read is never approved. Completes the run with the answer it holds.
+      since, so a diff nobody read is never approved. A run waiting for review is completed with the
+      answer it holds; a run that already completed (its checks found it met) is accepted as it is.
+      In a task's own checkout the accepted diff is committed to the task's branch; until then it is
+      uncommitted work in the worktree.
     * `:reject`, with `reason:`: fails the run as rejected.
     * `:repair`, with `note:`: queues the run again with the note as a repair turn.
 
@@ -284,8 +338,9 @@ defmodule Harness.Drive do
 
   def decide(run_id, :accept, opts) do
     with {:ok, run} <- fetch(run_id),
-         :ok <- bound_to_diff(run, opts[:digest]) do
-      apply_decision(run, :accept, opts[:note])
+         :ok <- bound_to_diff(run, opts[:digest]),
+         {:ok, decided} <- accept(run, opts[:note]) do
+      commit_accepted(run, decided)
     end
   end
 
@@ -302,6 +357,40 @@ defmodule Harness.Drive do
       apply_decision(run, :repair, opts[:note])
     end
   end
+
+  # A run the done-condition found met is already completed: accepting it is the person's act over the
+  # diff, not a state change of the run. A run waiting for review is completed by the acceptance.
+  defp accept(%{status: :completed} = run, _note),
+    do: {:ok, %{run_id: run.id, status: :completed, decision: :accept}}
+
+  defp accept(run, note), do: apply_decision(run, :accept, note)
+
+  # A task's own checkout keeps what was accepted as a commit on its branch.
+  defp commit_accepted(run, decided) do
+    with {:ok, workspace} <- run_workspace(run),
+         true <- task_branch?(workspace) do
+      message = "Task " <> run.run_key <> ": " <> accepted_title(run)
+
+      case Checkout.commit_all(workspace.path, message) do
+        {:ok, sha} -> {:ok, Map.merge(decided, %{branch: workspace.branch, commit: sha})}
+        {:error, reason} -> {:error, {:accepted_not_committed, reason}}
+      end
+    else
+      _not_a_task_checkout -> {:ok, decided}
+    end
+  end
+
+  defp accepted_title(run) do
+    case mission(run) do
+      %{goal_item: "adhoc/" <> key} -> key
+      _ -> "accepted"
+    end
+  end
+
+  defp task_branch?(%{branch: branch}) when is_binary(branch),
+    do: String.starts_with?(branch, Checkout.branch_prefix())
+
+  defp task_branch?(_workspace), do: false
 
   defp require_text(text, error) when is_binary(text) do
     if String.trim(text) == "", do: {:error, error}, else: :ok
@@ -342,6 +431,30 @@ defmodule Harness.Drive do
       end
     end
   end
+
+  @doc """
+  Remove the checkout of a finished task (completed, failed or cancelled). Its branch is kept when
+  it holds an accepted change, deleted otherwise. Only a checkout `submit/2` made from a repository
+  is removed; a workspace someone else set up is left alone.
+  """
+  @spec release(String.t()) :: {:ok, map()} | {:error, term()}
+  def release(run_id) do
+    with {:ok, run} <- fetch(run_id),
+         :ok <- ended(run),
+         {:ok, workspace} <- run_workspace(run),
+         true <- task_branch?(workspace) || {:error, :not_a_task_checkout},
+         {:ok, branch} <- Checkout.release(workspace.path, workspace.branch, workspace.base),
+         {:ok, _} <-
+           Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor()) do
+      {:ok, %{run_id: run.id, branch: workspace.branch, branch_kept: branch == :kept}}
+    else
+      {:error, reason} when is_binary(reason) -> {:error, {:release_failed, reason}}
+      other -> other
+    end
+  end
+
+  defp ended(%{status: status}) when status in [:completed, :failed, :cancelled], do: :ok
+  defp ended(%{status: status}), do: {:error, {:not_ended, status}}
 
   # --- reads ------------------------------------------------------------------------------
 

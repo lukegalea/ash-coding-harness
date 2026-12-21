@@ -4,7 +4,7 @@ defmodule Harness.Drive.CLI do
   `{exit_code, json}`. `bin/harness` calls it on the running node (an Erlang call, no network
   service); a front end can call it too.
 
-      harness submit <task.md> --workspace <id> [--agent <key>]
+      harness submit <task.md> (--repo <path> [--base <commit>] | --workspace <id>) [--agent <key>]
       harness status <run>
       harness events <run> [--since <cursor>]
       harness diff <run>
@@ -24,7 +24,7 @@ defmodule Harness.Drive.CLI do
 
   @usage """
   usage: harness <verb> ...
-    submit <task.md> --workspace <id> [--agent <key>]
+    submit <task.md> (--repo <path> [--base <commit>] | --workspace <id>) [--agent <key>]
     status <run>
     events <run> [--since <cursor>]
     diff <run>
@@ -33,11 +33,16 @@ defmodule Harness.Drive.CLI do
     reject <run> --reason <text>
     repair <run> --note <text>
     cancel <run>
+    release <run>
   """
 
   @doc "Run `argv`; `opts` may carry `:task_text` (a `submit`'s task file, read by the caller)."
   @spec run([String.t()], map()) :: {0 | 1 | 2, String.t()}
   def run(argv, opts \\ %{}) do
+    # Called from another node, this process would write its (and its children's) log lines to the
+    # caller's terminal, ahead of the JSON. The runtime's own output stays the runtime's.
+    Process.group_leader(self(), Process.whereis(:user))
+
     case dispatch(argv, opts) do
       {:ok, data} -> {0, encode(data)}
       {:error, reason} -> {1, encode(%{error: reason(reason)})}
@@ -65,6 +70,7 @@ defmodule Harness.Drive.CLI do
   defp dispatch(["diff", run], _opts), do: Drive.diff(run)
   defp dispatch(["verdict", run], _opts), do: Drive.verdict(run)
   defp dispatch(["cancel", run], _opts), do: Drive.cancel(run)
+  defp dispatch(["release", run], _opts), do: Drive.release(run)
 
   defp dispatch(["accept", run | rest], _opts) do
     with {:ok, flags} <- flags_or_usage(rest),
@@ -85,8 +91,14 @@ defmodule Harness.Drive.CLI do
 
   defp submit(text, flags) do
     opts =
-      [workspace: flags["workspace"]] ++
-        if(flags["agent"], do: [agent: flags["agent"]], else: [])
+      for {flag, key} <- [
+            {"workspace", :workspace},
+            {"repo", :repo},
+            {"base", :base},
+            {"agent", :agent}
+          ],
+          flags[flag],
+          do: {key, flags[flag]}
 
     Drive.submit(text, opts)
   end
