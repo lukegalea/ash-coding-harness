@@ -12,7 +12,7 @@ orchestrating agent. One module, one function per verb, plain data back.
 | `status` | `run_id` | `status`, `blocked_on`, `reading`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
 | `events` | `run_id`, `since` (a cursor) | the run's tool calls after the cursor, oldest first, and the next `cursor` |
 | `diff` | `run_id` | `files`, `patch`, `digest`, `outside_scope` |
-| `verdict` | `run_id` | per-criterion verdict, how the run ended, cost against the envelope |
+| `verdict` | `run_id` | the run's verdict and each criterion's (`verdict`, `stage`, `reasons`), how the run ended, cost against the envelope |
 | `decide` | `run_id`, `accept` with `digest` \| `reject` with `reason` \| `repair` with `note` | the run's status after the decision |
 | `cancel` | `run_id` | the run's status |
 | `release` | `run_id` of a finished task | remove its checkout; `branch_kept` says whether its branch stayed |
@@ -20,6 +20,8 @@ orchestrating agent. One module, one function per verb, plain data back.
 `events` is a poll, not a stream: an orchestrator cannot hold a stream open across tool calls, and
 delivery over `Harness.Events` is at most once. The cursor is the journal's `seq`; the rows are the
 record.
+
+A verdict is one of `met`, `not_met`, `insufficient` (the checks could not decide: unknown never passes), `review`, `attested`, `unreachable`, `retired`; `met` and `attested` pass.
 
 `blocked_on` is a closed set: `review` (a person decides the result), `approval` (a person approves a
 tool call), `limit` (an envelope meter is spent), `model_unavailable` (the run failed because the model
