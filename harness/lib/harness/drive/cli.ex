@@ -1,0 +1,138 @@
+defmodule Harness.Drive.CLI do
+  @moduledoc """
+  The command line over `Harness.Drive`: `run/2` takes the words after `harness` and returns
+  `{exit_code, json}`. `bin/harness` calls it on the running node (an Erlang call, no network
+  service); a front end can call it too.
+
+      harness submit <task.md> --workspace <id> [--agent <key>]
+      harness status <run>
+      harness events <run> [--since <cursor>]
+      harness diff <run>
+      harness verdict <run>
+      harness accept <run> --digest <digest> [--note <text>]
+      harness reject <run> --reason <text>
+      harness repair <run> --note <text>
+      harness cancel <run>
+
+  Every answer is one JSON object. Success exits 0 and carries the verb's data; a refusal or an
+  error exits 1 with `{"error": ...}`; a command line that is not one of these exits 2 with the usage.
+  `submit` takes the task's text from the caller (`opts.task_text`), which reads the file where the
+  caller is, so the runtime need not see the caller's disk.
+  """
+
+  alias Harness.Drive
+
+  @usage """
+  usage: harness <verb> ...
+    submit <task.md> --workspace <id> [--agent <key>]
+    status <run>
+    events <run> [--since <cursor>]
+    diff <run>
+    verdict <run>
+    accept <run> --digest <digest> [--note <text>]
+    reject <run> --reason <text>
+    repair <run> --note <text>
+    cancel <run>
+  """
+
+  @doc "Run `argv`; `opts` may carry `:task_text` (a `submit`'s task file, read by the caller)."
+  @spec run([String.t()], map()) :: {0 | 1 | 2, String.t()}
+  def run(argv, opts \\ %{}) do
+    case dispatch(argv, opts) do
+      {:ok, data} -> {0, encode(data)}
+      {:error, reason} -> {1, encode(%{error: reason(reason)})}
+      :usage -> {2, encode(%{error: "usage", usage: @usage})}
+    end
+  end
+
+  defp dispatch(["submit", _file | rest], opts) do
+    case {Map.get(opts, :task_text), flags(rest)} do
+      {nil, _} -> {:error, "submit needs the task file's text from the caller"}
+      {text, {:ok, flags}} -> submit(text, flags)
+      {_, :error} -> :usage
+    end
+  end
+
+  defp dispatch(["status", run], _opts), do: Drive.status(run)
+
+  defp dispatch(["events", run | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, since} <- since(flags["since"]) do
+      Drive.events(run, since)
+    end
+  end
+
+  defp dispatch(["diff", run], _opts), do: Drive.diff(run)
+  defp dispatch(["verdict", run], _opts), do: Drive.verdict(run)
+  defp dispatch(["cancel", run], _opts), do: Drive.cancel(run)
+
+  defp dispatch(["accept", run | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         do: Drive.decide(run, :accept, digest: flags["digest"], note: flags["note"])
+  end
+
+  defp dispatch(["reject", run | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         do: Drive.decide(run, :reject, reason: flags["reason"])
+  end
+
+  defp dispatch(["repair", run | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         do: Drive.decide(run, :repair, note: flags["note"])
+  end
+
+  defp dispatch(_other, _opts), do: :usage
+
+  defp submit(text, flags) do
+    opts =
+      [workspace: flags["workspace"]] ++
+        if(flags["agent"], do: [agent: flags["agent"]], else: [])
+
+    Drive.submit(text, opts)
+  end
+
+  # `--name value` pairs only. A word that is not one is a usage error.
+  defp flags(words) do
+    words
+    |> Enum.chunk_every(2)
+    |> Enum.reduce_while({:ok, %{}}, fn
+      ["--" <> name, value], {:ok, acc} -> {:cont, {:ok, Map.put(acc, name, value)}}
+      _other, _acc -> {:halt, :error}
+    end)
+  end
+
+  defp flags_or_usage(words) do
+    case flags(words) do
+      {:ok, flags} -> {:ok, flags}
+      :error -> :usage
+    end
+  end
+
+  defp since(nil), do: {:ok, 0}
+
+  defp since(value) do
+    case Integer.parse(value) do
+      {n, ""} when n >= 0 -> {:ok, n}
+      _ -> {:error, "--since must be a non-negative integer"}
+    end
+  end
+
+  defp reason([_ | _] = reasons), do: Enum.join(reasons, "; ")
+  defp reason(reason) when is_binary(reason), do: reason
+  defp reason(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp reason({tag, detail}) when is_atom(tag), do: "#{tag}: #{inspect_detail(detail)}"
+  defp reason(other), do: inspect(other)
+
+  defp inspect_detail(detail) when is_binary(detail), do: detail
+  defp inspect_detail(detail), do: inspect(detail)
+
+  defp encode(data), do: data |> scrub() |> Jason.encode!()
+
+  # A patch can hold bytes that are not text; JSON cannot.
+  defp scrub(data) when is_binary(data), do: String.replace_invalid(data)
+  defp scrub(%DateTime{} = data), do: data
+  defp scrub(%{__struct__: _} = data), do: data
+  defp scrub(data) when is_map(data), do: Map.new(data, fn {k, v} -> {k, scrub(v)} end)
+  defp scrub(data) when is_list(data), do: Enum.map(data, &scrub/1)
+  defp scrub(data), do: data
+end

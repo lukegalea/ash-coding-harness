@@ -49,6 +49,15 @@ change. `model` is optional and must match the model the runtime runs; the runti
 The mission judged is two criteria: the test command exits 0 (the command is part of the criterion, so
 part of the approved lock), and nothing outside `scope` changed.
 
+## The command line
+
+`bin/harness serve` starts the runtime: the harness application with no HTTP surface, as a node named
+`harness_drive@127.0.0.1`, distribution on loopback only, authenticated by a cookie file only the user
+can read (`HARNESS_DRIVE_COOKIE_FILE`, made on first use). `bin/harness <verb> ...` makes one Erlang call
+into it and prints one JSON object: exit 0 with the verb's data, exit 1 with `{"error": ...}`, exit 2 for a
+command line that is not a verb. `submit` reads the task file where the caller is and sends its text. The
+runtime owns the model and its approvals; a caller can change neither.
+
 ## Built in order
 
 1. `Harness.Drive` (this change): the verbs over an existing workspace.
