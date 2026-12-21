@@ -465,6 +465,17 @@ defmodule Harness.ToolCall.Actions do
     end
   end
 
+  # The `test` tool runs the test command the run's task declared, when it did (an Ash-free repository
+  # has no `mix test`). Set here, from the mission, over anything the model sent under that name.
+  defp run_args("test", args, input) do
+    args = Map.delete(args, "__task_test")
+
+    case Harness.Mission.TaskTest.for_run(run_id_of(input)) do
+      nil -> args
+      command -> Map.put(args, "__task_test", command)
+    end
+  end
+
   defp run_args(_tool, args, _input), do: args
 
   # The run a tool call belongs to (in-loop context, or via its invocation).

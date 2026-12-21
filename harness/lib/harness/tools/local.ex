@@ -60,7 +60,18 @@ defmodule Harness.Tools.Local do
   and `tag` (`--only tag`). Returns the parsed report
   (`Harness.Tools.TestReport`): the summary counts and each failure's
   test, location and message, never the raw output tail.
+
+  A driven task's mission may declare its own test command (`Harness.Mission.TaskTest`, passed as
+  `"__task_test"`): that runs instead, at the workspace root, and answers with its exit status and
+  output tail. `target` and `tag` are `mix test` arguments and do not apply to it.
   """
+  def run_tests(workspace_path, %{"__task_test" => command}) when is_binary(command) do
+    case WorkspaceOps.run_command(workspace_path, command) do
+      {:ok, exit, output} -> {:ok, %{exit_status: exit, command: command, tail: output}}
+      {:error, reason} -> {:error, {:run_tests, reason}}
+    end
+  end
+
   def run_tests(workspace_path, args) do
     with {:ok, argv} <- test_argv(args || %{}) do
       case WorkspaceOps.run_tests(workspace_path, argv) do

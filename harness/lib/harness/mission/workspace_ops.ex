@@ -324,6 +324,21 @@ defmodule Harness.Mission.WorkspaceOps do
   @test_grace_s 60
 
   @doc """
+  Run a driven task's own test command (`sh -c`) at the root of `worktree_path`, under the same
+  bound as `run_tests/2`. `{:ok, exit_status, output_tail}`.
+  """
+  def run_command(worktree_path, command) when is_binary(command) do
+    bounded = "timeout -k #{@test_grace_s} #{@test_timeout_s} sh -c #{quote_shell(command)}"
+
+    case run(worktree_path, bounded, 4000) do
+      {:ok, out} -> {:ok, 0, out}
+      {:error, {:timeout, out}} -> {:ok, 124, out}
+      {:error, {:spawn_failed, msg}} -> {:error, {:spawn_failed, msg}}
+      {:error, {code, out}} -> {:ok, code, out}
+    end
+  end
+
+  @doc """
   What bounds a test run: `{seconds, grace}`, the `timeout -k <grace> <seconds>` the run is
   started under. The longest the call can last is the sum
   (`Harness.Execution.InvocationLease` derives the invocation's lease from it).
