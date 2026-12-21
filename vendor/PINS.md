@@ -14,11 +14,12 @@ github.com can bootstrap them.
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 
-2026-12-21: ash_agent `7ecc10c` → `4c07959` — the package gathers the facts a run's reading is made from
+2026-12-21: ash_agent `64a3610` → `4c07959` — the package gathers the facts a run's reading is made from
 (`AshAgent.Run.Readings`), keeps what a done-condition read as a row (`AshAgent.Evidence`) and ships the
 span store as a fragment (`AshAgent.Span`); the harness uses all three (docs/design/2026-12-21-run-readings-and-evidence.md).
-The delta also carries the pure review-packet rules and the four roles as agents declared in code
-(`AshAgent.ReviewPacket`, `AshAgent.Roles`), which the harness does not use yet and which change no table.
+No table of the package changes.
+
+2026-12-21: ash_agent `7ecc10c` → `64a3610` — the package holds the pure rules of a review packet (`AshAgent.ReviewPacket` and its edit set and escalation rules) and the four roles as agents declared in code (`AshAgent.Roles.Agent`). The harness uses the first (docs/design/2026-12-21-review-packet.md); no table changes.
 
 2026-12-21: ash_agent `f5b4dde` → `7ecc10c` — the package ships four fragments for what a run leaves in a
 workspace (`AshAgent.Workspace`, `ToolCall`, `Checkpoint`, `Objection`), which the harness now uses in

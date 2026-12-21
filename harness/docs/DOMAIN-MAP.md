@@ -73,7 +73,7 @@ The one domain of the harness, kept small on purpose: one tenant, one owner. Its
 | `Harness.Execution.Evidence` | — | 0 | 0 |
 | `Harness.Execution.Invocation` | — | 0 | 0 |
 | `Harness.Execution.Mission` | — | 0 | 0 |
-| `Harness.Execution.Run` | — | 0 | 1 |
+| `Harness.Execution.Run` | — | 0 | 2 |
 | `Harness.Execution.Step` | — | 0 | 0 |
 | `Harness.Memory.Record` | — | 0 | 0 |
 | `Harness.Mission.DaemonRegistry` | — | 0 | 0 |
