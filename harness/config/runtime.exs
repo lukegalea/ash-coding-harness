@@ -416,9 +416,9 @@ config :harness,
        )
 
 # The context window the loop works to (`Harness.AgentRuntime.prepare_messages/2`: the fold, the nudge and
-# the window guard). HARNESS_CONTEXT_WINDOW=<tokens> sets it; unset keeps the built-in 262144 (the cloud
-# 27B's). It is one number for every model until the registry carries each model's own. Test ignores the
-# variable; tests set the config.
+# the window guard). HARNESS_CONTEXT_WINDOW=<tokens> overrides it; unset, the active registry model's own
+# window is used (`Harness.AgentRuntime.context_window/0`), else 262144. Test ignores the variable; tests
+# set the config.
 if config_env() != :test do
   case System.get_env("HARNESS_CONTEXT_WINDOW") do
     nil ->

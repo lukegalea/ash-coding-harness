@@ -546,3 +546,18 @@ run fails as `context_window` before the call, not on the provider's 400 after i
 untouched, so the cut holds call to call after the first (one cache break, at the line). Events:
 `[:harness, :loop, :window_guard]` with `action` `:partly_stripped`, `:stripped` or `:failed`.
 
+
+**Window guard, live check (rep 22).** `f10` on the 27B with `HARNESS_CONTEXT_WINDOW=120000`, so the guard
+line sat near 108k input. Every earlier turn's reasoning was sent up to call 140 (139 parts, input 109k);
+between calls 140 and 150 the input crossed the line and the guard cut it to 5 to 7 parts (input 59k),
+and that held through call 180 (input 77k to 87k, never above the line again). The run ended on its own
+(`completed`), so the last-resort `context_window` failure was exercised only by unit tests. The check
+failed, as in every earlier `f10` draw; this says nothing about solve rate. The smaller window also lowers
+the fold and nudge thresholds, so the run shows that the guard cuts and holds, not how a real 262k run
+goes: the one unforced run (rep 21) peaked at 210k, under the line. The cache cost of the single cut is
+unmeasured.
+
+**The window is per model.** `Harness.AgentRuntime.context_window/0` takes `HARNESS_CONTEXT_WINDOW`
+when set, else the active registry model's own window (`Harness.Model.Registry.context/1`, from the
+catalogue), else 262144. The fold, the nudge and the guard all read it, so a 1M-token model is no longer
+cut at the 27B's 236k.

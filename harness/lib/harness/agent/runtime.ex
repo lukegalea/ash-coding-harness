@@ -112,8 +112,7 @@ defmodule Harness.AgentRuntime do
     observe_compaction(messages)
 
     loop_opts = [
-      context_window:
-        Application.get_env(:harness, :loop, [])[:context_window] || @context_window,
+      context_window: context_window(),
       guards: guard_options()
     ]
 
@@ -122,6 +121,16 @@ defmodule Harness.AgentRuntime do
     |> guard_window(loop_opts[:context_window])
     |> add_edit_policy_note(messages, run)
     |> add_observation_note(run)
+  end
+
+  @doc """
+  The window the loop works to: `config :harness, :loop, context_window` (`HARNESS_CONTEXT_WINDOW`) when
+  set, else the active registry model's own window (`Harness.Model.Registry.context/1`), else 262144.
+  """
+  @spec context_window() :: pos_integer()
+  def context_window do
+    Application.get_env(:harness, :loop, [])[:context_window] ||
+      Harness.Model.Registry.context(Harness.Model.Registry.active()) || @context_window
   end
 
   # `config :harness, :reasoning_replay` (`HARNESS_REASONING_REPLAY=drop`), default unset: the package
