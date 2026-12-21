@@ -1,0 +1,56 @@
+# Driving the harness from outside
+
+The harness ran only as a bench: a script started a BEAM, ran one ticket and stopped. `Harness.Drive`
+is the interface for hand-a-task, follow-it, decide-on-it, from a command line, a front end or an
+orchestrating agent. One module, one function per verb, plain data back.
+
+## Verbs
+
+| Verb | Input | Returns |
+|---|---|---|
+| `submit` | a task file (below), a ready workspace | `run_id`, `mission_id`, `workspace_id`; or the list of reasons it was refused |
+| `status` | `run_id` | `status`, `blocked_on`, `reading`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
+| `events` | `run_id`, `since` (a cursor) | the run's tool calls after the cursor, oldest first, and the next `cursor` |
+| `diff` | `run_id` | `files`, `patch`, `digest`, `outside_scope` |
+| `verdict` | `run_id` | per-criterion verdict, how the run ended, cost against the envelope |
+| `decide` | `run_id`, `accept` with `digest` \| `reject` with `reason` \| `repair` with `note` | the run's status after the decision |
+| `cancel` | `run_id` | the run's status |
+
+`events` is a poll, not a stream: an orchestrator cannot hold a stream open across tool calls, and
+delivery over `Harness.Events` is at most once. The cursor is the journal's `seq`; the rows are the
+record.
+
+`blocked_on` is a closed set: `review` (a person decides the result), `approval` (a person approves a
+tool call), `limit` (an envelope meter is spent), `model_unavailable` (the run failed because the model
+could not be reached), `deadline` (its time ran out), `none`. A caller maps each to one action.
+
+`decide(:accept)` is bound to the digest `diff` returned. If the worktree moved since, it is refused
+with the new digest, so a diff nobody read is never accepted. Accepting completes the run and leaves
+its worktree as it is; it applies the change to nothing.
+
+## The task file
+
+```
+---
+title: Count a note's replies
+test: mix test test/notes
+scope:
+  - lib/**
+  - test/**
+---
+Add a `reply_count` calculation to `Note`, counting its replies.
+```
+
+A task that changes files needs a `test` command and a `scope`; without them "done" would be the
+agent's own word, so it is refused. A question is `read_only: true`: it takes neither, and no file may
+change. `model` is optional and must match the model the runtime runs; the runtime picks the model
+(`HARNESS_MODEL_KEY`, a cloud model only with its approval variable, checked when it boots).
+
+The mission judged is two criteria: the test command exits 0 (the command is part of the criterion, so
+part of the approved lock), and nothing outside `scope` changed.
+
+## Built in order
+
+1. `Harness.Drive` (this change): the verbs over an existing workspace.
+2. A runtime that stays up, and a command line over it.
+3. A workspace off any repository, so a task can name `--repo`.

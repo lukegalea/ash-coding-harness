@@ -157,6 +157,19 @@ defmodule Harness.Mission.Catalogue do
     Enum.filter(specs, &(MapSet.member?(named, &1["id"]) or MapSet.member?(kinds, &1["kind"])))
   end
 
+  @doc """
+  The check specs an ad-hoc mission's criteria carry: an observation with a `command` names the
+  check it reads (`check`) and the command that makes it, so the command is part of the approved,
+  locked criterion (`Harness.Drive.Task`). Run as `command` checks (`Harness.Mission.Checks`).
+  """
+  @spec checks_from_criteria([map()]) :: [map()]
+  def checks_from_criteria(criteria) do
+    for c <- criteria,
+        o <- List.wrap(Criterion.normalize(c)["observe"]),
+        is_binary(o["command"]) and is_binary(o["check"]),
+        do: %{"id" => o["check"], "kind" => "command", "command" => o["command"]}
+  end
+
   @self_check_clauses [
     check_each: "Before you finish, check your work against each acceptance criterion below.",
     keep_working_or_finish:
