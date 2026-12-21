@@ -13,6 +13,7 @@ defmodule Harness.Checkpoint do
     domain: Harness.Domain,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
+    notifiers: [Harness.Events.Notifier],
     fragments: [AshAgent.Checkpoint]
 
   postgres do

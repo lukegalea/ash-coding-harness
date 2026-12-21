@@ -59,6 +59,8 @@ defmodule Harness.MixProject do
       {:ex_ast, "~> 0.16"},
       {:jsv, "~> 0.28"},
       {:telemetry, "~> 1.1"},
+      # Run events (`Harness.Events`) are published on a PubSub. Already in the lock, under phoenix.
+      {:phoenix_pubsub, "~> 2.1"},
       # ash_judgments imports Telemetry.Metrics and declares
       # telemetry_metrics as an *optional* dep ("hosts without it" build
       # fine only if they never compile ash_judgments — the vendor chains

@@ -28,6 +28,8 @@ defmodule Harness.Application do
     # repo handle.
     children = [
       Harness.Repo,
+      # The bus run events are published on (`Harness.Events`).
+      {Phoenix.PubSub, name: Harness.PubSub},
       # The telemetry spine: the batching span writer
       # starts right after the Repo, before anything that emits; the
       # handlers are attached below once the tree is up.

@@ -1,0 +1,124 @@
+defmodule Harness.Events.Notifier do
+  @moduledoc """
+  Publishes a run's boundaries (`Harness.Events`) after the write that made them has committed.
+
+  Ash holds an action's notifications until the outermost transaction has committed, so nothing is
+  published for a write that rolled back. What is published, and what is not:
+
+    * a run's **status change** (`:run`), and its first row;
+    * a **recorded step** (`:step`), once per turn, with the counts;
+    * a **journaled call** (`:tool_call`), objection (`:objection`), checkpoint (`:checkpoint`) and
+      a workspace's status change (`:workspace`).
+
+  Claims, lease renewals, model calls and tokens are not: that is the hot loop, and a reader needs
+  the boundaries.
+  """
+  use Ash.Notifier
+
+  alias Harness.Events
+  alias Harness.Events.Event
+
+  # Only a run's previous status is wanted. Asking for the original data makes an update
+  # non-atomic, which the fragments' own update actions are not declared to be.
+  @impl true
+  def requires_original_data?(Harness.Execution.Run, _action), do: true
+  def requires_original_data?(_resource, _action), do: false
+
+  @impl true
+  def notify(%Ash.Notifier.Notification{} = notification) do
+    notification |> events() |> Enum.each(&Events.broadcast/1)
+  end
+
+  # A recorded step is a `:step`, and a `:run` too when it moved the run (the last turn of a run
+  # ends it in the same write).
+  defp events(%{resource: Harness.Execution.Run, action: %{name: :record_step}} = notification) do
+    Enum.reject([step_event(notification), event(notification)], &is_nil/1)
+  end
+
+  defp events(notification), do: Enum.reject([event(notification)], &is_nil/1)
+
+  # --- what each resource says -------------------------------------------------------------
+
+  defp step_event(%{data: run}) do
+    %Event{
+      kind: :step,
+      id: run.id,
+      run_id: run.id,
+      mission_id: run.mission_id,
+      data: %{
+        step_seq: run.step_seq,
+        step_count: run.step_count,
+        tool_call_count: run.tool_call_count
+      }
+    }
+  end
+
+  defp event(%{resource: Harness.Execution.Run, action: %{type: type}, data: run, changeset: cs}) do
+    previous = if type == :update, do: cs.data.status
+
+    if type == :create or run.status != previous do
+      %Event{
+        kind: :run,
+        id: run.id,
+        run_id: run.id,
+        mission_id: run.mission_id,
+        data: %{status: run.status, previous: previous, step_count: run.step_count}
+      }
+    end
+  end
+
+  defp event(%{resource: Harness.ToolCall, action: %{name: :record}, data: call}) do
+    %Event{
+      kind: :tool_call,
+      id: call.id,
+      run_id: call.run_id,
+      workspace_id: call.workspace_id,
+      data: %{
+        seq: call.seq,
+        tool: call.tool,
+        status: call.status,
+        exit_code: call.exit_code,
+        duration_ms: call.duration_ms,
+        paths: call.paths
+      }
+    }
+  end
+
+  defp event(%{resource: Harness.Objection, data: objection}) do
+    %Event{
+      kind: :objection,
+      id: objection.id,
+      run_id: objection.run_id,
+      data: %{
+        gate: objection.gate,
+        severity: objection.severity,
+        status: objection.status,
+        path: objection.path,
+        tool_call_id: objection.tool_call_id
+      }
+    }
+  end
+
+  defp event(%{resource: Harness.Checkpoint, data: checkpoint}) do
+    %Event{
+      kind: :checkpoint,
+      id: checkpoint.id,
+      run_id: checkpoint.run_id,
+      workspace_id: checkpoint.workspace_id,
+      data: %{seq: checkpoint.seq, kind: checkpoint.kind}
+    }
+  end
+
+  # Every write of a workspace row is a step of its lifecycle.
+  defp event(%{resource: Harness.Mission.Workspace, data: workspace}) do
+    %Event{
+      kind: :workspace,
+      id: workspace.id,
+      run_id: workspace.run_id,
+      workspace_id: workspace.id,
+      data: %{status: workspace.status, path: workspace.path}
+    }
+  end
+
+  defp event(_other), do: nil
+end

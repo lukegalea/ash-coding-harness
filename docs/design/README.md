@@ -27,3 +27,4 @@ Designs that have a built mechanism, with the evidence that decided it.
 | [infrastructure-fixes](infrastructure-fixes.md) | stalled model streams, a tamper check that read a vendor `.gitignore` as hiding, invisible `setup_all` failures | fixed; measurements in the doc |
 | [bench-v3-and-instruments](bench-v3-and-instruments.md) | one draw on eleven tickets is one ticket per effect | built: 25 tickets, repeat-draw pooling, a weak-model tier, call-level instruments |
 | [2026-12-21-execution-fragments](2026-12-21-execution-fragments.md) | the harness keeps its own workspace and tool-call shapes, computes checkpoints and drops objections | built: the four `ash_agent` execution fragments, a migration with the data move |
+| [2026-12-21-run-events](2026-12-21-run-events.md) | nothing publishes what a run does; readers poll the tables | built: `phoenix_pubsub`, a notifier, topics per run, mission, workspace and all runs |
