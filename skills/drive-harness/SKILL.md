@@ -1,6 +1,6 @@
 ---
 name: drive-harness
-description: Use when asked to get coding work done by the Ash coding harness instead of editing files yourself. You act as the orchestrator. The harness is the worker. You write a task file, submit it, poll it, review the diff and verdict, then approve or reject. Triggers: "have the harness do this", "run this through the harness", "use the harness to ...", reviewing or approving a harness run.
+description: Use when asked to get coding work done by the Ash coding harness instead of editing files yourself. You act as the orchestrator. The harness is the worker. You write a task file, submit it, poll it, review the diff and verdict, then accept, reject or ask for a repair. Triggers: "have the harness do this", "run this through the harness", "use the harness to ...", reviewing or accepting a harness run.
 ---
 
 # Driving the Ash coding harness
@@ -9,58 +9,62 @@ You are the **orchestrator**. The harness is the **worker**: it runs a governed 
 git worktree, checks the result with its own tests, and records every step. Your job is to state the
 task precisely, watch it, and judge the outcome. Do not do the work yourself.
 
+The commands below are `bin/harness <verb>` against a runtime the owner started with
+`bin/harness serve`. Every verb prints one JSON object. It exits 0 with data, 1 with
+`{"error": ...}`, and 2 for a command line that is not a verb.
+
 ## Hard rules
 
 1. **Never edit files in the harness workspace yourself**, not even to fix a typo in a run's output.
-   If the diff is wrong, `reject` it with a reason and submit a corrected task.
-2. **Never route around a refused action.** A refusal (a tool denied, a path outside the scope, a
-   guard stopping the run) is the harness doing its job. Report it. Do not retry the same call with
-   a different tool, and do not widen the scope to make it pass unless the owner asks you to.
-3. **Never set or change environment** for the runtime. Cloud models run only when the owner has
-   set `HARNESS_CLOUD_APPROVED=<provider>` and `HARNESS_MODEL_KEY=<registry key>` in the runtime's
-   environment. If a task needs a cloud model and the runtime refuses, tell the owner. Do not try to
-   set those yourself.
-4. **Approval is a human act.** An ad-hoc run ends in `review`. Hand it to the person with your
-   summary. Call `approve` yourself only when the owner has said, in this conversation, that you may.
-5. **Approve only what you read.** `approve` takes the digest that `diff` and `verdict` returned.
-   If the diff changed since you read it, the approval is refused. Read it again.
+   If the diff is wrong, `reject` it with a reason and submit a corrected task, or `repair` it.
+2. **Never route around a refused action.** A refusal (a tool denied, a path outside the scope, an
+   envelope limit stopping the run) is the harness doing its job. Report it. Do not retry the same
+   call with a different tool, and do not widen the scope to make it pass unless the owner asks you to.
+3. **Never set or change environment** for the runtime. The runtime owns the model and its approvals.
+   A cloud model runs only when the owner started the runtime with `HARNESS_CLOUD_APPROVED=<provider>`
+   and `HARNESS_MODEL_KEY=<registry key>`. A task cannot choose a different model: a `model:` that
+   differs from the runtime's is refused. If you need another model, tell the owner.
+4. **Accepting is a person's act over a diff.** Nothing is committed until `accept`. That holds for a
+   run that finished with every check met and for a run that waits in `review`. Hand the diff, the
+   verdict and your summary to the person. Call `accept` yourself only when the owner has said, in
+   this conversation, that you may.
+5. **Accept only what you read.** `accept` takes the digest that `diff` returned. If the worktree
+   changed since you read it, the accept is refused and returns the new digest. Read the diff again.
 
 ## The task file
 
-One markdown file per task. The harness refuses a task without a test command or a path scope
-(except a read-only task, below).
+One markdown file per task: a front matter between two `---` lines, then the goal as plain prose.
+Unknown front matter keys are refused. A task that changes files needs a `test` command and a
+`scope`; without them "done" would be the agent's own word, so it is refused. A question is
+`read_only: true` and takes neither: its one criterion is that no file changed, and the reply is
+in `verdict`'s `answer`.
 
 ```markdown
-# <short title>
-
-goal:
-  <what must be true when the run is finished, in plain sentences. Name the module or file.
-   State edge cases and constraints. Say what NOT to touch.>
-
+---
+title: <short title>
 test: <the command that proves it, e.g. mix test test/foo/bar_test.exs>
-
 scope:
-  - <path the run may write, e.g. lib/foo/bar.ex>
-  - <a directory is allowed, e.g. test/foo/>
-
-model: <optional registry key; omit to use the runtime's default>
+  - <a path glob the run may write, e.g. lib/foo/bar.ex>
+  - <a directory needs a glob, e.g. test/foo/**>
+model: <optional; must match the model the runtime runs>
+---
+<what must be true when the run is finished, in plain sentences. Name the module or file.
+State edge cases and constraints. Say what NOT to touch.>
 ```
+
+The mission judged has two criteria: the test command exits 0, and nothing outside `scope` changed.
 
 Writing a good task:
 
 - **Say how success is measured.** The harness judges by running `test`. If the test does not
   exist yet, say the run must write it, and include the test file in `scope`.
-- **Keep the scope tight.** Every path you list is writable. A run that writes outside it is
-  stopped. Too tight is cheap (you resubmit). Too wide lets a mistake spread.
+- **Keep the scope tight.** Every path you list is writable. A change outside it fails the scope
+  criterion and shows in `diff` as `outside_scope`. Too tight is cheap (you resubmit or repair).
+  Too wide lets a mistake spread.
 - **One task, one outcome.** Split unrelated changes into separate tasks. Short, concrete goals
   resolve more often than long, broad ones.
 - **Do not paste your plan as steps.** Say what is wanted and what must hold, then let the worker
   choose the edits. Prescribed steps tend to leave out a requirement the check covers.
-
-### Read-only questions
-
-For "where does X happen" style work, set `read_only: true` and omit `test` and `scope`. The run
-may not change any file, and the answer is judged against what the code actually declares.
 
 ## Task shapes that work
 
@@ -69,111 +73,135 @@ These examples are illustrative. Adapt names and paths to the repository.
 **Add a feature with tests**
 
 ```markdown
-# Pin notes, at most three per run
-
-goal:
-  Add a boolean attribute `pinned` (default false, never nil) to `Notes.Note`, with update
-  actions `:pin` and `:unpin`. A run may have at most three pinned notes: pinning a fourth
-  fails with an Ash invalid error whose message mentions the limit. Pinning an already-pinned
-  note is allowed and does not count twice. Keep the owners-only policy. Add tests and the
-  migration. Do not commit.
-
+---
+title: Pin notes, at most three per owner
 test: mix test test/notes/note_test.exs
 scope:
   - lib/notes/note.ex
-  - priv/repo/migrations/
-  - test/notes/
+  - priv/repo/migrations/**
+  - test/notes/**
+---
+Add a boolean attribute `pinned` (default false, never nil) to `Notes.Note`, with update
+actions `:pin` and `:unpin`. An owner may have at most three pinned notes: pinning a fourth
+fails with an Ash invalid error whose message mentions the limit. Pinning an already-pinned
+note is allowed and does not count twice. Keep the owners-only policy. Add tests and the
+migration.
 ```
 
 **Fix one named failing test**
 
 ```markdown
-# Fix the whitespace test in note creation
-
-goal:
-  `test "trims title whitespace"` in test/notes/note_test.exs fails. Make it pass by fixing the
-  behaviour in the module under test. Do not edit the test or any other test.
-
+---
+title: Fix the whitespace test in note creation
 test: mix test test/notes/note_test.exs
 scope:
   - lib/notes/note.ex
+---
+`test "trims title whitespace"` in test/notes/note_test.exs fails. Make it pass by fixing the
+behaviour in the module under test. Do not edit the test or any other test.
 ```
 
 **Rename across a directory**
 
 ```markdown
-# Rename `fetch_all/1` to `list_all/1`
-
-goal:
-  Rename `Reports.fetch_all/1` to `Reports.list_all/1` and update every caller and test. No
-  behaviour change. Leave a deprecation shim only if a caller outside lib/ and test/ uses it.
-
+---
+title: Rename fetch_all/1 to list_all/1
 test: mix test
 scope:
-  - lib/
-  - test/
+  - lib/**
+  - test/**
+---
+Rename `Reports.fetch_all/1` to `Reports.list_all/1` and update every caller and test. No
+behaviour change.
 ```
 
 **Read-only question**
 
 ```markdown
-# Where is the retry limit applied?
-
+---
+title: Where is the retry limit applied?
 read_only: true
-goal:
-  Find where the retry limit for outbound requests is applied and name the module and function.
-  Quote the line that reads the configured limit.
+---
+Find where the retry limit for outbound requests is applied and name the module and function.
+Quote the line that reads the configured limit.
 ```
+
+Read the reply in `harness verdict <run>` (`answer`); the check only proves no file changed, so
+verify the claim in the code before you pass it on.
+
+## The verbs
+
+| Verb | What it does |
+|---|---|
+| `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>)` | prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused |
+| `harness status <run>` | `status`, `blocked_on`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
+| `harness events <run> --since <cursor>` | the run's tool calls after the cursor, oldest first, and the next `cursor` |
+| `harness diff <run>` | `files`, `patch`, `digest`, `outside_scope` |
+| `harness verdict <run>` | the run's verdict, each criterion, the run's final `answer`, how it ended, cost against the limits |
+| `harness accept <run> --digest <digest> [--note ..]` | accept the diff you read; commits it to the task's branch `harness/<key>` |
+| `harness reject <run> --reason ..` | reject it, with the reason |
+| `harness repair <run> --note ..` | queue the run again with your note as a repair turn |
+| `harness cancel <run>` | stop the run |
+| `harness release <run>` | remove a finished task's checkout; the branch stays if it holds an accepted commit |
+
+`--repo` gives the task its own worktree and branch, so two tasks never share files. Their branches can
+still conflict when the owner merges them: give tasks that touch the same code disjoint scopes.
 
 ## The loop
 
 ```
-submit  ->  poll with backoff  ->  diff + verdict  ->  approve | reject --reason  ->  (resubmit)
+submit  ->  poll with backoff  ->  diff + verdict  ->  accept | reject --reason | repair --note
 ```
 
-1. `harness submit task.md [--repo <path>] [--model <key>]` prints `{run_id, mission_id}`. Keep the
-   `run_id`.
+1. `harness submit task.md --repo <path>`. Keep the `run_id`.
 2. **Poll, do not busy-wait.** Runs take minutes to hours and the time is dominated by the model.
-   Call `harness status <run_id>` with a growing delay: 30 s, 60 s, 2 min, 5 min, then every
-   5 minutes. Use `harness events <run_id> --since <cursor>` to see what happened between polls;
-   it returns a next cursor.
-3. Read `blocked_on` in `status` and branch:
+   Call `harness status <run>` with a growing delay: 30 s, 60 s, 2 min, 5 min, then every 5
+   minutes. Use `harness events <run> --since <cursor>` to see what happened between polls.
+3. Read `status` and `blocked_on` and branch:
 
    | `blocked_on` | What to do |
    |---|---|
-   | `none` | keep polling |
-   | `review` | the run finished: read the diff and verdict (next section) |
-   | `approval` | the run needs a person to approve something: tell the owner, stop polling |
+   | `none` and the status is not terminal | keep polling |
+   | `none` and the status is `completed` | the run finished and its checks came out met: read the diff and verdict |
+   | `review` | the checks could not decide (`insufficient`): a person decides. Read the diff and verdict |
+   | `approval` | the run needs a person to approve a tool call: tell the owner, stop polling |
+   | `limit` | an envelope meter is spent: tell the owner; a person extends it. Do not resubmit in a loop |
    | `model_unavailable` | the model server is down: tell the owner, do not resubmit in a loop |
-   | `deadline` | the run exceeded its time: read what it did, decide whether to resubmit smaller |
+   | `deadline` | the run ran out of time: read what it did, decide whether to resubmit smaller |
 
-4. When the status is a terminal one (`completed`, `failed`, `cancelled`), read `verdict` even if
-   it failed. A failed run still tells you which criterion it missed.
-5. `harness cancel <run_id>` only when the run is clearly off track (the events show it looping
-   or editing the wrong area) or the owner asks. Say why.
+4. When the status is terminal (`completed`, `failed`, `cancelled`), read `verdict` even if it
+   failed. A failed run still tells you which criterion it missed.
+5. `harness cancel <run>` only when the run is clearly off track (the events show it looping or
+   editing the wrong area) or the owner asks. Say why.
 
 ## Reviewing a run
 
 Read, in this order:
 
-1. **`verdict`: per-criterion results.** Each criterion is `met`, `unmet` or `unknown`.
-   `unknown` is not a pass; treat it like `unmet` until you understand it.
-2. **The suite result.** Check the command that ran is the one you asked for, the exit code, the
-   failing test names, and the tail of the output. A green run that ran zero tests is not green.
-3. **The footprint.** Files changed, any outside the scope (there should be none), and whether
-   test files are among them when you asked for tests.
-4. **The diff itself.** Read it. Look for edits that satisfy the check without doing the work: a
-   weakened assertion, a skipped test, a hard-coded value, a deleted guard.
-5. **How the run ended.** `completed` is not the same as `guard_kill` or `stalled`. If a guard
-   stopped the run, say so in your summary, with the guard counts from the verdict.
-6. **Cost.** Tokens, steps and wall time against the envelope. Report them. A run that hit its
-   limit and still passed is fragile.
+1. **`verdict`: the criteria.** Each is `met`, `not_met`, `insufficient`, `review`, `attested`,
+   `unreachable` or `retired`. `met` and `attested` pass. `insufficient` means the checks could not
+   decide: unknown never passes, so treat it like `not_met` until you understand it. Read each
+   criterion's `reasons`.
+2. **The test criterion.** The test command is part of the criterion (`AC-check`). Check it is the
+   command you asked for and read its `reasons`. A green run that ran zero tests is not green.
+3. **The footprint.** `diff` lists `files` and `outside_scope`. There should be nothing outside the
+   scope, and test files should be among the files when you asked for tests (`AC-scope`).
+4. **The diff itself.** Read the `patch`. Look for edits that satisfy the check without doing the
+   work: a weakened assertion, a skipped test, a hard-coded value, a deleted guard.
+5. **How the run ended.** `verdict` reports `ended` (`status`, `error_code`, `repairs`). `completed`
+   is not the same as a run that was stopped or that failed. Say how it ended in your summary.
+6. **Cost.** `verdict` reports tool calls and tokens against their limits. Report them. A run that
+   hit a limit and still passed is fragile.
 
-Then:
+Then decide:
 
-- **Accept.** `harness approve <run_id> --digest <digest>`, only if the owner has allowed you to.
+- **Accept.** `harness accept <run> --digest <digest>`, only if the owner has allowed you to.
   Otherwise give the owner your summary and the digest and stop.
-- **Reject.** `harness reject <run_id> --reason "<what is wrong and what the next task must say>"`.
+- **Repair.** `harness repair <run> --note "<what is wrong, concretely>"` when the run is close:
+  one criterion missed or one file is wrong. The run continues in the same worktree with your note
+  as its next turn. Repair applies only to a run waiting in `review`; a run that completed with the
+  checks met is accepted or rejected. Do not repair a run you would not accept in principle; reject it.
+- **Reject.** `harness reject <run> --reason "<what is wrong and what the next task must say>"`.
   Be specific: the reason is the input to your next, corrected task.
 
 ## What you report to the person
@@ -182,20 +210,19 @@ Keep it short and factual:
 
 - the task you submitted and the model it ran on;
 - how it ended and how long it took;
-- the verdict per criterion and the suite result (command, passed, failed);
+- the verdict per criterion and the test result (command, passed, failed);
 - the files changed, and anything unusual in the diff;
-- any refusal or guard event, quoted;
-- what you did (approved, rejected, left in review) and why.
+- any refusal or limit event, quoted;
+- what you did (accepted, rejected, repaired, left for review) and why.
 
-Do not describe a run as successful because it finished. Describe it as successful when the suite
-you asked for passed, the footprint is inside the scope, and you read the diff.
+Do not describe a run as successful because it finished. Describe it as successful when the criteria
+you asked for are met, the footprint is inside the scope, and you read the diff.
 
 ## Failure handling
 
-- **Every verb prints JSON and exits non-zero on failure**, with an error code. Report the code
-  and message verbatim. Do not guess at causes.
-- **A task refused at submit** (no test command, no scope) is a task-file problem. Fix the file.
+- **Every verb prints JSON and exits non-zero on failure**, with an error. Report it verbatim. Do not
+  guess at causes.
+- **A task refused at submit** (no test command, no scope, an unknown key, a model other than the
+  runtime's) is a task-file problem. Fix the file.
 - **A run that ends `failed` twice on the same task** is a signal to stop and report, not to loop.
-  Change the task (tighter goal, different scope, a model the owner approves) or hand it back.
-- **Never run two runs against the same files at once.** Wait for the first to finish, or give
-  them disjoint scopes.
+  Change the task (tighter goal, different scope) or hand it back to the owner.
