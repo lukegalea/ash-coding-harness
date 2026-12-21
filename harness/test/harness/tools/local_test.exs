@@ -28,9 +28,11 @@ defmodule Harness.Tools.LocalTest do
   end
 
   describe "run_tests/2 with a task's own command" do
-    @describetag :tmp_dir
+    setup do
+      %{dir: Harness.TestTmp.setup_dir("local-task-test")}
+    end
 
-    test "runs it at the workspace root and reports its exit status and tail", %{tmp_dir: dir} do
+    test "runs it at the workspace root and reports its exit status and tail", %{dir: dir} do
       File.write!(Path.join(dir, "ok.txt"), "hello\n")
 
       assert {:ok, %{exit_status: 0, command: "grep -q hello ok.txt", tail: ""}} =
