@@ -33,16 +33,27 @@ mix run priv/first_run.exs    # the first governed Local loop
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HARNESS_LOCAL_URL` | `http://localhost:8080/v1` | Local OpenAI-compatible serve, auth-none |
+| `HARNESS_LOCAL_URL` | `http://localhost:8000/v1` | Local OpenAI-compatible serve, auth-none |
 | `HARNESS_AGENT_MODEL` | `local-coder/qwen3.8-27b` | the model id served there (`HARNESS_MODEL` is only the bench's record label) |
-| `HARNESS_API_KEY` | `local` | dummy key; the serve is auth-none |
+| `HARNESS_API_KEY` | `local` | dummy key; the serve is auth-none. A registry-selected run's key comes only from the variable its entry names (`api_key_env`, e.g. `OPENROUTER_API_KEY`); the bare `HARNESS_LLM_PROVIDER=openrouter` path reads `HARNESS_API_KEY`, then `OPENROUTER_API_KEY` |
+| `HARNESS_MODEL_KEY` | unset | names an entry in `config/models.exs`; its settings replace the variables above. A cloud entry (or `HARNESS_LLM_PROVIDER=openrouter`) is refused without `HARNESS_CLOUD_APPROVED=<provider>` |
 | `HARNESS_DIGEST_KEY` | `harness-dev-digest-key` | HMAC key for invocation argument digests; derive a real one for any deployment |
-| `PGPORT` / `PGDATABASE` / `DB_USER` | `5432` / `harness_dev` / `postgres` | devenv Postgres (trust auth) |
+| `PGPORT` / `PGDATABASE` / `DB_USER` / `HARNESS_DB_HOST` | `5432` / `harness_dev` / `postgres` / `127.0.0.1` | devenv Postgres (trust auth) |
 
-The inline model spec in `config/runtime.exs` (id + provider + base_url +
-api_key) bypasses the LLMDB catalog, which does not know the local serve.
-`Harness.AgentRuntime` refuses versions whose `model_profile` is not
-`"default"`, so a run can never silently call a different endpoint.
+The loop's guards and deadlines are environment-tunable too:
+`HARNESS_CONTEXT_WINDOW` (unset: the active registry model's own window, else
+262144), `HARNESS_WINDOW_GUARD=off`, `HARNESS_REASONING_REPLAY=drop` or
+`keep:N`, `HARNESS_TTFB_MS` (first-token deadline per attempt, ten minutes by
+default), `HARNESS_STREAM_STALL_MS`, `HARNESS_STEP_LEASE_MS`,
+`HARNESS_RERUN_GUARD=progress`, `HARNESS_MAX_TOKENS` — defaults in
+`config/runtime.exs`.
+
+The model registry in `config/models.exs` names the models a run can be
+pointed at by key (`Harness.Model.Select` resolves it). Entries hold no
+secret — each names the environment variable that carries its credential.
+The local serve is overlaid onto the `llm_db` catalogue, which does not know
+it upstream. `Harness.AgentRuntime` refuses versions whose `model_profile`
+is not `"default"`, so a run can never silently call a different endpoint.
 
 ## Acceptance
 
