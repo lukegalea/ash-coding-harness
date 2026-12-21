@@ -63,6 +63,10 @@ Writing a good task:
 - **Keep the scope tight.** Every path you list is writable. A change outside it fails the scope
   criterion and shows in `diff` as `outside_scope`. Too tight is cheap (you resubmit or repair).
   Too wide lets a mistake spread.
+- **Ignore test byproducts in the repository.** Running the tests may write files (`__pycache__`,
+  build output). Unless the repository's `.gitignore` covers them, they count as changes outside the
+  scope and fail the scope criterion, and the run cannot remove files it may not write. Check the
+  `.gitignore` before you submit.
 - **One task, one outcome.** Split unrelated changes into separate tasks. Short, concrete goals
   resolve more often than long, broad ones.
 - **Do not paste your plan as steps.** Say what is wanted and what must hold, then let the worker
