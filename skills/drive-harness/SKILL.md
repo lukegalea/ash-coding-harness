@@ -37,7 +37,8 @@ One markdown file per task: a front matter between two `---` lines, then the goa
 Unknown front matter keys are refused. A task that changes files needs a `test` command and a
 `scope`; without them "done" would be the agent's own word, so it is refused. A question is
 `read_only: true` and takes neither: its one criterion is that no file changed, and the reply is
-in `verdict`'s `answer`.
+in `verdict`'s `answer`. The keys are `title`, `test`, `scope` (a list), `read_only` and `model`;
+the goal is the text after the front matter, not a key.
 
 ```markdown
 ---
@@ -45,14 +46,15 @@ title: <short title>
 test: <the command that proves it, e.g. mix test test/foo/bar_test.exs>
 scope:
   - <a path glob the run may write, e.g. lib/foo/bar.ex>
-  - <a directory needs a glob, e.g. test/foo/**>
-model: <optional; must match the model the runtime runs>
+  - <a directory needs a glob, e.g. test/foo/**; a bare `test/foo` matches nothing under it>
 ---
 <what must be true when the run is finished, in plain sentences. Name the module or file.
 State edge cases and constraints. Say what NOT to touch.>
 ```
 
-The mission judged has two criteria: the test command exits 0, and nothing outside `scope` changed.
+The mission judged has two criteria: the test command exits 0 (`AC-check`), and nothing outside
+`scope` changed (`AC-scope`). A scope path is relative and stays inside the repository. `model:` is
+optional and only accepted when it names the model the runtime runs; leave it out.
 
 Writing a good task:
 
@@ -133,11 +135,11 @@ verify the claim in the code before you pass it on.
 
 | Verb | What it does |
 |---|---|
-| `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>)` | prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused |
-| `harness status <run>` | `status`, `blocked_on`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
-| `harness events <run> --since <cursor>` | the run's tool calls after the cursor, oldest first, and the next `cursor` |
+| `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>) [--agent <key>]` | prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused |
+| `harness status <run>` | `status` (`queued`, `waiting`, `completed`, `failed`, `cancelled`), `blocked_on`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
+| `harness events <run> [--since <cursor>]` | the run's tool calls (`seq`, `tool`, `status`, `exit_code`, `at`) after the cursor, oldest first, and the next `cursor` |
 | `harness diff <run>` | `files`, `patch`, `digest`, `outside_scope` |
-| `harness verdict <run>` | the run's verdict, each criterion, the run's final `answer`, how it ended, cost against the limits |
+| `harness verdict <run>` | `verdict`, each criterion (`id`, `verdict`, `stage`, `reasons`), `decision`, the run's final `answer`, `ended` (`status`, `error_code`, `repairs`), `cost` (`tool_calls`, `tokens` against their `_limit`) |
 | `harness accept <run> --digest <digest> [--note ..]` | accept the diff you read; commits it to the task's branch `harness/<key>` |
 | `harness reject <run> --reason ..` | reject it, with the reason |
 | `harness repair <run> --note ..` | queue the run again with your note as a repair turn |
@@ -166,8 +168,11 @@ submit  ->  poll with backoff  ->  diff + verdict  ->  accept | reject --reason 
    | `review` | the checks could not decide (`insufficient`): a person decides. Read the diff and verdict |
    | `approval` | the run needs a person to approve a tool call: tell the owner, stop polling |
    | `limit` | an envelope meter is spent: tell the owner; a person extends it. Do not resubmit in a loop |
-   | `model_unavailable` | the model server is down: tell the owner, do not resubmit in a loop |
-   | `deadline` | the run ran out of time: read what it did, decide whether to resubmit smaller |
+   | `model_unavailable` | the run failed because the model server could not be reached: tell the owner, do not resubmit in a loop |
+   | `deadline` | the run failed for running out of time: read what it did, decide whether to resubmit smaller |
+
+   Any other failure, including a guard stopping the run, reads `blocked_on: none` with status
+   `failed` and an `error_code`. Quote the `error_code` from `status` or `verdict`; do not interpret it.
 
 4. When the status is terminal (`completed`, `failed`, `cancelled`), read `verdict` even if it
    failed. A failed run still tells you which criterion it missed.
@@ -182,8 +187,9 @@ Read, in this order:
    `unreachable` or `retired`. `met` and `attested` pass. `insufficient` means the checks could not
    decide: unknown never passes, so treat it like `not_met` until you understand it. Read each
    criterion's `reasons`.
-2. **The test criterion.** The test command is part of the criterion (`AC-check`). Check it is the
-   command you asked for and read its `reasons`. A green run that ran zero tests is not green.
+2. **The test criterion.** `AC-check` is met when the test command exits 0, nothing more: the
+   harness does not count tests, so a command that ran zero tests is also met. Read the criterion's
+   `reasons`, and confirm in the diff that the test you asked for exists and is the one the command runs.
 3. **The footprint.** `diff` lists `files` and `outside_scope`. There should be nothing outside the
    scope, and test files should be among the files when you asked for tests (`AC-scope`).
 4. **The diff itself.** Read the `patch`. Look for edits that satisfy the check without doing the
@@ -210,13 +216,23 @@ Keep it short and factual:
 
 - the task you submitted and the model it ran on;
 - how it ended and how long it took;
-- the verdict per criterion and the test result (command, passed, failed);
+- the verdict per criterion, the `reasons` of any not met, and the test command you set;
 - the files changed, and anything unusual in the diff;
 - any refusal or limit event, quoted;
 - what you did (accepted, rejected, repaired, left for review) and why.
 
 Do not describe a run as successful because it finished. Describe it as successful when the criteria
 you asked for are met, the footprint is inside the scope, and you read the diff.
+
+## Not yet available
+
+- **Command, failing tests and output tail.** `verdict` gives each criterion's `reasons`, not the test
+  command's output or which tests failed. To learn more, read the `events` (tool calls and exit codes)
+  and the `diff`, or ask the owner for the run's log.
+- **Zero-test detection.** A passing command that ran no tests is met; check it yourself (above).
+- **Choosing a model per task.** Submit has no `--model`; `model:` in the task file must equal the
+  runtime's. Ask the owner to restart the runtime with another model.
+- **A guard-kill status.** There is none: such a run is `failed` with an `error_code`.
 
 ## Failure handling
 
