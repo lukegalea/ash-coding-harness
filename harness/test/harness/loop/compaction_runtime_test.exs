@@ -43,8 +43,7 @@ defmodule Harness.Loop.CompactionRuntimeTest do
     # flag off: no observation, and the loop's own result comes back unchanged
     assert Harness.AgentRuntime.prepare_messages(:run, messages) ==
              AshAgent.Loop.prepare_messages(messages,
-               context_window:
-                 Application.get_env(:harness, :loop, [])[:context_window] || 128_000
+               context_window: Harness.AgentRuntime.context_window()
              )
 
     ref = make_ref()

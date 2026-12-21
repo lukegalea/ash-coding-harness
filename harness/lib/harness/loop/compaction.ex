@@ -49,7 +49,6 @@ defmodule Harness.Loop.Compaction do
   """
 
   @marker "[context summary]"
-  @default_context_window 128_000
 
   alias Harness.Loop.ResultShape
 
@@ -71,11 +70,9 @@ defmodule Harness.Loop.Compaction do
     |> Keyword.get(:enabled, false)
   end
 
-  @doc "The configured context window (`Harness.AgentRuntime`'s number)."
+  @doc "The loop's context window (`Harness.AgentRuntime.context_window/0`: override, else the active model's)."
   @spec context_window() :: pos_integer()
-  def context_window do
-    Application.get_env(:harness, :loop, [])[:context_window] || @default_context_window
-  end
+  defdelegate context_window, to: Harness.AgentRuntime
 
   @doc """
   Log-only observation (rollout stage two): the plan this conversation would
