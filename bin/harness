@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The harness command line.
+#
+#   bin/harness serve            start the runtime and keep it up (a node named harness_drive@127.0.0.1)
+#   bin/harness <verb> ...       call it: submit, status, events, diff, verdict, accept, reject, repair, cancel
+#                                (words and flags: Harness.Drive.CLI; every answer is one JSON object)
+#
+# The runtime is the harness application (Postgres, Oban, the loop) with no HTTP surface. The command
+# line reaches it by an Erlang call over loopback, authenticated by a cookie file only you can read
+# (HARNESS_DRIVE_COOKIE_FILE, default ~/.config/ash-coding-harness/drive.cookie, made on first use).
+# The model is the runtime's: HARNESS_MODEL_KEY when it starts, and a cloud model only with its
+# approval variable HARNESS_CLOUD_APPROVED (docs/model-registry.md). A caller cannot change either.
+#
+# The runtime reads its database like every other entry point (PGPORT, PGDATABASE); set them where it starts.
+# Run it inside the devenv shell, from anywhere: it finds the repository from its own path.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NODE="harness_drive@127.0.0.1"
+COOKIE_FILE="${HARNESS_DRIVE_COOKIE_FILE:-$HOME/.config/ash-coding-harness/drive.cookie}"
+
+cookie() {
+  if [ ! -s "$COOKIE_FILE" ]; then
+    mkdir -p "$(dirname "$COOKIE_FILE")"
+    (umask 077 && head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > "$COOKIE_FILE")
+  fi
+  chmod 600 "$COOKIE_FILE"
+  cat "$COOKIE_FILE"
+}
+
+if [ "${1:-}" = "serve" ]; then
+  cd "$ROOT/harness"
+  # Distribution on loopback only: nothing off this machine can reach the node.
+  exec elixir --name "$NODE" --cookie "$(cookie)" \
+    --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
+    -S mix run --no-halt
+fi
+
+[ $# -ge 1 ] || { echo '{"error":"usage","usage":"harness serve | harness <verb> ..."}'; exit 2; }
+exec elixir --name "cli$$@127.0.0.1" --cookie "$(cookie)" --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
+  "$ROOT/bin/harness-call.exs" "$NODE" "$@"

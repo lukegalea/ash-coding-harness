@@ -131,7 +131,7 @@ defmodule Harness.Drive do
   # --- status -----------------------------------------------------------------------------
 
   @doc "Where `run_id` is. `{:error, :not_found}` for an id that is no run."
-  @spec status(String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec status(String.t()) :: {:ok, map()} | {:error, :not_found | {:unavailable, String.t()}}
   def status(run_id) do
     with {:ok, run} <- fetch(run_id) do
       reading =
@@ -345,11 +345,29 @@ defmodule Harness.Drive do
 
   # --- reads ------------------------------------------------------------------------------
 
+  # Only a missing run is `:not_found`; a database that cannot be read is `:unavailable`, so a caller
+  # does not conclude a run does not exist from a runtime that cannot see its rows.
   defp fetch(run_id) do
     case Ash.get(Run, run_id, actor: Identity.owner_actor()) do
-      {:ok, run} -> {:ok, run}
-      {:error, _} -> {:error, :not_found}
+      {:ok, run} ->
+        {:ok, run}
+
+      {:error, %Ash.Error.Invalid{errors: errors} = error} ->
+        if missing?(errors),
+          do: {:error, :not_found},
+          else: {:error, {:unavailable, format(error)}}
+
+      {:error, error} ->
+        {:error, {:unavailable, format(error)}}
     end
+  end
+
+  defp missing?(errors) do
+    Enum.any?(errors, fn
+      %Ash.Error.Query.NotFound{} -> true
+      %Ash.Error.Invalid.InvalidPrimaryKey{} -> true
+      _ -> false
+    end)
   end
 
   defp run_workspace(%{subject_type: type, subject_id: id})
