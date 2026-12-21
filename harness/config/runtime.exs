@@ -430,6 +430,10 @@ if config_env() != :test do
         _ -> raise "HARNESS_CONTEXT_WINDOW must be a positive integer, got #{inspect(value)}"
       end
   end
+
+  # HARNESS_WINDOW_GUARD=off turns the window guard off (the A/B arm that shows what it changes).
+  if System.get_env("HARNESS_WINDOW_GUARD") == "off",
+    do: config(:harness, :loop, window_guard: false)
 end
 
 # The S2 observation compiler's proposed answers (`Harness.Intent.Observation`,
