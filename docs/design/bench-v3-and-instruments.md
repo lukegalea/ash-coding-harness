@@ -174,6 +174,18 @@ Tiers still rest on few draws: three strong, two weak. The program census
 (`priv/bench/census_programs.exs`) on the larger corpus still finds no
 candidate (best edit-bearing gram `edit -> shell -> read`, support 30).
 
+**Fourth strong draw, seven tickets (rep 25, 2026-12-21, `main` e7cb2ac).** The
+five that did not resolve in rep 24 plus `f5` and `f12`: five resolved. `f7`,
+`h4`, `h7`, `f12` and `f13` resolved; `f5` failed again (the fourth pin of a run
+must be an invalid error naming the limit) and `h5` failed its suite on
+`test/engine/stall_and_lease_test.exs` with its own check passing (that test is
+a known timing flake in CI, so the miss may not be the model's). Tickets that
+flip between identical strong draws: `f7`, `h4`, `h7`, `f13`, `f12`, `h5`; so
+the strong model's own flip rate on this corpus is not small, and a tier is a
+reading of few draws. No tier moves. This draw ran on a `main` that had taken
+the execution-fragment merges (#128-#133) and a newer `ash_agent` pin, so
+a difference from rep 24 is not attributable to the model alone.
+
 The rule for calling the weak-model instrument useful, written before the
 result: on the discriminating set, `harness` against `harness-shell` must
 either differ on at least one ticket in each direction, or exceed the per-draw
