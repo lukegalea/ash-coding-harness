@@ -9,10 +9,12 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `7ecc10c350cd4c2266c3e5e92d9711963d83ba13` | `main` (head after #99, 2026-12-21: the four execution fragments, a journaled call's digests, a mission's pins, a declared write footprint) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `64a36109bb3cd35321499388547ae4f520f7db50` | `main` (head after #100, 2026-12-21: the pure rules of a review packet, the four roles as agents declared in code) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+
+2026-12-21: ash_agent `7ecc10c` → `64a3610` — the package holds the pure rules of a review packet (`AshAgent.ReviewPacket` and its edit set and escalation rules) and the four roles as agents declared in code (`AshAgent.Roles.Agent`). The harness uses the first (docs/design/2026-12-21-review-packet.md); no table changes.
 
 2026-12-21: ash_agent `f5b4dde` → `7ecc10c` — the package ships four fragments for what a run leaves in a
 workspace (`AshAgent.Workspace`, `ToolCall`, `Checkpoint`, `Objection`), which the harness now uses in
