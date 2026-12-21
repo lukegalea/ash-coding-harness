@@ -50,12 +50,38 @@ defmodule Harness.Tools.Kit do
   @spec execute(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def execute(root, tool, args) when tool in @serialized do
     case ledger_key(root, args) do
-      nil -> run(root, tool, args)
-      key -> PathLedger.with_lock(key, fn -> run(root, tool, args) end)
+      nil ->
+        run(root, tool, args)
+
+      {_root, abs} = key ->
+        PathLedger.with_lock(key, fn ->
+          before = file_digest(abs)
+          root |> run(tool, args) |> note_applied(before)
+        end)
     end
   end
 
   def execute(root, tool, args), do: run(root, tool, args)
+
+  # The digest of what the file held before the call, taken under the path's lock; nil when it
+  # does not exist yet (a write that creates it).
+  defp file_digest(abs) do
+    case File.read(abs) do
+      {:ok, text} -> Kit.digest(text)
+      {:error, _} -> nil
+    end
+  end
+
+  # An edit that was applied says so, out of band: `:__applied` carries the path and the file's
+  # digest either side of the write to the caller that journals the call
+  # (`Harness.ToolCall.Actions`), which takes it out again before the model sees the result. Like
+  # `"__write_scope"` and `"__call"` it never reaches the model.
+  defp note_applied({:ok, %{path: path, digest: after_digest} = payload}, before)
+       when is_binary(path) and is_binary(after_digest) do
+    {:ok, Map.put(payload, :__applied, %{path: path, before: before, after: after_digest})}
+  end
+
+  defp note_applied(outcome, _before), do: outcome
 
   defp run(root, "read", args),
     do:
