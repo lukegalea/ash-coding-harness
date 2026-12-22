@@ -14,6 +14,16 @@ github.com can bootstrap them.
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 
+## Moving a pin
+
+A pin moves only to a commit whose own tests pass upstream. Work on the packages arrives as a pull
+request on the package's repository, which the harness lane reviews against its issue and against
+what it does to the harness's callers. The pin then moves in its own pull request here, which names
+the upstream issue it closes and shows the harness gate (`mix test`, the lint tests and codegen
+checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
+
+## Pin log
+
 2026-12-21: ash_agent `64a3610` → `4c07959` — the package gathers the facts a run's reading is made from
 (`AshAgent.Run.Readings`), keeps what a done-condition read as a row (`AshAgent.Evidence`) and ships the
 span store as a fragment (`AshAgent.Span`); the harness uses all three (docs/design/2026-12-21-run-readings-and-evidence.md).
