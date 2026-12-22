@@ -1,0 +1,9 @@
+id	resolved	status	blocked_on	tool_calls	prompt_tokens	error_code
+go-ringbuf	true	completed	none	16	182524	
+go-wordfreq	true	completed	none	29	368610	
+node-cart	true	completed	none	16	148028	
+node-dedupe	true	completed	none	19	197760	
+py-intervals	true	completed	none	15	138409	
+py-ledger	true	completed	none	22	236067	
+py-slugify	false	failed	none	21	271775	criteria_not_met
+sh-semver	true	completed	none	25	392284	

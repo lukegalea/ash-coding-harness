@@ -328,7 +328,9 @@ defmodule Harness.Mission.WorkspaceOps do
   bound as `run_tests/2`. `{:ok, exit_status, output_tail}`.
   """
   def run_command(worktree_path, command) when is_binary(command) do
-    bounded = "timeout -k #{@test_grace_s} #{@test_timeout_s} sh -c #{quote_shell(command)}"
+    # No bytecode caches: a Python test run would otherwise write `__pycache__` into the worktree.
+    bounded =
+      "PYTHONDONTWRITEBYTECODE=1 timeout -k #{@test_grace_s} #{@test_timeout_s} sh -c #{quote_shell(command)}"
 
     case run(worktree_path, bounded, 4000) do
       {:ok, out} -> {:ok, 0, out}

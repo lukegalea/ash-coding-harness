@@ -89,6 +89,24 @@ Report a run as the rows plus the model the runtime ran. Read `resolved` next to
 `blocked_on`: a run blocked on the footprint criterion by test byproducts (`py-slugify`) is a
 finding about the harness, not about the model.
 
+## Baseline readings
+
+| date | model | supervision | resolved | file |
+| --- | --- | --- | --- | --- |
+| 2026-12-22 | DeepSeek (cloud flash) | `stop` | 7 of 8 | `harness/priv/bench/results/2026-12-22-foreign-deepseek.tsv` |
+
+Every run finished inside its envelope (15 to 29 tool calls; the most tokens, 392k of 3M). The
+dead-end rule stopped none of them. The one failure, `py-slugify`, fixed the code and passed its
+check, then failed the footprint criterion: the `test` tool wrote `tests/__pycache__` into a
+repository with no `.gitignore`, the scope was `slugify/**`, and the run's two attempts to remove
+the files (`fs.rm`, `git.clean`) were refused by that scope. The run stopped trying and said so. That
+is a harness seam, not a model miss, and it was fixed in the harness: the test command now runs
+with `PYTHONDONTWRITEBYTECODE=1`, and untracked interpreter and test-runner caches (`__pycache__`,
+`.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `*.pyc`) are no longer counted as changes. A tracked
+file under those names, and any `.gitignore` change, still count. This was one task and one draw;
+the fix was not tuned on a second task, so it needs a fresh Python task without a `.gitignore`
+before the seam is called closed.
+
 ## Adding or replacing a task
 
 Write the task the way a person would: a plain bug report or request naming the file, the behaviour
