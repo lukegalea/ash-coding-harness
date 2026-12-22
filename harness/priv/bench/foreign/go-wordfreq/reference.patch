@@ -1,0 +1,75 @@
+diff --git a/wordfreq.go b/wordfreq.go
+index 653c421..d019c66 100644
+--- a/wordfreq.go
++++ b/wordfreq.go
+@@ -4,6 +4,7 @@ package wordfreq
+ import (
+ 	"sort"
+ 	"strings"
++	"unicode"
+ )
+ 
+ // Entry is one word and the number of times it occurs.
+@@ -12,22 +13,59 @@ type Entry struct {
+ 	Count int
+ }
+ 
++func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
++
++// Words splits text into lower-case words: runs of letters and digits, with an apostrophe
++// kept only between two of them.
++func Words(text string) []string {
++	runes := []rune(text)
++	var words []string
++	var current []rune
++	flush := func() {
++		if len(current) > 0 {
++			words = append(words, strings.ToLower(string(current)))
++			current = current[:0]
++		}
++	}
++	for i, r := range runes {
++		switch {
++		case wordRune(r):
++			current = append(current, r)
++		case r == '\'' && len(current) > 0 && i+1 < len(runes) && wordRune(runes[i+1]):
++			current = append(current, r)
++		default:
++			flush()
++		}
++	}
++	flush()
++	return words
++}
++
+ // Count returns how often each word occurs in text.
+ func Count(text string) map[string]int {
+ 	counts := map[string]int{}
+-	for _, word := range strings.Fields(text) {
++	for _, word := range Words(text) {
+ 		counts[word]++
+ 	}
+ 	return counts
+ }
+ 
+-// Top returns the n most frequent words of text, most frequent first.
++// Top returns the n most frequent words of text, most frequent first and alphabetical among
++// equal counts.
+ func Top(text string, n int) []Entry {
+ 	entries := []Entry{}
++	if n <= 0 {
++		return entries
++	}
+ 	for word, count := range Count(text) {
+ 		entries = append(entries, Entry{word, count})
+ 	}
+-	sort.Slice(entries, func(i, j int) bool { return entries[i].Count > entries[j].Count })
++	sort.Slice(entries, func(i, j int) bool {
++		if entries[i].Count != entries[j].Count {
++			return entries[i].Count > entries[j].Count
++		}
++		return entries[i].Word < entries[j].Word
++	})
+ 	if n < len(entries) {
+ 		entries = entries[:n]
+ 	}

@@ -1,0 +1,39 @@
+diff --git a/ring.go b/ring.go
+index 105e3f1..977a56e 100644
+--- a/ring.go
++++ b/ring.go
+@@ -7,8 +7,11 @@ type Ring[T any] struct {
+ 	size int
+ }
+ 
+-// New returns an empty ring that holds up to capacity values.
++// New returns an empty ring that holds up to capacity values. It panics when capacity < 1.
+ func New[T any](capacity int) *Ring[T] {
++	if capacity < 1 {
++		panic("ringbuf: capacity must be at least 1")
++	}
+ 	return &Ring[T]{buf: make([]T, capacity)}
+ }
+ 
+@@ -21,12 +24,21 @@ func (r *Ring[T]) Len() int { return r.size }
+ // Push adds v as the newest value. When the ring is full, the oldest value is dropped.
+ func (r *Ring[T]) Push(v T) {
+ 	r.buf[(r.head+r.size)%len(r.buf)] = v
++	if r.size == len(r.buf) {
++		r.head = (r.head + 1) % len(r.buf)
++		return
++	}
+ 	r.size++
+ }
+ 
+ // Pop removes and returns the oldest value; ok is false when the ring is empty.
+ func (r *Ring[T]) Pop() (v T, ok bool) {
++	if r.size == 0 {
++		return v, false
++	}
++	var zero T
+ 	v = r.buf[r.head]
++	r.buf[r.head] = zero
+ 	r.head = (r.head + 1) % len(r.buf)
+ 	r.size--
+ 	return v, true

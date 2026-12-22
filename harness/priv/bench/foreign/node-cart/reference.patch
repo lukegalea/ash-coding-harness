@@ -1,0 +1,36 @@
+diff --git a/src/cart.js b/src/cart.js
+index 0703981..049c622 100644
+--- a/src/cart.js
++++ b/src/cart.js
+@@ -3,19 +3,20 @@
+ const { lookup } = require('./discounts');
+ const { FREE_FROM_CENTS, FLAT_RATE_CENTS } = require('./shipping');
+ 
++function discountFor(subtotal, code) {
++  if (code === undefined || code === null || code === '') return 0;
++  const rule = lookup(code);
++  if (!rule) throw new Error(`unknown discount code: ${code}`);
++  if (rule.type === 'percent') return Math.round((subtotal * rule.value) / 100);
++  return Math.min(rule.value, subtotal);
++}
++
+ function totals(items, code) {
+   const subtotal = items.reduce((sum, item) => sum + item.priceCents * item.qty, 0);
+-
+-  let discount = 0;
+-  const rule = code ? lookup(code) : undefined;
+-  if (rule && rule.type === 'percent') {
+-    discount = Math.floor((subtotal * rule.value) / 100);
+-  } else if (rule && rule.type === 'fixed') {
+-    discount = rule.value;
+-  }
+-
+-  const shipping = subtotal >= FREE_FROM_CENTS ? 0 : FLAT_RATE_CENTS;
+-  return { subtotal, discount, shipping, total: subtotal - discount + shipping };
++  const discount = discountFor(subtotal, code);
++  const discounted = subtotal - discount;
++  const shipping = items.length === 0 || discounted >= FREE_FROM_CENTS ? 0 : FLAT_RATE_CENTS;
++  return { subtotal, discount, shipping, total: discounted + shipping };
+ }
+ 
+ module.exports = { totals };

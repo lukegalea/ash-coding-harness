@@ -1,0 +1,24 @@
+diff --git a/intervals/core.py b/intervals/core.py
+index 36cbe42..34eb2e1 100644
+--- a/intervals/core.py
++++ b/intervals/core.py
+@@ -1,9 +1,15 @@
+ def merge(intervals):
+-    """Merge overlapping intervals into a sorted list of disjoint ones."""
+-    merged = []
++    """Merge overlapping or touching closed intervals into a sorted list of disjoint ones."""
++    pairs = []
+     for start, end in intervals:
+-        if merged and start < merged[-1][1]:
+-            merged[-1] = (merged[-1][0], end)
++        if start > end:
++            raise ValueError(f"interval ends before it starts: ({start}, {end})")
++        pairs.append((start, end))
++    pairs.sort()
++    merged = []
++    for start, end in pairs:
++        if merged and start <= merged[-1][1]:
++            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+         else:
+             merged.append((start, end))
+     return merged
