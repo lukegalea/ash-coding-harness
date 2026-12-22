@@ -52,6 +52,26 @@ defmodule Harness.DriveCLITest do
     assert error =~ "scope"
   end
 
+  test "submit passes --data on, and a task that declares none refuses it before any checkout" do
+    text = "---\ntest: true\nscope:\n  - lib/**\n---\nDo.\n"
+
+    assert {1, json} =
+             CLI.run(
+               ["submit", "t.md", "--repo", "/nonexistent", "--data", "/nonexistent-data"],
+               %{
+                 task_text: text
+               }
+             )
+
+    assert Jason.decode!(json)["error"] =~ "declares no data"
+  end
+
+  test "submit refuses a task whose data has no digest, naming it" do
+    text = "---\nkind: ontology\ntest: true\nscope:\n  - lib/**\ndata: data\n---\nDo.\n"
+    assert {1, json} = CLI.run(["submit", "t.md", "--repo", "/nonexistent"], %{task_text: text})
+    assert Jason.decode!(json)["error"] =~ "digest"
+  end
+
   test "an id that is not a run id is not_found, not a runtime fault" do
     assert {1, json} = CLI.run(["status", "not-a-uuid"])
     assert %{"error" => "not_found"} = Jason.decode!(json)

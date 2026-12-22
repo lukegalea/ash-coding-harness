@@ -35,7 +35,7 @@ defmodule Harness.Drive do
 
   require Ash.Query
 
-  alias Harness.Drive.{Checkout, Diff, Task}
+  alias Harness.Drive.{Checkout, Data, Diff, Setup, Task}
   alias Harness.Execution.{Identity, Run, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
@@ -61,8 +61,14 @@ defmodule Harness.Drive do
   `HEAD`) or in `opts[:workspace]` (a ready workspace's id).
   `{:ok, %{run_id:, mission_id:, workspace_id:, branch:}}` or `{:error, reasons}`.
 
-  Options: `:agent` (default `"coder"`), `:envelope` (overrides of `Harness.Drive.Task.envelope/0`),
-  `:key` (the task's name; default unique).
+  Options: `:agent` (default `"coder"`), `:envelope` (overrides of the task's envelope),
+  `:key` (the task's name; default unique), `:data` (the directory a task's `data:` is staged
+  from, into a new checkout).
+
+  A task's `base` is the checkout's base unless `:base` names another, which is refused. A task
+  with `data` is refused unless its data is staged, ignored by git, outside the scope and has the
+  task's digest; its `setup` then runs in the checkout, and a setup that fails, runs out of time or
+  leaves a change git does not ignore is refused. A refused task leaves no checkout behind.
   """
   @spec submit(String.t() | Task.t(), keyword()) :: {:ok, map()} | {:error, [String.t()]}
   def submit(task, opts) do
@@ -71,6 +77,8 @@ defmodule Harness.Drive do
 
     with {:ok, task} <- parse(task),
          :ok <- check_model(task),
+         {:ok, opts} <- check_base(task, opts),
+         :ok <- check_data_given(task, opts),
          {:ok, workspace, checkout} <- workspace(opts, key, actor) do
       item = Task.to_item(task, key)
 
@@ -81,7 +89,8 @@ defmodule Harness.Drive do
           subject_id: workspace.id
         ] ++ Keyword.get(opts, :envelope, [])
 
-      with {:ok, mission} <- Missions.define_and_approve_item(item, mission_opts),
+      with :ok <- prepare(task, workspace, opts),
+           {:ok, mission} <- Missions.define_and_approve_item(item, mission_opts),
            {:ok, run} <- start(mission, task, workspace, key, actor) do
         {:ok,
          %{
@@ -114,6 +123,126 @@ defmodule Harness.Drive do
 
       active ->
         {:error, ["the task names model #{inspect(model)}; the runtime runs #{inspect(active)}"]}
+    end
+  end
+
+  defp check_base(task, opts) do
+    case {Map.get(task, :base), Keyword.get(opts, :base), Keyword.get(opts, :workspace)} do
+      {nil, _given, _workspace} ->
+        {:ok, opts}
+
+      {base, _given, workspace} when is_binary(workspace) ->
+        {:error, ["the task names base #{inspect(base)}; a workspace has its own base"]}
+
+      {base, nil, nil} ->
+        {:ok, Keyword.put(opts, :base, base)}
+
+      {base, base, nil} ->
+        {:ok, opts}
+
+      {base, given, nil} ->
+        {:error, ["the task names base #{inspect(base)}; submit was given #{inspect(given)}"]}
+    end
+  end
+
+  defp check_data_given(task, opts) do
+    case {Map.get(task, :data), Keyword.get(opts, :data), Keyword.get(opts, :workspace)} do
+      {nil, nil, _workspace} ->
+        :ok
+
+      {nil, _dir, _workspace} ->
+        {:error, ["submit was given data, but the task declares no data"]}
+
+      {_data, dir, workspace} when is_binary(dir) and is_binary(workspace) ->
+        {:error, ["data is staged only into a new checkout (repo:), not into a workspace"]}
+
+      {%{path: path}, nil, nil} ->
+        {:error,
+         ["the task's data (#{path}) is not staged: give submit the data directory (data: <dir>)"]}
+
+      {_data, _dir, _workspace} ->
+        :ok
+    end
+  end
+
+  # Stage and check the task's data, then run its setup, in the run's checkout.
+  defp prepare(task, workspace, opts) do
+    with :ok <-
+           prepare_data(
+             Map.get(task, :data),
+             Map.get(task, :scope, []),
+             workspace.path,
+             opts[:data]
+           ) do
+      run_setup(Map.get(task, :setup), workspace.path)
+    end
+  end
+
+  defp prepare_data(nil, _scope, _dir, _source), do: :ok
+
+  defp prepare_data(%{path: path, digest: digest}, scope, dir, source) do
+    staged =
+      if source,
+        do: Data.stage(Path.expand(source), dir, path),
+        else: Data.digest(Path.join(dir, path))
+
+    with {:ok, ^digest} <- staged,
+         :ok <- data_ignored(dir, path),
+         :ok <- data_outside_scope(dir, path, scope) do
+      :ok
+    else
+      {:ok, other} -> {:error, "the staged data's digest is #{other}, not the task's #{digest}"}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Staged data git does not ignore would count as the run's changes.
+  defp data_ignored(dir, path) do
+    case Checkout.status(dir, path) do
+      {:ok, ""} ->
+        :ok
+
+      {:ok, _listed} ->
+        {:error,
+         "the data path #{path} is not ignored by git in the repository: its files would count as the run's changes (add it to .gitignore)"}
+
+      {:error, reason} ->
+        {:error, "cannot read the checkout's status: #{reason}"}
+    end
+  end
+
+  defp data_outside_scope(dir, path, scope) do
+    {:ok, files} = Data.files(Path.join(dir, path))
+
+    case Diff.outside_scope(for(f <- files, do: %{"path" => path <> "/" <> f}), scope) do
+      all when length(all) == length(files) ->
+        :ok
+
+      _some_inside ->
+        {:error, "the data path #{path} is read-only: a scope glob covers some of its files"}
+    end
+  end
+
+  defp run_setup(nil, _dir), do: :ok
+
+  defp run_setup(%{command: command, timeout: timeout}, dir) do
+    case Setup.run(dir, command, timeout) do
+      :ok ->
+        case Checkout.status(dir, nil) do
+          {:ok, ""} ->
+            :ok
+
+          {:ok, listed} ->
+            {:error,
+             "setup changed files git does not ignore, which would count as the run's changes: " <>
+               (listed |> String.split("\n", trim: true) |> Enum.join(", "))}
+
+          {:error, reason} ->
+            {:error, "cannot read the checkout's status after setup: #{reason}"}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
