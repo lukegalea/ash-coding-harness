@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cq.schema.json",
+  "title": "Competency-question template",
+  "description": "One competency question (CQ) template: one line of a CQ set's <split>.jsonl file. The text is a pattern with {slot} placeholders whose values are drawn at grade time; the expected answer is never part of the template (it is in a key file, hashed into each run record). Every field below is under the acceptance lock: editing any of them at the same version is refused.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "split",
+    "text",
+    "slots",
+    "archetype",
+    "answer_type",
+    "normalise",
+    "tolerance",
+    "rule",
+    "min_evidence",
+    "presuppositions",
+    "expected_gap"
+  ],
+  "properties": {
+    "id": {
+      "description": "Immutable once locked and never reused, even after retirement.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "version": {
+      "description": "Bumped whenever any other field changes.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "split": {
+      "description": "dev is shown to the builder; held_out and canary live only in a sealed root.",
+      "enum": ["dev", "held_out", "canary"]
+    },
+    "text": {
+      "description": "The question in business words, with {slot} placeholders for every declared slot and no other.",
+      "type": "string",
+      "minLength": 10
+    },
+    "slots": {
+      "description": "The slots the text names, by name: what kind of value each draws.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["instant", "entity", "integer", "label"] },
+          "of": {
+            "description": "For an entity: the source stream its values are drawn from.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "archetype": {
+      "description": "What the answer needs (not how the question is worded); counted per CQ set.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "answer_type": {
+      "enum": ["count", "set", "ranked", "table", "ratio", "duration", "label", "gap"]
+    },
+    "normalise": {
+      "description": "How an answer and a key are put in one form before they are compared.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identifier": { "enum": ["exact", "case_fold", "trim"] },
+        "timezone": { "type": "string", "minLength": 1 },
+        "decimal_scale": { "type": "integer", "minimum": 0, "maximum": 12 },
+        "order": { "enum": ["significant", "ignored"] }
+      }
+    },
+    "tolerance": {
+      "description": "How far a numeric answer may be from its key; null means exact.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "abs": { "type": "number", "minimum": 0 },
+            "rel": { "type": "number", "minimum": 0 },
+            "unit": { "type": "string", "minLength": 1 }
+          },
+          "anyOf": [{ "required": ["abs"] }, { "required": ["rel"] }]
+        }
+      ]
+    },
+    "rule": {
+      "description": "The rule the key is computed by, stated so a reviewer can check it without the oracle.",
+      "type": "string",
+      "minLength": 10
+    },
+    "min_evidence": {
+      "description": "What evidence an answer must cite: each qualifying row's source key (rows), a digest of the qualifying set (aggregate), or none (a gap).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["basis", "streams"],
+      "properties": {
+        "basis": { "enum": ["rows", "aggregate", "none"] },
+        "streams": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        }
+      }
+    },
+    "presuppositions": {
+      "description": "Cheap checks a draw's key must pass before the CQ is asked (layer L0).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["answer_nonempty", "answer_not_population", "slot_value_exists"] }
+    },
+    "expected_gap": {
+      "description": "For a CQ designed to be unanswerable: the gap kind a correct answer names.",
+      "oneOf": [
+        { "type": "null" },
+        { "enum": ["unreadable", "failed", "erased", "not_recorded", "archived"] }
+      ]
+    },
+    "retired": {
+      "description": "Why the CQ no longer counts. A retired id stays in the lock for good.",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "answer_type": { "const": "gap" } } },
+      "then": {
+        "properties": {
+          "expected_gap": { "type": "string" },
+          "tolerance": { "type": "null" },
+          "min_evidence": { "properties": { "basis": { "const": "none" } } }
+        }
+      },
+      "else": {
+        "properties": {
+          "expected_gap": { "type": "null" },
+          "min_evidence": { "properties": { "basis": { "enum": ["rows", "aggregate"] } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "answer_type": { "enum": ["ratio", "duration"] } } },
+      "then": { "properties": { "tolerance": { "type": "object" } } }
+    },
+    {
+      "if": { "properties": { "answer_type": { "enum": ["count", "set", "label"] } } },
+      "then": { "properties": { "tolerance": { "type": "null" } } }
+    },
+    {
+      "if": { "properties": { "min_evidence": { "properties": { "basis": { "enum": ["rows", "aggregate"] } } } } },
+      "then": { "properties": { "min_evidence": { "properties": { "streams": { "minItems": 1 } } } } }
+    }
+  ]
+}

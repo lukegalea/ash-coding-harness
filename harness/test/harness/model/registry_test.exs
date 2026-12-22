@@ -60,6 +60,7 @@ defmodule Harness.Model.RegistryTest do
 
       assert Enum.sort(for {k, %{cloud?: true}} <- entries(), do: k) == [
                "deepseek-v41-flash",
+               "deepseek-v41-flash-1214",
                "qwen38-2400b",
                "qwen38-27b",
                "sonnet-5-5",
@@ -77,6 +78,30 @@ defmodule Harness.Model.RegistryTest do
       assert qwen == %{input: 2.0, cached_input: 0.25, output: 6.0}
 
       assert %{input: +0.0, output: +0.0} = Registry.price("default")
+    end
+
+    test "the 1214 flash is its own key beside the 1017 one, priced at its list price" do
+      assert %{cloud?: true, provider: :openrouter, api_key_env: "OPENROUTER_API_KEY"} =
+               Registry.get("deepseek-v41-flash-1214")
+
+      assert Registry.get("deepseek-v41-flash-1214").model == "deepseek/deepseek-v4.1-flash-1214"
+      assert Registry.get("deepseek-v41-flash").model == "deepseek/deepseek-v4.1-flash-1017"
+
+      assert Registry.price("deepseek-v41-flash-1214") == %{
+               input: 0.15,
+               cached_input: 0.003,
+               output: 0.60
+             }
+
+      assert Registry.context("deepseek-v41-flash-1214") == 1_048_576
+    end
+
+    test "an entry's own context overrides the catalogue; with neither, there is none" do
+      assert Registry.context(%{context: 4096, llm_db: {:openrouter, "no/such-model"}}) == 4096
+      assert Registry.context(%{llm_db: {:openrouter, "no/such-model"}}) == nil
+      assert Registry.context(%{context: 0}) == nil
+      assert Registry.context(%{context: "1048576"}) == nil
+      assert Registry.context("not-a-key") == nil
     end
 
     test "an entry's own price overrides the catalogue, and an unknown model has none" do
@@ -111,6 +136,24 @@ defmodule Harness.Model.RegistryTest do
         )
 
       assert sel.base_url == "http://x:1/v1"
+    end
+
+    test "the 1214 flash is refused without approval, and resolves to its own id with it" do
+      env = %{"HARNESS_MODEL_KEY" => "deepseek-v41-flash-1214", "OPENROUTER_API_KEY" => @secret}
+      error = assert_raise ArgumentError, fn -> Select.from_env!(env, entries()) end
+      assert error.message =~ "HARNESS_CLOUD_APPROVED=openrouter"
+      refute error.message =~ @secret
+
+      sel =
+        Select.from_env!(
+          Map.put(cloud_env(), "HARNESS_MODEL_KEY", "deepseek-v41-flash-1214"),
+          entries()
+        )
+
+      assert sel.llm_provider == "openrouter"
+      assert sel.model_id == "deepseek/deepseek-v4.1-flash-1214"
+      assert sel.cloud?
+      assert sel.provider_order == nil
     end
 
     test "a cloud key is refused without HARNESS_CLOUD_APPROVED, and the refusal says what is missing" do

@@ -21,6 +21,8 @@ __pycache__/
 vendor/*
 !vendor/PINS.md
 acceptance/
+# ...except a CQ set's acceptance lock, which is committed beside its templates.
+!harness/priv/bench/ontology/cq/*/priv/acceptance/
 
 # variant-bench runtime logs: the draw results are recorded in the tickets;
 # the raw per-draw logs are throwaway (11-28/29: 15x relocated to 153)
