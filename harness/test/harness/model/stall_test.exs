@@ -28,7 +28,13 @@ defmodule Harness.Model.StallTest do
     end
 
     test "a model with no journal data keeps the 60 s default" do
-      for key <- ["weak-qwen35-9b", "weak-qwen35-122b", "sonnet-5-5", "qwen38-2400b"] do
+      for key <- [
+            "weak-qwen35-9b",
+            "weak-qwen35-122b",
+            "sonnet-5-5",
+            "qwen38-2400b",
+            "deepseek-v41-flash-1214"
+          ] do
         refute Map.has_key?(Map.fetch!(entries(), key), :stall_limit_ms), key
         assert %{stall_ms: 60_000} = policy(selection(key)), key
       end

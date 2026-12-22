@@ -69,9 +69,14 @@ defmodule Harness.Model.Registry do
     end
   end
 
-  @doc "The entry's context window in tokens, from llm_db, or nil."
+  @doc """
+  The entry's context window in tokens: the entry's own `context:` when it names a positive
+  integer (the catalogue lags a new id), else llm_db's, else nil.
+  """
   @spec context(String.t() | map() | nil) :: pos_integer() | nil
   def context(key) when is_binary(key), do: context(get(key))
+
+  def context(%{context: tokens}) when is_integer(tokens) and tokens > 0, do: tokens
 
   def context(%{llm_db: {provider, id}}) do
     case safe_model({provider, id}) do
