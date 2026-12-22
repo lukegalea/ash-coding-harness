@@ -78,7 +78,7 @@ Writing a good task:
   Too wide lets a mistake spread. The scope is checked in two places and nowhere else: a file tool or a
   catalog verb that names a path outside it is refused at once (`out_of_scope`, in the tool's answer, not
   in `events`), and the files that differ in the run's worktree after the run are the `AC-scope`
-  criterion. What a command wrote outside the worktree is checked by neither.
+  criterion.
 - **Ignore test byproducts in the repository.** Running the tests may write files (`__pycache__`,
   build output). Unless the repository's `.gitignore` covers them, they count as changes outside the
   scope and fail the scope criterion (the same holds for a file that a script inside the scope writes
@@ -231,10 +231,8 @@ Read, in this order:
    `reasons`, and confirm in the diff that the test you asked for exists and is the one the command runs.
 3. **The footprint.** `diff` lists `files` and `outside_scope`. There should be nothing outside the
    scope, and test files should be among the files when you asked for tests (`AC-scope`). `diff` sees
-   only the run's worktree: a command the worker ran can write outside it (in a repository with a
-   `harness/` Mix project the catalog's `mix.eval` runs any Elixir expression, and your test command runs
-   whatever the repository's scripts do), and that appears in no `diff` and fails no criterion. A symlink the worker made inside the scope that
-   points outside it is listed as an ordinary file in scope (mode `120000` in the `patch`): look for one.
+   only the run's worktree, so it does not show what a command did elsewhere. Treat files in the
+   `patch` with unusual modes (for example `120000`) as something to read, not to accept.
 4. **The diff itself.** Read the `patch`. Look for edits that satisfy the check without doing the
    work: a weakened assertion, a skipped test, a hard-coded value, a deleted guard.
 5. **How the run ended.** `verdict` reports `ended` (`status`, `error_code`, `repairs`). `completed`
