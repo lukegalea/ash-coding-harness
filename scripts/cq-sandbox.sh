@@ -128,9 +128,9 @@ hardening() { # <network> <forwarder-ip> <uid:gid>
   printf -- '%s\n' \
     --network "$1" --add-host "$EGRESS_HOST:$2" --dns-search . \
     --user "$3" --cap-drop ALL --security-opt no-new-privileges --read-only \
-    --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /sandbox/home:rw,exec,mode=1777 \
+    --tmpfs /tmp:rw,exec,mode=1777 --tmpfs /sandbox/runner:rw,exec,mode=1777 \
     --pids-limit 4096 --memory "${CQ_SANDBOX_MEMORY:-4g}" --cpus "${CQ_SANDBOX_CPUS:-4}" \
-    -e HOME=/sandbox/home -e MIX_HOME=/sandbox/home/.mix -e HEX_HOME=/sandbox/home/.hex
+    -e HOME=/sandbox/runner -e MIX_HOME=/sandbox/runner/.mix -e HEX_HOME=/sandbox/runner/.hex
 }
 
 # set_env_args NAME...: fills ENV_ARGS with -e NAME pairs (values come from this environment, never

@@ -19,7 +19,7 @@ RUN apt-get update \
 
 # One unprivileged user. The container is started with --user <owner of the worktree>, so this
 # account only gives that uid a name and a home; nothing runs as root.
-RUN groupadd -g 1000 runner && useradd -m -d /sandbox/home -u 1000 -g 1000 -s /bin/bash runner
+RUN groupadd -g 1000 runner && useradd -m -d /sandbox/runner -u 1000 -g 1000 -s /bin/bash runner
 
 ENV LANG=C.UTF-8 \
     GIT_TERMINAL_PROMPT=0 \
