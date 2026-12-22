@@ -96,6 +96,7 @@ finding about the harness, not about the model.
 | --- | --- | --- | --- | --- |
 | 2026-12-22 | DeepSeek (cloud flash) | `stop` | 7 of 8 | `harness/priv/bench/results/2026-12-22-foreign-deepseek.tsv` |
 | 2026-12-22 | DeepSeek (cloud flash), second draw | `stop` | 8 of 8 | `harness/priv/bench/results/2026-12-22-foreign-deepseek-draw2.tsv` |
+| 2026-12-22 | cloud Qwen3.8 27B (`qwen38-27b`, `openrouter`) | `stop` | 9 of 9 (the nine tasks, `py-template` included) | `harness/priv/bench/results/2026-12-22-foreign-qwen38-27b.tsv` |
 
 Every run finished inside its envelope (15 to 29 tool calls; the most tokens, 392k of 3M). The
 dead-end rule stopped none of them. The one failure, `py-slugify`, fixed the code and passed its
@@ -118,6 +119,12 @@ write-scope refusal, so the dead-end rule (steer at 2, stop at 3) did not fire i
 Between the draws, call counts moved by up to 8 on the same task, so a count difference under that
 is noise. Whether the exclusion or the model's own choices kept the caches out of `py-slugify` was
 not read from the run.
+
+The 27B pass resolved all nine tasks in 12 to 23 tool calls, about the same as DeepSeek, and the
+dead-end rule did not fire. Its journal spend was $0.19 over 128 model calls. The set does not
+separate the 27B from DeepSeek: both saturate it, so it measures that the driver works on a foreign
+repository, not model strength. Harder tasks are needed before a draw here can tell two models or
+two harness changes apart.
 
 ## Adding or replacing a task
 
