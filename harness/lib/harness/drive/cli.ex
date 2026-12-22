@@ -4,7 +4,7 @@ defmodule Harness.Drive.CLI do
   `{exit_code, json}`. `bin/harness` calls it on the running node (an Erlang call, no network
   service); a front end can call it too.
 
-      harness submit <task.md> (--repo <path> [--base <commit>] | --workspace <id>) [--agent <key>]
+      harness submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
       harness status <run>
       harness events <run> [--since <cursor>]
       harness diff <run>
@@ -17,14 +17,15 @@ defmodule Harness.Drive.CLI do
   Every answer is one JSON object. Success exits 0 and carries the verb's data; a refusal or an
   error exits 1 with `{"error": ...}`; a command line that is not one of these exits 2 with the usage.
   `submit` takes the task's text from the caller (`opts.task_text`), which reads the file where the
-  caller is, so the runtime need not see the caller's disk.
+  caller is, so the runtime need not see the caller's disk. `--repo` and `--data` are paths on the
+  runtime's disk; give them absolute.
   """
 
   alias Harness.Drive
 
   @usage """
   usage: harness <verb> ...
-    submit <task.md> (--repo <path> [--base <commit>] | --workspace <id>) [--agent <key>]
+    submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
     status <run>
     events <run> [--since <cursor>]
     diff <run>
@@ -95,6 +96,7 @@ defmodule Harness.Drive.CLI do
             {"workspace", :workspace},
             {"repo", :repo},
             {"base", :base},
+            {"data", :data},
             {"agent", :agent}
           ],
           flags[flag],

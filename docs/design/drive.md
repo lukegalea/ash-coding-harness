@@ -8,7 +8,7 @@ orchestrating agent. One module, one function per verb, plain data back.
 
 | Verb | Input | Returns |
 |---|---|---|
-| `submit` | a task file (below), and a repository (`--repo`, with `--base`) or a ready workspace | `run_id`, `mission_id`, `workspace_id`, `branch`; or the list of reasons it was refused |
+| `submit` | a task file (below), and a repository (`--repo`, with `--base` and `--data`) or a ready workspace | `run_id`, `mission_id`, `workspace_id`, `branch`; or the list of reasons it was refused |
 | `status` | `run_id` | `status`, `blocked_on`, `reading`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
 | `events` | `run_id`, `since` (a cursor) | the run's tool calls after the cursor, oldest first, and the next `cursor` |
 | `diff` | `run_id` | `files`, `patch`, `digest`, `outside_scope` |
@@ -65,6 +65,62 @@ change. `model` is optional and must match the model the runtime runs; the runti
 
 The mission judged is two criteria: the test command exits 0 (the command is part of the criterion, so
 part of the approved lock), and nothing outside `scope` changed.
+
+### A task over data
+
+A task can name a dataset it reads, a command to run once before the run, its own envelope and the
+commit it starts from:
+
+```
+---
+title: Model the loans
+kind: ontology
+test: sh check.sh
+scope:
+  - lib/**
+  - priv/**
+data:
+  path: data/dev
+  digest: sha256:<64 lowercase hex digits>
+setup:
+  command: mix setup
+  timeout: 900
+envelope:
+  max_tool_calls: 400
+  deadline: 7200
+base: harness/t0123456789
+---
+Model the loan records in data/dev as resources ...
+```
+
+- `kind`: `code` (the default) or `ontology`. An ontology task changes files, so it is never
+  `read_only`, and it needs `data`.
+- `data`: `path` is where the data is staged in the checkout (relative; letters, digits, `.`, `_`,
+  `-` and `/` only); `digest` is `sha256:` and the SHA-256 of the listing
+  `find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum` prints in the data directory, so it
+  can be recomputed with coreutils (`Harness.Drive.Data`). A `data` with no digest, or one in another
+  form, is refused. So is a path a `scope` glob covers: the data is read-only.
+- `setup`: `command` runs once in the checkout after the data is staged and before the run starts,
+  outside the agent's tools; `timeout` is whole seconds, 1 to 86400. Both are required.
+- `envelope`: any of `max_prompt_tokens`, `max_output_tokens`, `max_tool_calls` and `deadline`
+  (seconds), each a positive integer, over the defaults (3M prompt tokens, 120 tool calls, 2,700 s).
+- `base`: the branch, tag or commit the checkout is cut from, instead of `HEAD`. A chained task names
+  the branch of the task before it. A `--base` that names another is refused.
+
+Fields are one level deep: `key:` on its own line, then indented `field: value` lines. An unknown
+key or field is refused, as is a value that is not of its kind.
+
+`submit --repo <path> --data <dir>` stages the data: it copies `<dir>` to `path` in the new checkout
+and removes write permission from the copy (file mode, not a mount: a read-only mount is a sandbox's
+to give). The task is refused, and its checkout removed, when no `--data` is given for a task that
+declares data (or `--data` for one that declares none); when the copy's digest is not the task's;
+when git does not ignore the data path (its files would count as the run's changes, so the
+repository's `.gitignore` must cover it); when a scope glob covers a staged file; or when the setup
+exits non-zero, runs out of its timeout, or leaves a change git does not ignore. A link, a file name
+with a newline or a backslash, and an empty directory are refused rather than digested.
+
+A task with data is judged by a third criterion, `AC-data`: a locked check that recomputes the
+digest at the end, so data the run changed fails the task.
 
 ## The command line
 
