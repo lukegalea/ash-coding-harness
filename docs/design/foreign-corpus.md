@@ -95,6 +95,7 @@ finding about the harness, not about the model.
 | date | model | supervision | resolved | file |
 | --- | --- | --- | --- | --- |
 | 2026-12-22 | DeepSeek (cloud flash) | `stop` | 7 of 8 | `harness/priv/bench/results/2026-12-22-foreign-deepseek.tsv` |
+| 2026-12-22 | DeepSeek (cloud flash), second draw | `stop` | 8 of 8 | `harness/priv/bench/results/2026-12-22-foreign-deepseek-draw2.tsv` |
 
 Every run finished inside its envelope (15 to 29 tool calls; the most tokens, 392k of 3M). The
 dead-end rule stopped none of them. The one failure, `py-slugify`, fixed the code and passed its
@@ -110,6 +111,13 @@ no `-B`) resolved on DeepSeek in 19 tool calls with both the check and the scope
 (`harness/priv/bench/results/2026-12-22-foreign-template-deepseek.tsv`). That run had the
 `PYTHONDONTWRITEBYTECODE` setting on, so it shows the quick fix holds on a fresh task but not that
 the footprint exclusion works alone; the unit tests cover that. One draw, one model.
+
+The second draw (after the byproduct fix) resolved all eight in 11 to 27 tool calls, including
+`py-slugify`, the task that failed its footprint in the first draw. No run had more than one
+write-scope refusal, so the dead-end rule (steer at 2, stop at 3) did not fire in either draw.
+Between the draws, call counts moved by up to 8 on the same task, so a count difference under that
+is noise. Whether the exclusion or the model's own choices kept the caches out of `py-slugify` was
+not read from the run.
 
 ## Adding or replacing a task
 
