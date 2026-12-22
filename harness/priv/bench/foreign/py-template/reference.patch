@@ -1,0 +1,42 @@
+diff --git a/template/core.py b/template/core.py
+index dde51ef..d4d55de 100644
+--- a/template/core.py
++++ b/template/core.py
+@@ -1,6 +1,32 @@
++import re
++
++_TOKEN = re.compile(r"\{\{|\}\}|\{([^{}]*)\}|[{}]")
++
++
++def _lookup(values, name):
++    current = values
++    for part in name.split("."):
++        try:
++            current = current[part]
++        except (KeyError, TypeError, IndexError):
++            raise KeyError(name) from None
++    return current
++
++
+ def render(template, values):
+-    """Replace each {key} in template with the value stored under key."""
+-    out = template
+-    for key, value in values.items():
+-        out = out.replace("{" + key + "}", str(value))
+-    return out
++    """Fill {name} and {a.b} placeholders; {{ and }} are literal braces."""
++
++    def fill(match):
++        token = match.group(0)
++        if token == "{{":
++            return "{"
++        if token == "}}":
++            return "}"
++        if match.group(1) is None:
++            raise ValueError("unmatched brace in template: %r" % template)
++        name = match.group(1).strip()
++        if not name:
++            raise ValueError("empty placeholder in template: %r" % template)
++        return str(_lookup(values, name))
++
++    return _TOKEN.sub(fill, template)

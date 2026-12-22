@@ -35,6 +35,7 @@ resolve the task.
 |---|---|---|---|
 | `py-slugify` | Python 3 | `python3 -m unittest discover -s tests -t .` | Unicode handling and word-boundary truncation. The test run writes `__pycache__/` and the repository has **no `.gitignore`**, so the byproducts are untracked files outside the scope. |
 | `py-ledger` | Python 3 | `python3 -m unittest discover -s tests -t .` | Replacing floats with exact decimals across two modules, and a strict input grammar. The repository **has a `.gitignore`** that covers the byproducts. |
+| `py-template` | Python 3 | `python3 -m unittest discover -s tests -t .` | A placeholder renderer: escapes, dotted names, errors, no second expansion. A one-file scope, no `-B` and **no `.gitignore`**, added after the `py-slugify` finding to test the byproduct fix on a task that was not used to make it. |
 | `py-intervals` | Python 3 | `python3 -B -m unittest discover -s tests -t .` | A classic algorithm bug (unsorted, touching and contained intervals), input validation, not mutating the caller's data. A one-file scope; the test command writes no bytecode. |
 | `node-cart` | Node 22 | `npm test` (`node --test`) | Money in integer cents: rounding, a cap, a threshold decided after the discount, an error for an unknown code. |
 | `node-dedupe` | Node 22 | `npm test` (`node --test`) | A feature that needs a **new file** inside the scope (`src/normalize.js`, which the visible tests import), then wiring it into existing code with merge rules. |
@@ -104,8 +105,11 @@ is a harness seam, not a model miss, and it was fixed in the harness: the test c
 with `PYTHONDONTWRITEBYTECODE=1`, and untracked interpreter and test-runner caches (`__pycache__`,
 `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `*.pyc`) are no longer counted as changes. A tracked
 file under those names, and any `.gitignore` change, still count. This was one task and one draw;
-the fix was not tuned on a second task, so it needs a fresh Python task without a `.gitignore`
-before the seam is called closed.
+the fix was then checked on a task it was not made from: `py-template` (Python, no `.gitignore`,
+no `-B`) resolved on DeepSeek in 19 tool calls with both the check and the scope criterion met
+(`harness/priv/bench/results/2026-12-22-foreign-template-deepseek.tsv`). That run had the
+`PYTHONDONTWRITEBYTECODE` setting on, so it shows the quick fix holds on a fresh task but not that
+the footprint exclusion works alone; the unit tests cover that. One draw, one model.
 
 ## Adding or replacing a task
 
