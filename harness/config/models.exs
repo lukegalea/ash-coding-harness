@@ -6,7 +6,7 @@
 # We keep no public catalogue. Price and context window come from llm_db
 # (`llm_db:` names the catalogue entry; the local serves is the overlay in
 # config.exs). `price:` overrides the catalogue only when it lags, in dollars
-# per million tokens.
+# per million tokens; `context:` likewise, in tokens.
 #
 # `cloud?: true` entries run on someone else's servers. They are refused unless
 # the run's environment acknowledges the provider (HARNESS_CLOUD_APPROVED, see
@@ -81,6 +81,27 @@
     provider_order: nil,
     price: %{input: 0.02, cached_input: 0.001, output: 0.20},
     stall_limit_ms: 90_000
+  },
+  # The December 2026 flash, beside the 1017 one (which stays the default
+  # cloud key, so earlier bench rows keep their meaning). List price from
+  # OpenRouter's public model list, 2026-12-22: $0.15 in / $0.60 out /
+  # $0.003 cached per million tokens, 1,048,576 context, tool calling.
+  # OpenRouter lists a time-of-day surcharge for this id: on weekdays from
+  # 01:00 to 04:00 and 06:00 to 10:00 UTC a call costs twice that ($0.30 /
+  # $1.20 / $0.006). `price:` is the base rate, so the cost guard and the
+  # journal's cost are the off-peak figures; a fire in those windows can cost
+  # up to double. llm_db does not know this id yet, hence `price:` and
+  # `context:`. No `stall_limit_ms:` until the journal holds 1,000 completed
+  # calls of it (the rule above), so it keeps the 60 s default.
+  "deepseek-v41-flash-1214" => %{
+    cloud?: true,
+    provider: :openrouter,
+    model: "deepseek/deepseek-v4.1-flash-1214",
+    llm_db: {:openrouter, "deepseek/deepseek-v4.1-flash-1214"},
+    api_key_env: "OPENROUTER_API_KEY",
+    provider_order: nil,
+    price: %{input: 0.15, cached_input: 0.003, output: 0.60},
+    context: 1_048_576
   },
   "qwen38-2400b" => %{
     cloud?: true,
