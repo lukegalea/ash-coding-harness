@@ -30,6 +30,8 @@ cookie() {
 
 if [ "${1:-}" = "serve" ]; then
   cd "$ROOT/harness"
+  # A driven task has someone behind it: a dead end ends the run as `stuck` instead of burning the envelope.
+  export HARNESS_SUPERVISION="${HARNESS_SUPERVISION:-stop}"
   # Distribution on loopback only: nothing off this machine can reach the node.
   exec elixir --name "$NODE" --cookie "$(cookie)" \
     --erl "-kernel inet_dist_use_interface {127,0,0,1}" \

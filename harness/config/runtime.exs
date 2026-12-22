@@ -431,6 +431,15 @@ if config_env() != :test do
       end
   end
 
+  # HARNESS_SUPERVISION=observe|steer|stop (`Harness.Loop.DeadEnd`): what is done when a run keeps meeting
+  # the same failing result or the same write-scope refusal. Default observe: telemetry only.
+  case System.get_env("HARNESS_SUPERVISION") do
+    nil -> :ok
+    "" -> :ok
+    s when s in ~w(observe steer stop) -> config :harness, :supervision, String.to_atom(s)
+    other -> raise "HARNESS_SUPERVISION must be observe, steer or stop, got #{inspect(other)}"
+  end
+
   # HARNESS_WINDOW_GUARD=off turns the window guard off (the A/B arm that shows what it changes).
   if System.get_env("HARNESS_WINDOW_GUARD") == "off",
     do: config(:harness, :loop, window_guard: false)

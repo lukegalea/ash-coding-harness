@@ -25,7 +25,9 @@ A verdict is one of `met`, `not_met`, `insufficient` (the checks could not decid
 
 `blocked_on` is a closed set: `review` (a person decides the result), `approval` (a person approves a
 tool call), `limit` (an envelope meter is spent), `model_unavailable` (the run failed because the model
-could not be reached), `deadline` (its time ran out), `none`. A caller maps each to one action.
+could not be reached), `deadline` (its time ran out), `stuck` (the run met the same failing result or
+write-scope refusal again and again and was stopped, `Harness.Loop.DeadEnd`), `none`. A caller maps
+each to one action.
 
 `decide(:accept)` is bound to the digest `diff` returned. If the worktree moved since, it is refused
 with the new digest, so a diff nobody read is never accepted. A run the checks found met is completed

@@ -118,6 +118,7 @@ defmodule Harness.AgentRuntime do
 
     AshAgent.Loop.prepare_messages(messages, loop_opts)
     |> uphold_rerun_kill(messages, loop_opts)
+    |> apply_dead_end(messages)
     |> guard_window(loop_opts[:context_window])
     |> add_edit_policy_note(messages, run)
     |> add_observation_note(run)
@@ -257,6 +258,50 @@ defmodule Harness.AgentRuntime do
   end
 
   defp uphold_rerun_kill(other, _messages, _loop_opts), do: other
+
+  @doc """
+  The run's supervision strategy (`Harness.Loop.DeadEnd`): `config :harness, :supervision`
+  (`HARNESS_SUPERVISION`), default `:observe`.
+  """
+  @spec supervision() :: Harness.Loop.DeadEnd.strategy()
+  def supervision, do: Application.get_env(:harness, :supervision, :observe)
+
+  # A run that keeps meeting the same failing result, or the same write-scope refusal. The reading is
+  # always taken (telemetry); the strategy says what is done with it.
+  defp apply_dead_end({:ok, prepared}, messages) do
+    strategy = supervision()
+
+    reading =
+      Harness.Loop.DeadEnd.read(messages,
+        edits: Harness.Loop.ToolClasses.edit_tools(),
+        reads: @loop_read
+      )
+
+    verdict = Harness.Loop.DeadEnd.verdict(reading, strategy)
+
+    if reading.repeat >= 3 or reading.refused >= 2 do
+      :telemetry.execute(
+        [:harness, :loop, :dead_end],
+        %{repeat: reading.repeat, refused: reading.refused},
+        %{strategy: strategy, stopped: verdict.stop != nil}
+      )
+    end
+
+    case verdict do
+      %{stop: {code, reason}} ->
+        {:fail, :permanent, code, reason}
+
+      %{notes: []} ->
+        {:ok, prepared}
+
+      %{notes: notes} ->
+        {:ok,
+         prepared ++
+           [ReqLLM.Context.user("<steering>\n- " <> Enum.join(notes, "\n- ") <> "\n</steering>")]}
+    end
+  end
+
+  defp apply_dead_end(fail, _messages), do: fail
 
   defp add_edit_policy_note({:ok, prepared}, messages, run) do
     if Application.get_env(:harness, :edit_policy, false) do

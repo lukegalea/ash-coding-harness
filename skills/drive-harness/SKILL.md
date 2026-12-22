@@ -174,6 +174,7 @@ submit  ->  poll with backoff  ->  diff + verdict  ->  accept | reject --reason 
    | `limit` | an envelope meter is spent: tell the owner; a person extends it. Do not resubmit in a loop |
    | `model_unavailable` | the run failed because the model server could not be reached: tell the owner, do not resubmit in a loop |
    | `deadline` | the run failed for running out of time: read what it did, decide whether to resubmit smaller |
+   | `stuck` | the run kept meeting the same failing result, or was refused for writing outside its scope, and was stopped. `verdict` and `events` say which. Fix the cause (the test command, the write scope, a `.gitignore`) and submit a new task in the same workspace. Do not resubmit unchanged |
 
    Any other failure, including a guard stopping the run, reads `blocked_on: none` with status
    `failed` and an `error_code`. Quote the `error_code` from `status` or `verdict`; do not interpret it.
