@@ -1,0 +1,31 @@
+diff --git a/slugify/core.py b/slugify/core.py
+index 8e63ffc..987e1d1 100644
+--- a/slugify/core.py
++++ b/slugify/core.py
+@@ -1,4 +1,5 @@
+ import re
++import unicodedata
+ 
+ from .translit import SPECIAL
+ 
+@@ -8,7 +9,17 @@ def slugify(text, separator="-", max_length=None):
+     text = text.lower()
+     for letter, replacement in SPECIAL.items():
+         text = text.replace(letter, replacement)
+-    slug = re.sub(r"[^a-z0-9]", separator, text)
+-    if max_length is not None:
+-        slug = slug[:max_length]
++    text = unicodedata.normalize("NFKD", text)
++    text = "".join(c for c in text if not unicodedata.combining(c))
++    words = re.findall(r"[a-z0-9]+", text)
++    if max_length is None:
++        return separator.join(words)
++    slug = ""
++    for word in words:
++        candidate = word if not slug else slug + separator + word
++        if len(candidate) > max_length:
++            break
++        slug = candidate
++    if not slug and words:
++        slug = words[0][:max_length]
+     return slug

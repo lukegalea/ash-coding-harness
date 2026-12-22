@@ -1,0 +1,27 @@
+#!/bin/sh
+# semver bump <major|minor|patch> <version>
+set -eu
+
+usage() {
+  echo "usage: semver bump <major|minor|patch> <version>" >&2
+  exit 64
+}
+
+[ $# -eq 3 ] || usage
+[ "$1" = bump ] || usage
+part=$2
+version=$3
+
+core=${version%%-*}
+major=$(echo "$core" | cut -d. -f1)
+minor=$(echo "$core" | cut -d. -f2)
+patch=$(echo "$core" | cut -d. -f3)
+
+case "$part" in
+  major) major=$((major + 1)) ;;
+  minor) minor=$((minor + 1)) ;;
+  patch) patch=$((patch + 1)) ;;
+  *) usage ;;
+esac
+
+echo "$major.$minor.$patch"

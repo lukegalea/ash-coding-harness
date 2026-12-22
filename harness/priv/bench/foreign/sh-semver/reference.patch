@@ -1,0 +1,71 @@
+diff --git a/bin/semver b/bin/semver
+index 9d62a91..364f387 100755
+--- a/bin/semver
++++ b/bin/semver
+@@ -7,21 +7,59 @@ usage() {
+   exit 64
+ }
+ 
++invalid() {
++  echo "semver: not a version: $1" >&2
++  exit 2
++}
++
++# A number without leading zeros.
++number() {
++  case "$1" in
++    0) return 0 ;;
++    '' | 0* | *[!0-9]*) return 1 ;;
++  esac
++}
++
++# Dot-separated identifiers of letters, digits and hyphens, none empty.
++prerelease() {
++  case "$1" in
++    '' | .* | *. | *..* | *[!0-9A-Za-z.-]*) return 1 ;;
++  esac
++}
++
+ [ $# -eq 3 ] || usage
+ [ "$1" = bump ] || usage
+ part=$2
+ version=$3
++case "$part" in major | minor | patch) ;; *) usage ;; esac
+ 
+ core=${version%%-*}
+-major=$(echo "$core" | cut -d. -f1)
+-minor=$(echo "$core" | cut -d. -f2)
+-patch=$(echo "$core" | cut -d. -f3)
++pre=
++if [ "$core" != "$version" ]; then
++  pre=${version#*-}
++  prerelease "$pre" || invalid "$version"
++fi
++
++case "$core" in *.*.*.*) invalid "$version" ;; *.*.*) ;; *) invalid "$version" ;; esac
++major=${core%%.*}
++rest=${core#*.}
++minor=${rest%%.*}
++patch=${rest#*.}
++number "$major" && number "$minor" && number "$patch" || invalid "$version"
+ 
+ case "$part" in
+-  major) major=$((major + 1)) ;;
+-  minor) minor=$((minor + 1)) ;;
+-  patch) patch=$((patch + 1)) ;;
+-  *) usage ;;
++  major)
++    if [ -z "$pre" ] || [ "$minor" != 0 ] || [ "$patch" != 0 ]; then major=$((major + 1)); fi
++    minor=0
++    patch=0
++    ;;
++  minor)
++    if [ -z "$pre" ] || [ "$patch" != 0 ]; then minor=$((minor + 1)); fi
++    patch=0
++    ;;
++  patch)
++    if [ -z "$pre" ]; then patch=$((patch + 1)); fi
++    ;;
+ esac
+ 
+ echo "$major.$minor.$patch"

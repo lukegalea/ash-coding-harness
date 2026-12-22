@@ -1,0 +1,64 @@
+diff --git a/src/dedupe.js b/src/dedupe.js
+index 89fdd78..c478eee 100644
+--- a/src/dedupe.js
++++ b/src/dedupe.js
+@@ -1,13 +1,29 @@
+ 'use strict';
+ 
+-// Contacts with the same email are one person: keep the first.
++const { FIELDS, isBlank } = require('./fields');
++const { normalizeEmail } = require('./normalize');
++
++// Contacts whose normalised emails match are one person: keep the first, and fill its blank
++// fields from later duplicates. Contacts without a usable email are kept as they are.
+ function dedupeContacts(contacts) {
+-  const seen = new Set();
++  const byEmail = new Map();
+   const out = [];
+   for (const contact of contacts) {
+-    if (seen.has(contact.email)) continue;
+-    seen.add(contact.email);
+-    out.push(contact);
++    const key = normalizeEmail(contact.email);
++    if (key === null) {
++      out.push(contact);
++      continue;
++    }
++    const kept = byEmail.get(key);
++    if (!kept) {
++      const copy = { ...contact };
++      byEmail.set(key, copy);
++      out.push(copy);
++      continue;
++    }
++    for (const field of FIELDS) {
++      if (isBlank(kept[field]) && !isBlank(contact[field])) kept[field] = contact[field];
++    }
+   }
+   return out;
+ }
+diff --git a/src/normalize.js b/src/normalize.js
+new file mode 100644
+index 0000000..f33317a
+--- /dev/null
++++ b/src/normalize.js
+@@ -0,0 +1,19 @@
++'use strict';
++
++const IGNORES_DOTS_AND_TAGS = new Set(['gmail.com', 'googlemail.com']);
++
++// The comparable form of an email address, or null when `email` is not one.
++function normalizeEmail(email) {
++  if (typeof email !== 'string') return null;
++  const parts = email.trim().toLowerCase().split('@');
++  if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return null;
++  let [local, domain] = parts;
++  if (IGNORES_DOTS_AND_TAGS.has(domain)) {
++    local = local.split('+')[0].replace(/\./g, '');
++    domain = 'gmail.com';
++    if (local === '') return null;
++  }
++  return `${local}@${domain}`;
++}
++
++module.exports = { normalizeEmail };
