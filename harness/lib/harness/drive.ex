@@ -40,13 +40,15 @@ defmodule Harness.Drive do
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
 
-  @blocked_on ~w(review approval limit model_unavailable deadline none)
+  @blocked_on ~w(review approval limit model_unavailable deadline stuck none)
 
   @doc """
   The `blocked_on` values `status/1` reports: `review` (a person decides the result), `approval`
   (a person approves a tool call), `limit` (an envelope meter is spent; a person extends it),
   `model_unavailable` (the run failed because the model could not be reached),
-  `deadline` (the run's time ran out) and `none` (nothing waits on a person).
+  `deadline` (the run's time ran out), `stuck` (the run met the same failing result or write-scope
+  refusal again and again and was stopped: fix the cause and start a new task in the same workspace)
+  and `none` (nothing waits on a person).
   """
   @spec blocked_on_values() :: [String.t()]
   def blocked_on_values, do: @blocked_on
@@ -222,6 +224,9 @@ defmodule Harness.Drive do
 
   def blocked_on(%{status: :failed, error_code: code}, _reading) when is_binary(code) do
     cond do
+      code == "dead_end" ->
+        "stuck"
+
       code =~ ~r/deadline/ ->
         "deadline"
 
