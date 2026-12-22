@@ -171,6 +171,7 @@ defmodule Harness.Mission.Checks do
       uncommitted =
         for line <- String.split(status, "\n", trim: true),
             String.length(line) > 3,
+            not byproduct?(String.slice(line, 0, 2), String.slice(line, 3..-1//1)),
             do: {line |> String.slice(3..-1//1) |> renamed_to(), op(String.slice(line, 0, 2))}
 
       real =
@@ -184,6 +185,23 @@ defmodule Harness.Mission.Checks do
       _ -> nil
     end
   end
+
+  # What a test run leaves behind without anyone editing anything: interpreter and test-runner
+  # caches. They are written by the harness's own `test` tool, in the directory it runs in, so a
+  # task whose scope is one package (and whose repository has no `.gitignore` for them) would
+  # fail its footprint on the check it was told to run. Only UNTRACKED paths qualify, and only
+  # these names: a tracked file is never excused, and a changed `.gitignore` is still a finding
+  # (`tampered/1`). A forged bytecode file is the one thing this lets through; the interpreter
+  # loads one only when its recorded source stamp matches, and the footprint is a record of what
+  # the run edited, not a sandbox.
+  @byproduct_dirs ~w(__pycache__ .pytest_cache .mypy_cache .ruff_cache)
+
+  defp byproduct?("??", path) do
+    parts = path |> String.trim("\"") |> Path.split()
+    Enum.any?(parts, &(&1 in @byproduct_dirs)) or String.ends_with?(List.last(parts), ".pyc")
+  end
+
+  defp byproduct?(_status, _path), do: false
 
   defp tamper_entry([]), do: []
 

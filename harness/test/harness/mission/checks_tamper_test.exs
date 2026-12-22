@@ -406,6 +406,39 @@ defmodule Harness.Mission.ChecksTamperTest do
     end
   end
 
+  describe "what a test run leaves behind" do
+    test "untracked interpreter and runner caches are not changes", %{dir: dir, base: base} do
+      for path <- [
+            "harness/lib/__pycache__/a.cpython-313.pyc",
+            ".pytest_cache/v/cache/x",
+            "t/s.pyc"
+          ] do
+        File.mkdir_p!(Path.dirname(Path.join(dir, path)))
+        File.write!(Path.join(dir, path), "x")
+      end
+
+      assert Checks.changes(dir, base) == []
+    end
+
+    test "an edit next to a cache still shows, and a tracked file under a cache name does too",
+         %{dir: dir, base: base} do
+      File.mkdir_p!(Path.join(dir, "harness/lib/__pycache__"))
+      File.write!(Path.join(dir, "harness/lib/__pycache__/a.pyc"), "x")
+      File.write!(Path.join(dir, "harness/lib/a.ex"), "edited\n")
+      assert paths(Checks.changes(dir, base)) == ["harness/lib/a.ex"]
+
+      File.write!(Path.join(dir, "harness/lib/__pycache__/tracked.txt"), "t")
+      git!(dir, ["add", "-f", "harness/lib/__pycache__/tracked.txt"])
+      assert "harness/lib/__pycache__/tracked.txt" in paths(Checks.changes(dir, base))
+    end
+
+    test "a cache name does not hide tampering", %{dir: dir, base: base} do
+      File.mkdir_p!(Path.join(dir, "__pycache__"))
+      File.write!(Path.join(dir, ".gitignore"), "__pycache__/\n")
+      assert tampered?(Checks.changes(dir, base))
+    end
+  end
+
   test "when git cannot say, there is no answer (unknown never passes)", %{dir: dir} do
     File.rm_rf!(Path.join(dir, ".git"))
     assert Checks.changes(dir, nil) == nil
