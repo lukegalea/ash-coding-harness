@@ -11,12 +11,23 @@ task precisely, watch it, and judge the outcome. Do not do the work yourself.
 
 The commands below are `bin/harness <verb>` against a runtime the owner started with
 `bin/harness serve`. Every verb prints one JSON object. It exits 0 with data, 1 with
-`{"error": ...}`, and 2 for a command line that is not a verb.
+`{"error": ...}`, and 2 for a command line the runtime does not take (a word that is not a verb, a
+missing argument, a `--flag` without its value): the answer is then `{"error": "usage", ...}`. With no
+runtime up, every command, a misspelt one too, answers `no runtime at harness_drive@127.0.0.1; start it
+with: bin/harness serve` and exits 1: tell the owner.
+
+The owner prepares the runtime's database once: from `harness/`, with the database variables
+(`PGDATABASE`, `PGPORT`) set as they are for the runtime, `mix ecto.create && mix ecto.migrate`, then
+`mix run priv/repo/seeds.exs`; then `bin/harness serve`. The steps may also be run while the runtime is
+up; it needs no restart. A database that was not migrated answers every `submit` with a database
+error (a stack trace naming a missing table). A migrated database that was not seeded answers
+`no published version of "coder"`. Either is the owner's to fix: report it and stop.
 
 ## Hard rules
 
 1. **Never edit files in the harness workspace yourself**, not even to fix a typo in a run's output.
-   If the diff is wrong, `reject` it with a reason and submit a corrected task, or `repair` it.
+   If the diff is wrong, do not accept it: `reject` it with a reason (a run waiting in `review`) or give
+   the reason to the person (any other run), and submit a corrected task, or `repair` it (`review` only).
 2. **Never route around a refused action.** A refusal (a tool denied, a path outside the scope, an
    envelope limit stopping the run) is the harness doing its job. Report it. Do not retry the same
    call with a different tool, and do not widen the scope to make it pass unless the owner asks you to.
@@ -24,10 +35,12 @@ The commands below are `bin/harness <verb>` against a runtime the owner started 
    A cloud model runs only when the owner started the runtime with `HARNESS_CLOUD_APPROVED=<provider>`
    and `HARNESS_MODEL_KEY=<registry key>`. A task cannot choose a different model: a `model:` that
    differs from the runtime's is refused. If you need another model, tell the owner.
-4. **Accepting is a person's act over a diff.** Nothing is committed until `accept`. That holds for a
-   run that finished with every check met and for a run that waits in `review`. Hand the diff, the
-   verdict and your summary to the person. Call `accept` yourself only when the owner has said, in
-   this conversation, that you may.
+4. **Accepting is a person's act over a diff.** `accept` is what commits the diff to the task's
+   branch, for a run that finished with every check met and for a run that waits in `review`. (The
+   worker has a `git.commit` verb of its own, so a commit can already be on the branch before you
+   accept: the `diff` always shows everything since the base, and `release` keeps a branch that holds
+   any commit past the base, accepted or not.) Hand the diff, the verdict and your summary to the
+   person. Call `accept` yourself only when the owner has said, in this conversation, that you may.
 5. **Accept only what you read.** `accept` takes the digest that `diff` returned. If the worktree
    changed since you read it, the accept is refused and returns the new digest. Read the diff again.
 
@@ -62,11 +75,15 @@ Writing a good task:
   exist yet, say the run must write it, and include the test file in `scope`.
 - **Keep the scope tight.** Every path you list is writable. A change outside it fails the scope
   criterion and shows in `diff` as `outside_scope`. Too tight is cheap (you resubmit or repair).
-  Too wide lets a mistake spread.
+  Too wide lets a mistake spread. The scope is checked in two places and nowhere else: a file tool or a
+  catalog verb that names a path outside it is refused at once (`out_of_scope`, in the tool's answer, not
+  in `events`), and the files that differ in the run's worktree after the run are the `AC-scope`
+  criterion. What a command wrote outside the worktree is checked by neither.
 - **Ignore test byproducts in the repository.** Running the tests may write files (`__pycache__`,
   build output). Unless the repository's `.gitignore` covers them, they count as changes outside the
-  scope and fail the scope criterion, and the run cannot remove files it may not write. Check the
-  `.gitignore` before you submit.
+  scope and fail the scope criterion (the same holds for a file that a script inside the scope writes
+  when the tests run), and the run cannot remove files it may not write. Check the `.gitignore` before
+  you submit.
 - **One task, one outcome.** Split unrelated changes into separate tasks. Short, concrete goals
   resolve more often than long, broad ones.
 - **Do not paste your plan as steps.** Say what is wanted and what must hold, then let the worker
@@ -139,19 +156,24 @@ verify the claim in the code before you pass it on.
 
 | Verb | What it does |
 |---|---|
-| `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>) [--agent <key>]` | prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused |
-| `harness status <run>` | `status` (`queued`, `waiting`, `completed`, `failed`, `cancelled`), `blocked_on`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
-| `harness events <run> [--since <cursor>]` | the run's tool calls (`seq`, `tool`, `status`, `exit_code`, `at`) after the cursor, oldest first, and the next `cursor` |
+| `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>) [--agent <key>]` | prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused. `--repo` is the repository's top level (a subdirectory is refused). A flag `submit` does not know (`--model x`) is ignored without a word, so do not rely on one. Keep the `run_id`: no verb lists runs |
+| `harness status <run>` | `status` (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`), `blocked_on`, `reading` (the harness's own reading of the run: `moving`, `thinking`, `waiting_on_person`, `stalled`, `paused`, `not_known`, or the end state), `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
+| `harness events <run> [--since <cursor>]` | the run's tool calls (`seq`, `tool`, `status` (`ok`, `refused`, `error`), `exit_code`, `at`) after the cursor, oldest first, and the next `cursor`. A call's result text, a refusal's reason included, is not in it |
 | `harness diff <run>` | `files`, `patch`, `digest`, `outside_scope` |
-| `harness verdict <run>` | `verdict`, each criterion (`id`, `verdict`, `stage`, `reasons`), `decision`, the run's final `answer`, `ended` (`status`, `error_code`, `repairs`), `cost` (`tool_calls`, `tokens` against their `_limit`) |
-| `harness accept <run> --digest <digest> [--note ..]` | accept the diff you read; commits it to the task's branch `harness/<key>` |
-| `harness reject <run> --reason ..` | reject it, with the reason |
-| `harness repair <run> --note ..` | queue the run again with your note as a repair turn |
-| `harness cancel <run>` | stop the run |
-| `harness release <run>` | remove a finished task's checkout; the branch stays if it holds an accepted commit |
+| `harness verdict <run>` | `verdict`, each criterion (`id`, `verdict`, `stage`, `reasons`), `decision`, the run's final `answer`, `ended` (`status`, `error_code`, `repairs`), `cost` (`tool_calls` against `tool_calls_limit`, `tokens` against `tokens_limit`) |
+| `harness accept <run> --digest <digest> [--note ..]` | accept the diff you read; commits it to the task's branch `harness/<key>`. Accepting again is harmless (`commit: null`) |
+| `harness reject <run> --reason ..` | reject a run waiting in `review`, with the reason. On any other run it is an error (below) |
+| `harness repair <run> --note ..` | queue a run waiting in `review` again with your note as a repair turn. On any other run it is an error |
+| `harness cancel <run>` | stop a run that has not ended, one parked on a limit included. On an ended run it is an error |
+| `harness release <run>` | remove an ended run's checkout, once; the branch stays if it holds a commit past the base. A second `release` is an error. The checkout of a `failed` or `cancelled` run stays until you release it |
 
-`--repo` gives the task its own worktree and branch, so two tasks never share files. Their branches can
-still conflict when the owner merges them: give tasks that touch the same code disjoint scopes.
+`--repo` gives the task its own worktree and branch, so two tasks never share files, and neither sees the
+other's change (each `diff` lists only its own). Nothing warns when two tasks' scopes overlap, at submit
+or at `accept`; their branches conflict when the owner merges them if they changed the same lines, and
+merge cleanly if they changed different lines or files. Give tasks that touch the same code disjoint
+scopes. `--workspace <id>` (the `workspace_id` of an earlier task) runs a new task in that same
+worktree and branch: the earlier run's `diff` then shows the new change too, and `release` of either
+removes the checkout for both.
 
 ## The loop
 
@@ -167,20 +189,32 @@ submit  ->  poll with backoff  ->  diff + verdict  ->  accept | reject --reason 
 
    | `blocked_on` | What to do |
    |---|---|
-   | `none` and the status is not terminal | keep polling |
-   | `none` and the status is `completed` | the run finished and its checks came out met: read the diff and verdict |
-   | `review` | the checks could not decide (`insufficient`): a person decides. Read the diff and verdict |
-   | `approval` | the run needs a person to approve a tool call: tell the owner, stop polling |
-   | `limit` | an envelope meter is spent: tell the owner; a person extends it. Do not resubmit in a loop |
-   | `model_unavailable` | the run failed because the model server could not be reached: tell the owner, do not resubmit in a loop |
-   | `deadline` | the run failed for running out of time: read what it did, decide whether to resubmit smaller |
-   | `stuck` | the run kept meeting the same failing result, or was refused for writing outside its scope, and was stopped. `verdict` and `events` say which. Fix the cause (the test command, the write scope, a `.gitignore`) and submit a new task in the same workspace. Do not resubmit unchanged |
+   | `none` and the status is `queued`, `running` or `waiting` | keep polling |
+   | `none` and the status is `completed` | the run is over. Its checks came out met, unless a person accepted it from `review`: such a run reads `completed` with `verdict: insufficient` and a `decision`. (For a run whose checks were met, `decision` stays null even after an `accept`: the accept is the commit on the branch.) Read the diff and verdict |
+   | `review` | the checks could not decide (`insufficient`, for example a test command that outlived the check's 900 s cap): a person decides. Read the diff and verdict |
+   | `approval` | a person has to approve a tool call: tell the owner, stop polling. No tool of the worker asks for approval today, and a `git push` is refused outright, so expect never to see this |
+   | `limit` | the run used up its model calls (`error_code: max_steps`, after 100) or its tool calls (`max_tool_calls`) and is parked, `waiting`. No `harness` verb raises the limit and `verdict` is null: tell the owner and `cancel` it. Do not resubmit in a loop |
+   | `model_unavailable` | the run failed and recorded a model transport error as its `error_code` (one that begins `timeout`, `provider`, `connect`, `ttfb`, `rate_limit`, `overloaded` or `unavailable`): tell the owner, do not resubmit in a loop. A model server that is down did not show up this way when tried (below) |
+   | `deadline` | the run failed for running out of time (`error_code: deadline_passed`; the deadline is 45 minutes after submit): read what it did, decide whether to resubmit smaller. A dead model server ends here too, after the wait described below |
+   | `stuck` | the run kept meeting the same failing result (six times), or was refused for writing outside its scope (three times), and was stopped (the runtime from `bin/harness serve` does this unless the owner set `HARNESS_SUPERVISION` to something else): `failed`, `error_code: dead_end`, `verdict` null. `events` shows which, only by shape: three `refused` calls are the scope, one tool called again and again is the result; neither shows its text. Fix the cause (the test command, the write scope, a `.gitignore`) and submit a new task in the same workspace. Do not resubmit unchanged |
 
-   Any other failure, including a guard stopping the run, reads `blocked_on: none` with status
-   `failed` and an `error_code`. Quote the `error_code` from `status` or `verdict`; do not interpret it.
+   Any other failure, including a guard stopping the run (`loop_repeat`, `no_progress_reading`) or
+   criteria that stayed unmet after the repairs (`criteria_not_met`), reads `blocked_on: none` with
+   status `failed` and an `error_code`. Quote the `error_code` from `status` or `verdict`; do not
+   interpret it.
 
-4. When the status is terminal (`completed`, `failed`, `cancelled`), read `verdict` even if it
-   failed. A failed run still tells you which criterion it missed.
+   **A dead model server looks like a slow model.** The run stays `running`, `blocked_on: none`,
+   `reading: thinking`, with `step` and `tool_calls` unchanged and no new `events`, until the step's lease
+   runs out (30 minutes with a local model; the owner can change it). If the server is back by then the run
+   resumes by itself and carries on; if it is not, the run is claimed again and ends `failed` /
+   `deadline_passed` (`blocked_on: deadline`) at the first claim after `deadline_at`. If `step` has not
+   moved for ten minutes with nothing in `events`, tell the owner to look at the model server rather
+   than waiting for the deadline.
+
+4. When the status is terminal (`completed`, `failed`, `cancelled`), read `verdict`. A run that failed
+   with `criteria_not_met` lists each criterion and the one it missed. A run a guard stopped
+   (`loop_repeat`, `no_progress_reading`, `dead_end`), a cancelled run and one parked on a limit has
+   `verdict: null` and no criteria: there is no per-criterion answer, so read `events` and `diff`.
 5. `harness cancel <run>` only when the run is clearly off track (the events show it looping or
    editing the wrong area) or the owner asks. Say why.
 
@@ -196,13 +230,18 @@ Read, in this order:
    harness does not count tests, so a command that ran zero tests is also met. Read the criterion's
    `reasons`, and confirm in the diff that the test you asked for exists and is the one the command runs.
 3. **The footprint.** `diff` lists `files` and `outside_scope`. There should be nothing outside the
-   scope, and test files should be among the files when you asked for tests (`AC-scope`).
+   scope, and test files should be among the files when you asked for tests (`AC-scope`). `diff` sees
+   only the run's worktree: a command the worker ran can write outside it (in a repository with a
+   `harness/` Mix project the catalog's `mix.eval` runs any Elixir expression, and your test command runs
+   whatever the repository's scripts do), and that appears in no `diff` and fails no criterion. A symlink the worker made inside the scope that
+   points outside it is listed as an ordinary file in scope (mode `120000` in the `patch`): look for one.
 4. **The diff itself.** Read the `patch`. Look for edits that satisfy the check without doing the
    work: a weakened assertion, a skipped test, a hard-coded value, a deleted guard.
 5. **How the run ended.** `verdict` reports `ended` (`status`, `error_code`, `repairs`). `completed`
    is not the same as a run that was stopped or that failed. Say how it ended in your summary.
-6. **Cost.** `verdict` reports tool calls and tokens against their limits. Report them. A run that
-   hit a limit and still passed is fragile.
+6. **Cost.** `verdict` reports tool calls and tokens against their limits (`tool_calls_limit` 120,
+   `tokens_limit` 3,000,000). Report them. The 100-model-call limit that parks a run is not among
+   them. A run that came close to a limit and still passed is fragile.
 
 Then decide:
 
@@ -210,17 +249,22 @@ Then decide:
   Otherwise give the owner your summary and the digest and stop.
 - **Repair.** `harness repair <run> --note "<what is wrong, concretely>"` when the run is close:
   one criterion missed or one file is wrong. The run continues in the same worktree with your note
-  as its next turn. Repair applies only to a run waiting in `review`; a run that completed with the
-  checks met is accepted or rejected. Do not repair a run you would not accept in principle; reject it.
+  as its next turn. Repair applies only to a run waiting in `review`: on a run that completed or failed
+  it is an error. Do not repair a run you would not accept in principle; reject it.
 - **Reject.** `harness reject <run> --reason "<what is wrong and what the next task must say>"`.
-  Be specific: the reason is the input to your next, corrected task.
+  Be specific: the reason is the input to your next, corrected task. Reject applies only to a run
+  waiting in `review` (it ends `failed`, `error_code: verdict_rejected`, and the verdict records your
+  reason in `decision`). A run that already completed cannot be rejected: give the person your reason,
+  do not accept it, and `release` it when they have read it. A run that completed is not committed
+  anywhere until `accept`, apart from a commit the worker made itself (rule 4).
 
 ## What you report to the person
 
 Keep it short and factual:
 
 - the task you submitted and the model it ran on;
-- how it ended and how long it took;
+- how it ended and how long it took (no verb reports a run's start or end: give the first and last
+  event `at`, or say the time is not reported; `deadline_at` is the deadline, 45 minutes after submit);
 - the verdict per criterion, the `reasons` of any not met, and the test command you set;
 - the files changed, and anything unusual in the diff;
 - any refusal or limit event, quoted;
@@ -238,11 +282,24 @@ you asked for are met, the footprint is inside the scope, and you read the diff.
 - **Choosing a model per task.** Submit has no `--model`; `model:` in the task file must equal the
   runtime's. Ask the owner to restart the runtime with another model.
 - **A guard-kill status.** There is none: such a run is `failed` with an `error_code`.
+- **Listing runs.** There is no verb for it; a run whose `run_id` you lost cannot be found again from the
+  command line.
+- **Raising a limit.** No verb extends a run's limits; the owner does it outside this command line.
+- **Why a call was refused.** `events` carries a refusal's status, not its text.
 
 ## Failure handling
 
 - **Every verb prints JSON and exits non-zero on failure**, with an error. Report it verbatim. Do not
-  guess at causes.
+  guess at causes. The error for a decision or cancel the run's state does not allow
+  (`not_decidable`, `not_cancellable`) holds a multi-line stack trace in one string: quote its first
+  lines (the state the run is in and the one asked for), not the whole of it.
+- **The runtime was killed and started again.** Nothing is lost: runs and their events are rows in the
+  database. A run that was mid-step reads `running` and does not change until its lease runs out, then it
+  carries on by itself, after about 17 minutes if it was in its check, after the step lease (30 minutes
+  with a local model) if a model call was in flight; the call or the check is repeated once, the files and
+  `events` are not (no `seq` twice). A run waiting in `review` is untouched, and its deadline does not
+  apply. Keep polling; do not resubmit. The test command's processes of the killed runtime can outlive
+  it, up to their 900 s cap: tell the owner.
 - **A task refused at submit** (no test command, no scope, an unknown key, a model other than the
   runtime's) is a task-file problem. Fix the file.
 - **A run that ends `failed` twice on the same task** is a signal to stop and report, not to loop.
