@@ -1,0 +1,55 @@
+{
+  "criteria": {
+    "cq/smoke/branch-most-lost-loans": {
+      "hash": "3aa30992a18120dc94588d110f19e052a426b21d3eda31523b5f5490a1e5fc6e",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/first-shelf-of-item": {
+      "hash": "a592c99bea03932bff007de76f234dbd5362d96648a4a52fd8ec3664458c05f8",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/items-lent-twice-at-once": {
+      "hash": "646f089d816db32fdfda342e1a594204a450f7631aa35986a835296d23a8eb7e",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/loans-with-repeat-notices": {
+      "hash": "38d8b6dc49694a840a7cd46a320506a880c4952d6742a151c859c022058e7808",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/loans-without-notices": {
+      "hash": "09160e7ed2f2a473bc16b34b309a0b197256bda4db72d12cb89912d4eca05c97",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/lost-then-borrowed-next-day": {
+      "hash": "b767b53d36330c187650982fd1e21cf5323322dbaa42238b32b3f33c1d4e95a2",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/members-with-overdue-notices": {
+      "hash": "f883c81ca3aa0f7bbe9b10b25c8892db75f1ea9204f58c1ab66ee8122f16e9b7",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/open-notices-as-of": {
+      "hash": "c03ccada3ce9f41f0b0e3f926185f0b1f55ed9fbba2f8f307d9da48bf4b0dd5a",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/open-notices-if-resolved": {
+      "hash": "0557ec5d3f1b004f5db47c5d12dfd630d11fe9695cc9924a68a9fd9cd959c205",
+      "status": "active",
+      "version": 1
+    },
+    "cq/smoke/resolve-hours-by-kind": {
+      "hash": "cb50d1335414605bb1d0c8f10335092baa296a5ab4b24b635969b036c1fa8b63",
+      "status": "active",
+      "version": 1
+    }
+  },
+  "format": 1
+}

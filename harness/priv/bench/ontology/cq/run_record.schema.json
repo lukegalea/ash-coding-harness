@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run_record.schema.json",
+  "title": "CQ run record: what was drawn and what it was graded against",
+  "description": "One record per CQ asked in a run, written at draw time. The acceptance lock protects a template's wording and metadata; it does not protect keys, so the record pins the realised draw, the key file's SHA-256 and the oracle version, and the report refuses a record whose pins no longer hold. Fields a grader adds (the answer, the verdict) sit beside these at the top level.",
+  "type": "object",
+  "required": ["format", "run_id", "task", "cq", "criterion", "split", "template", "draw", "key", "oracle"],
+  "properties": {
+    "format": { "const": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "task": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "cq": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "criterion": { "type": "string", "minLength": 1 },
+    "split": { "enum": ["dev", "held_out", "canary"] },
+    "template": {
+      "description": "The template as it was locked when the draw was made.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "hash"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "draw": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seed", "slots", "text_sha256"],
+      "properties": {
+        "seed": { "type": "integer", "minimum": 0 },
+        "slots": {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "integer"] }
+        },
+        "text_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "key": {
+      "description": "The key file, relative to the key root, and its SHA-256 at draw time.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "sha256"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "oracle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version"],
+      "properties": {
+        "version": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
