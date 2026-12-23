@@ -38,7 +38,7 @@ defmodule Fixture.MixProject do
       # its first host (`Fixture.AskerHost`). Pinned by
       # commit, as the other packages the fixture's records and grader read.
       {:ash_asker,
-       github: "lukegalea/ash_asker", ref: "281db9749bc50a3fda39629388a6aee9a023f792"},
+       github: "lukegalea/ash_asker", ref: "15585e6d346a56d2d895a4de834d8bb0aeb7feae"},
       {:ash_postgres, "~> 2.16"},
       # The read tools the asker is offered: one per read action, with filter, sort,
       # limit and a result type (rows, count, exists or one aggregate).

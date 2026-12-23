@@ -13,7 +13,7 @@ github.com can bootstrap them.
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
-| `ash_asker` | `281db9749bc50a3fda39629388a6aee9a023f792` | `main` (head after #1, 2026-12-23: `AshAsker.Host`, the run machinery as a domain, the toolset, the evidence re-run and the two Mix tasks, moved up from the fixture; 34 tests; the fixture runs its whole suite on it) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
+| `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
 
@@ -152,3 +152,9 @@ types. (The 2026-11-14 incident surfaced on the original development host and
 host behaviour, the run machinery as an Ash domain, the toolset, the evidence re-run and the two
 Mix tasks. The fixture is host one and adopts it in the next change; nothing else imports it.
 Upstream: lukegalea/ash_asker#1, CI green.
+
+2026-12-23: `ash_asker` moved `281db97` → `15585e6` — phase 3 (roundtable D7 A): a second host in
+the package's own tests (its own tables and actor, the p2p item id rule). It found that the text
+shown to the model for a source key was the first host's whatever the host's `parts`; it now
+follows them, and is byte-identical for the fixture's. The fixture's ref moves with it. Upstream:
+lukegalea/ash_asker#2, CI green.
