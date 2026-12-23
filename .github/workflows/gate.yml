@@ -171,3 +171,19 @@ jobs:
 
       - name: Tests
         run: mix test
+
+  # The procure-to-pay grader (bench/ontology/grader): a Python package graded through the port
+  # contract, tested on its own with a stub candidate. Needs no Postgres, no Elixir, no model.
+  p2p-grader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: bench/ontology/grader
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tests
+        run: python3 -m unittest discover -s test -v
