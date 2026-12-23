@@ -48,6 +48,54 @@ The types come from configuration (`:question_domains`, `:landing_domains`), so
 `Fixture.Types`, `Fixture.Grants` and `Fixture.Asker` name no type of the model; a test
 holds them to that.
 
+## The asker
+
+`mix fixture.ask` asks competency questions of the model through an agent that sees
+nothing but the ontology. It is the grading step's, not the model builder's: it runs in
+this VM because the tools it offers must run where the model's resources are loaded,
+and the harness reads only the files it writes.
+
+1. It regenerates the overlay (`Fixture.Ask.Overlay`, over `Fixture.OntologySource`)
+   and builds the asker's agent version from it alone: the primary read of every type
+   whose kind is not `landing`, instructions that describe those types, and an answer
+   type (`Fixture.Ask.Answer`: `answer`, `refs`, `gap`). The same overlay gives the same
+   published version.
+2. It provisions the asker's grant, makes a person who holds it, and runs the lint
+   (`Fixture.Asker.lint/4`). A type the asker cannot read stops the task before any
+   question.
+3. It starts one `AshAgent` run per question, in `:eval` mode, and takes its steps
+   itself. The machinery's rows (versions, runs, steps, invocations) live in
+   `Fixture.Execution`, which no question is about and no person holds a grant on.
+4. It runs again, as the asker, every read the run made that succeeded
+   (`Fixture.Ask.Evidence`, through `AshAgent.Run.Toolset.run_read/3`), as a row query
+   page by page up to 10,000 rows, and keeps the source keys of the rows it returns.
+5. It writes one `AshAcceptance.AgentRun` JSON per question: the answer, every tool
+   call, the run's `refs` (the source keys above), and two probe checks.
+   `answer_grounded` fails when the answer rests on no read the run made; the answer is
+   then recorded as a `failed` gap, never passed on. `evidence` fails when the answer
+   cites a key the reads do not return, a re-run fails, or the cap is reached.
+
+```sh
+mix fixture.ask --questions QUESTIONS.jsonl --out DIR [--seed N | --tenant ID] [--max-cost-usd 1.00]
+```
+
+Each line of the questions file is `{"id": ..., "text": ...}`, the text realised (a
+line still holding a `{slot}` is refused). With no `--tenant`, a new tenant is made and
+the sample data loaded into it. The output directory gets `<id>.json` per question,
+`overlay.json` (the overlay the asker was built from) and `ask.json` (version, overlay
+digest, each run, its record digest, tokens and cost).
+
+The model is `deepseek/deepseek-v4.1-flash-1214` through OpenRouter, set in this
+project's `config/config.exs`; the key is read from `OPENROUTER_API_KEY` when a call is
+made. Before it starts anything the task prints the price ($0.15 per million input
+tokens, $0.60 per million output tokens), the bound on what the questions can cost
+(every question's whole token budget, 60,000 tokens, at the output price) and the cap,
+then refuses unless the bound is within the cap, `HARNESS_CLOUD_APPROVED` names
+`openrouter`, and the key is set. The cap is checked again before every step against
+what the runs have spent; one call can overshoot it by what that call uses. The runtime
+refuses the real client without the approval and the key too, however a run was
+started.
+
 ## Running it
 
 From this directory, inside the harness's devenv shell, with `PGPORT` naming a running
@@ -103,3 +151,18 @@ Two things the tests pin down that a grader has to allow for:
 - `avg` over a decimal comes back as a JSON number, not a decimal string, and an
   aggregate over a field that is not public comes back as a generic "unexpected error"
   rather than saying the field is not public.
+
+`test/fixture/ask_test.exs`, the asker with a scripted model in place of the provider:
+
+- the version holds a read of every modelled type and none of a landing type, and the
+  same overlay gives the same published version;
+- three questions replayed from a fixed transcript
+  (`test/fixtures/transcripts/hand_fixture.json`): a count, backed by every row it
+  counted; a set, every cited key one the reads return; and a question no type can
+  answer, which is a gap;
+- an answer with no read behind it is recorded as a gap; a call to a landing type's
+  tool is refused and never run; a cited key the reads do not return fails `evidence`;
+  a run stopped by the cap is cancelled with no answer;
+- the task refuses with no approval, with no key, over the cap, and for a question
+  still holding a slot, each before any call, run or file; with the guard passed it
+  writes a record per question, the overlay and the summary.

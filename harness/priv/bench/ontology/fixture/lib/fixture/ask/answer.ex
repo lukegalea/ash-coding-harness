@@ -65,7 +65,7 @@ defmodule Fixture.Ask.Answer do
       not refs?(value["refs"]) && ~s("refs" must be a list of source keys, as strings),
       not (is_nil(value["gap"]) or value["gap"] in @gap_kinds) &&
         ~s("gap" must be null or one of #{Enum.join(@gap_kinds, ", ")}),
-      missing == [] and is_nil(value["answer"]) == is_nil(value["gap"]) &&
+      (missing == [] and is_nil(value["answer"]) == is_nil(value["gap"])) &&
         ~s(set exactly one of "answer" and "gap")
     ]
     |> Enum.filter(&is_binary/1)

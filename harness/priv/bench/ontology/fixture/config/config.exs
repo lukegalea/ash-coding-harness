@@ -2,7 +2,7 @@ import Config
 
 config :fixture,
   ecto_repos: [Fixture.Repo],
-  ash_domains: [Fixture.Security, Fixture.Landing, Fixture.Library],
+  ash_domains: [Fixture.Security, Fixture.Landing, Fixture.Library, Fixture.Execution],
   # The domains whose types hold landed source rows. The asker is granted a read on
   # every other type of the question domains and on none of these.
   landing_domains: [Fixture.Landing],
@@ -13,6 +13,15 @@ config :fixture,
 config :ash, default_string_length_count: :codepoints
 
 config :ash_platform, actor_context: Fixture.Security.ActorContext
+
+# The asker's model (`mix fixture.ask`). The key is read from the variable named here when
+# a call is made, never stored; the price is what the task's cost estimate and cap use,
+# in US dollars per million tokens. Nothing here reaches the harness's own config.
+config :fixture, Fixture.Execution.Runtime,
+  provider: :openrouter,
+  model: "deepseek/deepseek-v4.1-flash-1214",
+  api_key_env: "OPENROUTER_API_KEY",
+  price: %{input: 0.15, output: 0.60}
 
 config :logger, level: :info
 

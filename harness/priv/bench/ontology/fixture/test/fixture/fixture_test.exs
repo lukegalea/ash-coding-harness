@@ -22,9 +22,12 @@ defmodule Fixture.FixtureTest do
     assert [:source, :stream, :external_id, :region] in keys
   end
 
+  # The grading machinery (`Fixture.Execution`: agent versions, runs, steps, invocations)
+  # is never offered to the asker as a tool, so its actions declare nothing.
   test "every action of every resource declares what it does" do
     undeclared =
       for domain <- Application.fetch_env!(:fixture, :ash_domains),
+          domain != Fixture.Execution,
           resource <- Ash.Domain.Info.resources(domain),
           action <- Ash.Resource.Info.actions(resource),
           not AshAgent.Effects.Info.declared?(resource, action.name),
