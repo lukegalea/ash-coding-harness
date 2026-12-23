@@ -28,8 +28,9 @@ A verdict is one of `met`, `not_met`, `insufficient` (the checks could not decid
 `blocked_on` is a closed set: `review` (a person decides the result), `approval` (a person approves a
 tool call), `limit` (an envelope meter is spent), `model_unavailable` (the run failed because the model
 could not be reached), `deadline` (its time ran out), `stuck` (the run met the same failing result or
-write-scope refusal again and again and was parked for a person, `Harness.Loop.DeadEnd`; `resume` with a note
-lets it on, `continue` carries on a run that ran out of parks), `none`. A caller maps
+write-scope refusal again and again and was parked for a person — `Harness.Loop.DeadEnd`, and under `:stop`
+supervision also the package's `loop_repeat`/`rerun_failing` guards, which park instead of failing;
+`resume` with a note lets it on, `continue` carries on a run that ran out of parks), `none`. A caller maps
 each to one action.
 
 `decide(:accept)` is bound to the digest `diff` returned. If the worktree moved since, it is refused
@@ -115,11 +116,13 @@ key or field is refused, as is a value that is not of its kind.
 
 `submit --repo <path> --data <dir>` stages the data: it copies `<dir>` to `path` in the new checkout
 and removes write permission from the copy (file mode, not a mount: a read-only mount is a sandbox's
-to give). The task is refused, and its checkout removed, when no `--data` is given for a task that
+to give). A worker that runs as root ignores file modes, so mode-only read-only holds only for a
+non-root worker (or a read-only mount); the `AC-data` digest check still holds either way. The task is refused, and its checkout removed, when no `--data` is given for a task that
 declares data (or `--data` for one that declares none); when the copy's digest is not the task's;
 when git does not ignore the data path (its files would count as the run's changes, so the
 repository's `.gitignore` must cover it); when a scope glob covers a staged file; or when the setup
-exits non-zero, runs out of its timeout, or leaves a change git does not ignore. A link, a file name
+exits non-zero, runs out of its timeout, or leaves a change git does not ignore. The suite's
+read-only probes assert the mode bits and only attempt a write as a non-root worker. A link, a file name
 with a newline or a backslash, and an empty directory are refused rather than digested.
 
 A task with data is judged by a third criterion, `AC-data`: a locked check that recomputes the

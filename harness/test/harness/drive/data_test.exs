@@ -122,7 +122,12 @@ defmodule Harness.Drive.DataTest do
         assert Bitwise.band(File.stat!(path).mode, 0o222) == 0, path
       end
 
-      assert {:error, _} = File.write(Path.join(dest, "items.csv"), "changed")
+      # Root ignores file modes, so the write probe only holds for a non-root worker.
+      uid = System.cmd("id", ["-u"]) |> elem(0) |> String.trim()
+
+      if uid != "0" do
+        assert {:error, _} = File.write(Path.join(dest, "items.csv"), "changed")
+      end
     end
 
     test "refuses a missing source and a destination that exists", %{dir: dir, src: src} do

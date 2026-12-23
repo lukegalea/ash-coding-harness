@@ -302,6 +302,27 @@ defmodule Harness.AgentRuntime do
     end
   end
 
+  # A package guard (`AshAgent.Loop.Guards`) has failed the run: the same call or the same failing
+  # rerun, counted over the whole conversation. Under `:stop` supervision that is a dead end a
+  # person must look at, so it parks instead: the conversation and the blocked reason survive, a
+  # `resume` with a note carries on, and the package's park cap (`max_parks`) still ends a run
+  # nobody repairs. Under `:observe` and `:steer` the guard's fail stands.
+  @guard_codes ["loop_repeat", "rerun_failing", "no_progress_reading"]
+
+  defp apply_dead_end({:fail, :permanent, code, reason}, _messages) when code in @guard_codes do
+    case supervision() do
+      :stop ->
+        :telemetry.execute([:harness, :loop, :guard_park], %{parked: 1}, %{code: code})
+
+        Logger.info("harness guard: #{code} parks the run under :stop supervision: #{reason}")
+
+        {:park, :needs_person, code <> ": " <> reason}
+
+      _ ->
+        {:fail, :permanent, code, reason}
+    end
+  end
+
   defp apply_dead_end(fail, _messages), do: fail
 
   defp add_edit_policy_note({:ok, prepared}, messages, run) do

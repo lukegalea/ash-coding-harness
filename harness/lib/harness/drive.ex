@@ -736,7 +736,24 @@ defmodule Harness.Drive do
     end
   end
 
+  # A refusal names its reasons ("not_resumable: not parked, or ..."), not the Ash
+  # error's class render ("Invalid Error", "Bread Crumbs", file/line frames).
+  defp format(%{errors: errors}) when is_list(errors) do
+    errors
+    |> Enum.map(&short_reason/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> case do
+      [] -> "refused"
+      reasons -> Enum.join(reasons, "; ")
+    end
+  end
+
   defp format(%{__exception__: true} = error), do: Exception.message(error)
   defp format(other) when is_binary(other), do: other
   defp format(other), do: inspect(other)
+
+  defp short_reason(%{message: m}) when is_binary(m) and m != "", do: m
+  defp short_reason(%{field: f, message: m}) when is_binary(m) and m == "", do: to_string(f)
+  defp short_reason(_), do: nil
 end
