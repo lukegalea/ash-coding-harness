@@ -27,7 +27,13 @@ defmodule Harness.Tools.Kit do
   alias Harness.Tools.Local
   alias Harness.Tools.ShellGuard
 
-  @project "harness"
+  # The app-relative path helpers: `Harness.Action.Run.app_dir/1` is the one resolver.
+  defp app_rel(root) do
+    case Harness.Action.Run.app_dir(root) do
+      {:ok, rel} -> rel
+      {:error, _teaching} -> "harness"
+    end
+  end
 
   @tools ~w(read grep glob edit apply_edit write shell run test diagnostics edit_symbol edit_section edit_json rewrite)
 
@@ -180,7 +186,10 @@ defmodule Harness.Tools.Kit do
 
   defp run(root, "test", args), do: Local.run_tests(root, args)
 
-  defp run(root, "diagnostics", _args), do: Kit.Diagnostics.run(root, project: @project)
+  # The workspace's Mix app, resolved as the `run` catalog's mix verbs resolve it: one
+  # project at the root of a foreign task repository, `harness/` in the harness's own.
+  defp run(root, "diagnostics", _args),
+    do: Kit.Diagnostics.run(root, project: app_rel(root))
 
   # Structured edits (engine 3.3).
   defp run(root, "edit_symbol", args) do
@@ -211,7 +220,9 @@ defmodule Harness.Tools.Kit do
   defp run(root, "rewrite", args) do
     opts =
       [
-        paths: arg(args, "paths") || ["#{@project}/lib/**/*.ex", "#{@project}/test/**/*.exs"],
+        paths:
+          arg(args, "paths") ||
+            [Path.join(app_rel(root), "lib/**/*.ex"), Path.join(app_rel(root), "test/**/*.exs")],
         dry_run: arg(args, "apply") != true,
         scope: args["__write_scope"],
         inside: arg(args, "inside"),

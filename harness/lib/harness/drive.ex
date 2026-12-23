@@ -166,6 +166,13 @@ defmodule Harness.Drive do
     end
   end
 
+  # A Mix checkout with no declared setup fetches its dependencies once, so `deps/` exists
+  # for the agent to read (the bench lane's foreign-task calibration: a run searched
+  # `deps/ash/lib` for the framework's DSL, found nothing, and wrote resources that do not
+  # compile). Found by resolving the app the way the `run` catalog does
+  # (`Harness.Action.Run.app_dir/1`). A checkout that is no Mix project is left alone.
+  @default_deps_s 600
+
   # Stage and check the task's data, then run its setup, in the run's checkout.
   defp prepare(task, workspace, opts) do
     with :ok <-
@@ -224,26 +231,50 @@ defmodule Harness.Drive do
     end
   end
 
-  defp run_setup(nil, _dir), do: :ok
+  defp run_setup(nil, dir), do: default_setup(dir)
 
   defp run_setup(%{command: command, timeout: timeout}, dir) do
     case Setup.run(dir, command, timeout) do
-      :ok ->
-        case Checkout.status(dir, nil) do
-          {:ok, ""} ->
-            :ok
+      :ok -> ensure_clean(dir, "setup")
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
-          {:ok, listed} ->
-            {:error,
-             "setup changed files git does not ignore, which would count as the run's changes: " <>
-               (listed |> String.split("\n", trim: true) |> Enum.join(", "))}
+  # No filesystem checkout (a workspace of its own without a path): nothing to fetch into.
+  defp default_setup(nil) do
+    File.write!("/tmp/ach-dsetup.txt", "nil clause")
+    :ok
+  end
 
-          {:error, reason} ->
-            {:error, "cannot read the checkout's status after setup: #{reason}"}
+  defp default_setup(dir) do
+    File.write!("/tmp/ach-dsetup.txt", "generic clause: " <> inspect(dir))
+
+    case Harness.Action.Run.app_dir(dir) do
+      {:ok, rel} ->
+        dir = if rel == ".", do: dir, else: Path.join(dir, rel)
+
+        case Setup.run(dir, "mix deps.get", @default_deps_s) do
+          :ok -> ensure_clean(dir, "the default deps setup")
+          {:error, reason} -> {:error, "the default deps setup failed: " <> reason}
         end
 
+      {:error, _no_mix_project} ->
+        :ok
+    end
+  end
+
+  defp ensure_clean(dir, what) do
+    case Checkout.status(dir, nil) do
+      {:ok, ""} ->
+        :ok
+
+      {:ok, listed} ->
+        {:error,
+         "#{what} changed files git does not ignore, which would count as the run's changes: " <>
+           (listed |> String.split("\n", trim: true) |> Enum.join(", "))}
+
       {:error, reason} ->
-        {:error, reason}
+        {:error, "cannot read the checkout's status after #{what}: #{reason}"}
     end
   end
 

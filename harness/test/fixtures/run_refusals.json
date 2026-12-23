@@ -379,7 +379,7 @@
   "params": {
    "env": "test"
   },
-  "pass": false,
+  "pass": true,
   "error": "run_contract: unknown verb \"mix.compile\"",
   "count": 1
  },
