@@ -1,10 +1,11 @@
 defmodule Fixture.Ask.Evidence do
   @moduledoc """
   The evidence behind an answer: every read the run made that succeeded, run again after
-  the run, as the asker, through `AshAgent.Run.Toolset.run_read/3`, and the source keys
-  of every row it returns.
+  the run, as the asker, through `AshAgent.Run.Toolset.run_read/3`, and the address of
+  the landed row behind every row it returns (each `origins` entry's `source_record_id`,
+  written as its address by `Fixture.Ask.Address`).
 
-  The keys are what the run's reads returned, never more:
+  The addresses are what the run's reads returned, never more:
 
     * a row read (`run_query`, the default) is re-run with its own arguments, limit,
       offset and cursor included, so its keys are the rows the model was shown;
@@ -15,10 +16,12 @@ defmodule Fixture.Ask.Evidence do
 
   The rows read for one answer stop at a cap (10,000 by default). A read that reaches it
   says so (`capped`), and the keys past it are not read. A re-run that fails is listed
-  with its text, never taken as an empty result.
+  with its text, never taken as an empty result, and so is an origin whose key has no
+  address.
   """
 
   alias AshAgent.Run.Toolset
+  alias Fixture.Ask.Address
 
   @cap 10_000
   @page 250
@@ -33,12 +36,13 @@ defmodule Fixture.Ask.Evidence do
 
   @doc """
   Re-runs each successful call of `calls` that `toolset` offers as an in-loop read, with
-  `context` (the asker's). Returns `%{keys, reads, rows, capped, errors}`: `keys` sorted
-  and unique, `reads` the calls re-run, `rows` the rows read, `errors` one
-  `%{name, error}` per re-run that failed.
+  `context` (the asker's), and addresses what they return under `base` (the slice's).
+  Returns `%{keys, reads, rows, capped, errors}`: `keys` the addresses, sorted and unique,
+  `reads` the calls re-run, `rows` the rows read, `errors` one `%{name, error}` per
+  re-run that failed and per origin with no address.
   """
-  @spec collect([call()], Toolset.t(), map(), pos_integer()) :: map()
-  def collect(calls, toolset, context, cap \\ @cap) do
+  @spec collect([call()], Toolset.t(), map(), String.t(), pos_integer()) :: map()
+  def collect(calls, toolset, context, base, cap \\ @cap) do
     initial = %{keys: [], reads: 0, rows: 0, capped: false, errors: []}
 
     calls
@@ -49,15 +53,32 @@ defmodule Fixture.Ask.Evidence do
         _not_offered -> acc
       end
     end)
+    |> address(base)
     |> then(fn acc ->
       %{acc | keys: acc.keys |> Enum.uniq() |> Enum.sort(), errors: Enum.reverse(acc.errors)}
     end)
   end
 
-  @doc "The SHA-256 of `keys`, sorted and joined by newlines, in lowercase hex."
+  defp address(acc, base) do
+    Enum.reduce(acc.keys, %{acc | keys: []}, fn key, acc ->
+      case Address.of_key(key, base) do
+        {:ok, address} ->
+          %{acc | keys: [address | acc.keys]}
+
+        {:error, why} ->
+          %{acc | errors: [%{"name" => "address", "error" => why} | acc.errors]}
+      end
+    end)
+  end
+
+  @doc """
+  The SHA-256 of `keys`, unique, sorted and joined by newlines, in lowercase hex: the
+  grader's digest of a set of addresses.
+  """
   @spec digest([String.t()]) :: String.t()
   def digest(keys) do
     keys
+    |> Enum.uniq()
     |> Enum.sort()
     |> Enum.join("\n")
     |> then(&:crypto.hash(:sha256, &1))

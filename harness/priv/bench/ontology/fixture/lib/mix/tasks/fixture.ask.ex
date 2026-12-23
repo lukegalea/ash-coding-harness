@@ -5,7 +5,7 @@ defmodule Mix.Tasks.Fixture.Ask do
   Asks each question of a JSON Lines file through the asker (`Fixture.Ask`) and writes
   one `AshAcceptance.AgentRun` JSON per question.
 
-      mix fixture.ask --questions QUESTIONS.jsonl --out DIR [--seed N | --tenant ID] [--max-cost-usd 1.00]
+      mix fixture.ask --questions QUESTIONS.jsonl --out DIR [--seed N | --tenant ID --slice SLICE_ID] [--max-cost-usd 1.00]
 
   The model is the one `config :fixture, Fixture.Execution.Runtime` names, reached
   through OpenRouter. Before anything else the task prints the cost bound and the cap,
@@ -19,7 +19,9 @@ defmodule Mix.Tasks.Fixture.Ask do
 
   `--tenant ID` asks in a tenant that already holds landed and projected rows; without
   it, a new tenant is made and the fixture's sample data loaded into it (`--seed`,
-  default 1). `FIXTURE_DATABASE` and `PGPORT` name the database, as for the tests.
+  default 1). Evidence is cited as addresses under `https://<authority>/<slice>`
+  (`config :fixture, :address`), where the slice is `--slice`, required with `--tenant`,
+  or `seed-<N>`. `FIXTURE_DATABASE` and `PGPORT` name the database, as for the tests.
   See `Fixture.Ask.Command` for the files written.
   """
 
