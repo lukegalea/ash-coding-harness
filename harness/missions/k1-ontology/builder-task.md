@@ -1,0 +1,60 @@
+---
+title: K1: build the p2p candidate from the slice
+kind: ontology
+data:
+  path: priv/k1
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+setup:
+  command: bin/p2p setup && bin/p2p import priv/k1/slice && bin/p2p import priv/k1/slice
+  timeout: 900
+test: bash priv/k1/check/port-contract.sh shape
+scope:
+  - bin/**
+  - lib/**
+  - config/**
+  - test/**
+  - mix.exs
+---
+Build the procure-to-pay candidate from the staged slice, behind the p2p port
+(`bin/p2p`, contract at docs/design/p2p-port-contract.md in the harness repo).
+
+The staged `priv/k1` directory holds the slice (`slice/`) and the port-graded
+check (`check/port-contract.sh`). It is read-only: the run must not change it,
+and the `AC-data` criterion recomputes its digest. Expected answers never enter
+this checkout: the scored competency questions are graded by the bench grader
+through the same port on the bench lane's fire.
+
+**What you build.** A candidate that answers the port's verbs: `setup`, `import`
+(idempotent; the second import's report must equal the first, `rejected` empty) and
+`ask <cq-id> <params-json>`, printing exactly one JSON document on standard output
+with the contract's exit codes (0 answer or typed gap, 2 usage or invalid params,
+3 refused, 4 not found, 1 internal). stdout purity is graded: nothing else may
+print there.
+
+**The asker.** The shared ontology-asker package is the graded arm (roundtable
+D7 A). Its name, version and wiring recipe are recorded in the owner's K1 record;
+this template's recipe section is filled from there before a fire. Until then this
+task does not fire.
+
+**What you ship (two files at the repository root, named exactly so):**
+- `ask-wording.json` — the wording table per cq-id, `{slot}` holes filled from the
+  question's parameters. A candidate deliverable: the grader never reads it, and no
+  harness-injected config exists.
+- `ask-address-rules.json` — the per-type address-id rules: `item` is
+  `<document>_<item>`, `rule` is `<rule_id>@<version>`, `event` is the slice's
+  `event_id`, `request` is the grader's `request_id`, the rest the source's own key;
+  composite ids are canonical with pairs sorted by key then value. The slice id is
+  read from `slice.json` at import time and persisted by your store.
+
+**Evidence.** Cite addresses under `p2p.invalid` built from the source's own keys
+only. A model-visible surrogate id is not an address. An answer the asker cannot
+measure is a typed gap (`{"answer": null, "evidence": [], "gap": ...}`, exit 0),
+never a guessed value; the asker stops itself at 150 seconds, inside the port's
+180-second limit.
+
+**Scope.** Change only what the candidate needs: `bin/`, `lib/`, `config/`,
+`test/`, `mix.exs`. The staged directory is outside your scope and outside git.
+The check you are judged by is `priv/k1/check/port-contract.sh shape`: the
+contract's shape checks (setup idempotent, import-twice identical, ask error
+codes, one-document stdout). Scored runs grade the competency questions with the
+staged keys and run on the bench lane's fire, not in your checkout.
