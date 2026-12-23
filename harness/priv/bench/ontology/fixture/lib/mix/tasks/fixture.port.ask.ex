@@ -14,8 +14,6 @@ defmodule Mix.Tasks.Fixture.Port.Ask do
 
   use Mix.Task
 
-  require Logger
-
   @requirements ["app.config"]
 
   @impl Mix.Task
