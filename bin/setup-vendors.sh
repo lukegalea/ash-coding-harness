@@ -55,5 +55,6 @@ add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "$(pin as
 add ash_agent_tools "https://github.com/lukegalea/ash_agent_tools.git" "$(pin ash_agent_tools)"
 add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "$(pin ash_judgments)"
 add ash_acceptance  "https://github.com/lukegalea/ash_acceptance.git"  "$(pin ash_acceptance)"
+add ash_asker       "https://github.com/lukegalea/ash_asker.git"       "$(pin ash_asker)"
 
 echo "vendors ready: $(ls -d */ | tr '\n' ' ')"
