@@ -368,6 +368,17 @@ class NeverInUnmeasured(unittest.TestCase):
         self.assertEqual((rows["s1-003"]["verdict"], rows["s1-003"]["why"]),
                          ("unknown", "key: the answer does not fit the template's answer type"))
 
+    def test_a_nullable_member_holding_a_value_fits_its_base_type(self):
+        w = World(self)
+        w.keys["stage1"].append({"id": "s1-005", "cq": "CQ-1.10", "mode": "KP",
+                                 "params": {"item": A("item", "D2_00010"), "as_of": T},
+                                 "answer": {"removed": True, "by_kind": "human", "before_clear": True},
+                                 "support": [A("event", "e1"), A("event", "e2")]})
+        w.responses = good_responses(w.keys)
+        rows = w.rows("1")
+        self.assertEqual((rows["s1-005"]["verdict"], rows["s1-005"]["why"], rows["s1-005"]["met"]),
+                         ("in", None, True))
+
     def test_a_gap_key_needs_a_kind_and_only_a_kind(self):
         w = World(self)
         s1 = w.keys["stage1"]

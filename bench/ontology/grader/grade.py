@@ -23,7 +23,7 @@ An ask that cannot answer prints a null answer, no evidence and a gap kind (`unr
 (`gap: <kind>`; when no kind the port defines was given, `gap: unknown kind`). A key instance whose answer is null
 expects a gap and names the kind it expects in its own `gap` field: `in` only when the run answers null with the
 same kind, `unknown` on another kind or on none, `out` when the run answers where none should exist; such an
-instance's evidence is not checked.
+ instance's evidence is not checked.
 
  A member type ending in `?` (`label?`, `bool?`, `money?`, ...) is one the mission marks nullable inside an
  otherwise answered record (CQ-1.10's `before_clear` is null unless both events exist): null equals
@@ -275,8 +275,10 @@ def compare(spec, got, want):
 def fits(spec, v, addr):
     """A key's value has the shape its template's answer type names."""
     if isinstance(spec, str):
-        if spec.endswith("?") and v is None:
-            return True
+        if spec.endswith("?"):
+            if v is None:
+                return True
+            spec = spec[:-1]              # a value compares by the type without the ?
         if spec in ("money", "money?"):
             return money_eq(v, v)
         if spec == "count":
