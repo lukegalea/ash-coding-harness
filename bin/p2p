@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The p2p port (docs/design/p2p-port-contract.md) for the ontology candidate:
+# the lending-library fixture plus the ontology asker
+# (harness/priv/bench/ontology/fixture). Stage 1 implements the ask verb; the
+# candidate's setup and import verbs are the fixture project's, not the asker's.
+#
+# Contract shape honoured here: stdout carries one JSON document and nothing
+# else (compile output is pushed to stderr), the exit code is the contract's,
+# and an error is {"error": {"code", "message"}} on stdout with a non-zero exit.
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FIXTURE="$REPO/harness/priv/bench/ontology/fixture"
+
+error() { # code message -> contract error document on stdout, non-zero exit
+  printf '{"error": {"code": "%s", "message": "%s"}}\n' "$1" "$2"
+  exit "${3:-1}"
+}
+
+verb="${1:-}"
+[ -n "$verb" ] || error "invalid_params" "usage: p2p VERB [args]" 2
+
+case "$verb" in
+  ask)
+    [ -d "$FIXTURE" ] || error "internal" "fixture project missing at $FIXTURE" 1
+    command -v mix >/dev/null 2>&1 \
+      || error "internal" "mix is not on PATH (run inside the devenv)" 1
+    shift
+    cd "$FIXTURE" || error "internal" "cannot enter $FIXTURE" 1
+    # Compile first with its output on stderr, then run the task with compile
+    # and dep checks off: mix prints compile noise to stdout, and one vendored
+    # path dependency currently recompiles on every invocation, which would
+    # otherwise leak its banner into the one JSON document the contract allows
+    # on stdout.
+    mix compile 1>&2 || error "internal" "the fixture project does not compile" 1
+    exec mix run --no-compile --no-deps-check \
+      -e 'Mix.Task.run("fixture.port.ask", System.argv())' -- "$@"
+    ;;
+  *)
+    # setup, import, the policy verbs and serve are the candidate's later
+    # verbs (contract section 3); the ontology candidate does not offer them.
+    error "invalid_params" "verb '$verb' is not implemented by the ontology candidate" 2 ;;
+esac
