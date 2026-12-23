@@ -40,6 +40,14 @@ defmodule Harness.Mission.Missions do
   The same, over an item map instead of a catalogue key — the shape
   `Harness.Mission.Delegation.child_item/3` builds for a criteria subset of a
   parent item, so a child mission is one of these with its own lock.
+
+  `:delegate_to` bounds the agents a run of the mission may start with
+  `delegate` (`admitted_agents`, `AshAgent.Mission.Admission`): a list of
+  agent keys, each admitted at the version published at define time (the
+  approval covers one version's instructions, so a later publish of a role
+  is not admitted by an old approval). `delegate` refuses an agent or version
+  outside the list through the root run, children and grandchildren alike;
+  absent, the mission bounds nothing, as before.
   """
   @spec define_and_approve_item(map(), keyword()) ::
           {:ok, Ash.Resource.record()} | {:error, term()}
@@ -47,9 +55,10 @@ defmodule Harness.Mission.Missions do
     actor = Keyword.get(opts, :actor, Identity.owner_actor())
     agent = Keyword.get(opts, :agent, "coder")
 
-    with {:ok, version} <- published_version(agent) do
+    with {:ok, version} <- published_version(agent),
+         {:ok, admitted} <- admitted_agents(opts) do
       item
-      |> define(agent, version, opts, actor)
+      |> define(agent, version, opts, actor, admitted)
       |> case do
         {:ok, mission} ->
           mission
@@ -104,7 +113,7 @@ defmodule Harness.Mission.Missions do
 
   defp record_before(_attrs), do: :ok
 
-  defp define(item, agent, version, opts, actor) do
+  defp define(item, agent, version, opts, actor, admitted) do
     attrs =
       item
       |> Map.take([
@@ -119,7 +128,8 @@ defmodule Harness.Mission.Missions do
         :write_scope
       ])
       |> Map.merge(%{agent_key: agent, agent_version_id: version.id})
-      |> Map.merge(Map.new(Keyword.drop(opts, [:actor, :agent])))
+      |> Map.merge(Map.new(Keyword.drop(opts, [:actor, :agent, :delegate_to])))
+      |> Map.merge(admitted)
       |> Map.update(:write_scope, %{"actions" => targets(version)}, &with_actions(&1, version))
 
     Mission
@@ -136,6 +146,34 @@ defmodule Harness.Mission.Missions do
 
   defp targets(version) do
     for %{"target" => target} <- version.toolset || [], uniq: true, do: target
+  end
+
+  # The admitted_agents list for the approval: one entry per key in
+  # `:delegate_to`, pinned to that key's latest published version. An
+  # unknown key refuses the define, before any approval exists.
+  defp admitted_agents(opts) do
+    case opts[:delegate_to] do
+      nil ->
+        {:ok, %{}}
+
+      keys when is_list(keys) ->
+        Enum.reduce_while(keys, {:ok, []}, fn key, {:ok, acc} ->
+          case published_version(key) do
+            {:ok, version} ->
+              {:cont, {:ok, [%{"key" => key, "version_id" => version.id} | acc]}}
+
+            other ->
+              {:halt, other}
+          end
+        end)
+        |> case do
+          {:ok, list} -> {:ok, %{:admitted_agents => Enum.reverse(list)}}
+          other -> other
+        end
+
+      other ->
+        {:error, "delegate_to must be a list of agent keys, got: #{inspect(other)}"}
+    end
   end
 
   defp published_version(agent) do
