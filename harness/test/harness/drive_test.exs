@@ -574,6 +574,182 @@ defmodule Harness.DriveTest do
     end
   end
 
+  describe "landing a change" do
+    setup do
+      {:ok, _} = Application.ensure_all_started(:harness)
+
+      unless table?("agent_missions"),
+        do: raise("harness test database is not migrated (agent_missions missing)")
+
+      runtime = Application.get_env(:harness, Harness.AgentRuntime, [])
+      done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+      Application.put_env(
+        :harness,
+        Harness.AgentRuntime,
+        runtime
+        |> Keyword.put(:req_llm, ScriptedModel)
+        |> Keyword.put_new(:model, "openai:gpt-4o-mini")
+      )
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs -> [] end
+      )
+
+      repo = git_repo!()
+      worktrees = Harness.TestTmp.dir("drive-landing-worktrees")
+      System.put_env("HARNESS_DRIVE_WORKTREES", worktrees)
+      key = "drive-land-#{System.unique_integer([:positive])}"
+      version = publish!(key)
+
+      on_exit(fn ->
+        System.delete_env("HARNESS_DRIVE_WORKTREES")
+        Application.put_env(:harness, Harness.AgentRuntime, runtime)
+
+        if done,
+          do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+          else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+
+        cleanup_repo_task(version.id)
+        File.rm_rf!(repo)
+        File.rm_rf!(worktrees)
+      end)
+
+      %{repo: repo, key: key, worktrees: worktrees}
+    end
+
+    # Submit, run the scripted run to its end, and accept the diff; the accepted run is what
+    # land/2 lands. The run's change is made directly in its worktree (the scripted model
+    # makes no tool calls), so the diff, the gate and the conflict all see it.
+    defp accepted_run!(repo, worktrees, key, task) do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+      assert {:ok, %{run_id: run_id}} =
+               Drive.submit(task, repo: repo, agent: key, key: key)
+
+      worktree = Path.join(worktrees, key)
+      File.mkdir_p!(Path.join(worktree, "lib"))
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+
+      assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
+      assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
+      assert {:ok, %{status: :completed}} = Drive.decide(run_id, :accept, digest: digest)
+
+      run_id
+    end
+
+    defp lock_table! do
+      table = :harness_drive_integration_locks
+
+      if :ets.whereis(table) == :undefined do
+        try do
+          :ets.new(table, [:named_table, :public, :set])
+        rescue
+          ArgumentError -> :ok
+        end
+      end
+
+      table
+    end
+
+    test "a completed, accepted run lands: the base branch moves, the checkout is released",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+
+      assert {:ok, %{run_id: ^run_id, commit: sha, branch: "main"}} =
+               Drive.land(run_id, task: @task)
+
+      assert is_binary(sha) and String.length(sha) == 40
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+      assert git!(repo, ["branch", "--list", "harness/*"]) == ""
+
+      # The checkout is released: this run's worktree is gone.
+      refute File.dir?(Path.join(worktrees, key))
+    end
+
+    test "a landing whose scope overlaps one already in flight is refused with the run to follow; disjoint scopes land together",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      base = git!(repo, ["rev-parse", "main"])
+
+      # Another landing on the same base commit, overlapping scope: refused, naming the run.
+      table = lock_table!()
+      :ets.insert(table, {"other-run", base, ["lib/**"], "other-run"})
+
+      assert {:busy, follow: "other-run"} = Drive.land(run_id, task: @task)
+      assert :ets.tab2list(table) |> Enum.any?(&match?({"other-run", ^base, _, _}, &1))
+
+      # The overlapping row gone: the same landing now runs the whole way.
+      :ets.delete(table, "other-run")
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: @task)
+    end
+
+    test "a landing with a disjoint scope is not excluded by one in flight and lands",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      base = git!(repo, ["rev-parse", "main"])
+      table = lock_table!()
+      :ets.insert(table, {"other-run", base, ["data/**"], "other-run"})
+
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: @task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    test "a conflicting rebase aborts, leaves the checkout, and starts one continue run",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+
+      # Main adds the same file with different content: the rebase is an add/add conflict.
+      File.write!(Path.join(repo, "lib/greeting.txt"), "world\n")
+      git!(repo, ["add", "."])
+      git!(repo, ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-m", "world"])
+
+      assert {:conflict, %{continue_run_id: continue_run_id, files: files}} =
+               Drive.land(run_id, task: @task)
+
+      assert is_binary(continue_run_id)
+      assert files == ["lib/greeting.txt"]
+
+      # The abort: main keeps its own content, the task's worktree is still there.
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "world"
+      assert {:ok, %{status: :completed}} = Drive.status(run_id)
+
+      # Exactly one continue run, in the same workspace, still queued (nothing drives it).
+      {:ok, %{rows: rows}} =
+        Ecto.Adapters.SQL.query(Repo, "SELECT id, status FROM runs WHERE id = $1", [
+          Ecto.UUID.dump!(continue_run_id)
+        ])
+
+      assert rows == [[Ecto.UUID.dump!(continue_run_id), "queued"]]
+    end
+
+    test "a gate that fails after the rebase lands nothing and says so",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      sha_before = git!(repo, ["rev-parse", "main"])
+
+      gate_task = """
+      ---
+      title: Add a greeting
+      test: test -f lib/absent.txt
+      scope:
+        - lib/**
+      ---
+      Create lib/greeting.txt saying hello.
+      """
+
+      assert {:gate, %{reason: reason}} = Drive.land(run_id, task: gate_task)
+      assert reason =~ "the gate failed"
+
+      # Nothing landed: main is where it was, the checkout keeps the rebased change.
+      assert git!(repo, ["rev-parse", "main"]) == sha_before
+      assert git!(repo, ["branch", "--list", "harness/*"]) != ""
+    end
+  end
+
   describe "the environment contract" do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)

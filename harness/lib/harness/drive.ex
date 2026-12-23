@@ -35,7 +35,7 @@ defmodule Harness.Drive do
 
   require Ash.Query
 
-  alias Harness.Drive.{Checkout, Contract, Data, Diff, Setup, Task}
+  alias Harness.Drive.{Checkout, Contract, Data, Diff, Integration, Setup, Task}
   alias Harness.Execution.{Identity, Run, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
@@ -726,6 +726,15 @@ defmodule Harness.Drive do
 
   defp optional_text(nil), do: :ok
   defp optional_text(text), do: require_text(text, :note_required)
+
+  @doc """
+  Land the accepted change of a completed run into its repository: rebase onto the fresh base,
+  rerun the task's check, fast-forward the base branch one change at a time. See
+  `Harness.Drive.Integration.land/2` for the outcome shapes; `opts[:task]` is the task text the
+  run was submitted with, which carries the scope the landing locks and the gate it reruns.
+  """
+  @spec land(String.t(), keyword()) :: Harness.Drive.Integration.outcome()
+  def land(run_id, opts \\ []), do: Integration.land(run_id, opts)
 
   @doc "Cancel a run that has not finished."
   @spec cancel(String.t()) :: {:ok, map()} | {:error, term()}

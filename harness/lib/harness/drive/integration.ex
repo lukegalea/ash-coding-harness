@@ -1,0 +1,333 @@
+# SPDX-FileCopyrightText: 2026 Luke Galea
+#
+# SPDX-License-Identifier: MIT
+defmodule Harness.Drive.Integration do
+  @moduledoc """
+  Land an accepted task checkout into its repository: rebase onto the fresh base, rerun the
+  task's check (the repository's gate as the task declares it), then move the landing branch to
+  the rebased head — one change at a time, and a failing gate is never merged.
+
+  The landing branch is where the change goes back to: `opts[:base_branch]`, or, when unnamed,
+  the one local branch whose tip is the checkout's base commit (refused when none or several
+  carry it, so a change never lands to a guess). The move is a `git update-ref` of that branch
+  to the rebased head in the common repository: the branch may be checked out in the
+  repository's own working tree, where a fetch would refuse, and on a forge this step is a push.
+  It is a fast-forward by construction — the head was rebased onto the base a step before.
+
+  The write scope is the lock. Two landings whose scopes overlap run in sequence: `land/2` holds
+  an in-process lock on the scope pair while it works, and a landing that overlaps one in flight
+  is refused `{:busy, follow:}` with the run it must follow. The lock is this VM's operational
+  state; a landing never survives a restart, so nothing holds over one. (A fleet-wide lock is a
+  `git update-ref` claim in the repository — the design note's next step, not this one.)
+
+  A rebase that conflicts aborts, starts the design's narrow `continue` run on the same run
+  (its note names the conflicted files and the fresh base), and returns `{:conflict, ...}` with
+  the new run's id. The ended run stays as it was; the continuation's tests decide whether the
+  resolution lands. A gate that fails after the rebase leaves the worktree rebased, returns
+  `{:gate, ...}` and lands nothing. A landed checkout is released: its change is in the landing
+  branch, so the task's branch is deleted and the workspace torn down, the same end a refused
+  submit leaves.
+
+  The run must be `completed` — its checks found it met, or a person accepted it — and live on a
+  task checkout (`Harness.Drive.Checkout`, branch `harness/<key>`). A run nobody decided on is
+  refused, so a diff nobody read never lands. No agent runs git: landing is this module's job,
+  reached as `Harness.Drive.land/2` and as `harness land <run>` on the CLI. The design note is
+  `docs/design/2026-12-23-work-repo-governance.md`, "Integration, environment and pins"; the
+  issue is #172.
+  """
+
+  alias Harness.Drive.{Checkout, Setup}
+  alias Harness.Drive.Task
+  alias Harness.Execution.Identity
+  alias Harness.Mission.Workspace
+
+  @table :harness_drive_integration_locks
+
+  @typedoc "The outcome of `land/2`."
+  @type outcome ::
+          {:ok, %{run_id: String.t(), commit: String.t(), branch: String.t()}}
+          | {:conflict, %{continue_run_id: String.t() | nil, files: [String.t()]}}
+          | {:gate, %{reason: String.t()}}
+          | {:busy, %{follow: String.t()}}
+          | {:error, String.t()}
+
+  @doc """
+  Land the accepted change of `run_id`. `opts[:task]` is the task text the run was submitted
+  with: its `scope:` is the write scope the landing locks and its `test:` is the gate rerun
+  after the rebase. Without it the scope is empty (so no other landing is excluded) and no gate
+  runs; only a caller that holds the task should land without it. `opts[:base_branch]` names the
+  landing branch when the base commit's branch is not unambiguous.
+  """
+  @spec land(String.t(), keyword()) :: outcome()
+  def land(run_id, opts \\ []) do
+    with {:ok, run} <- landed_run(run_id),
+         {:ok, workspace, checkout} <- checkout_of(run),
+         {:ok, task} <- task(opts[:task]),
+         {:ok, landing_branch} <- landing_branch(workspace, checkout, opts[:base_branch]) do
+      scope = (task && task.scope) || []
+
+      lock(workspace, checkout, scope, run_id, fn ->
+        land_checkout(workspace, checkout, run, task, landing_branch)
+      end)
+    end
+  end
+
+  # --- the pieces land/2 composes -----------------------------------------------------------
+
+  defp landed_run(run_id) do
+    case Ash.get(Harness.Execution.Run, run_id, actor: Identity.owner_actor()) do
+      {:ok, %{status: :completed} = run} ->
+        if accepted?(run), do: {:ok, run}, else: {:error, "run #{run_id} was not accepted"}
+
+      {:ok, %{status: status}} ->
+        {:error, "run #{run_id} is #{status}, not completed"}
+
+      {:error, _} ->
+        {:error, "no run #{run_id}"}
+    end
+  end
+
+  # A person's acceptance lands (`verdict["decision"]["decision"] == "accept"`, the shape
+  # AshAgent.Run.Changes.Decide writes); a run the checks found met lands on its own.
+  defp accepted?(%{verdict: %{"verdict" => "met"}}), do: true
+
+  defp accepted?(%{verdict: %{"decision" => %{"decision" => "accept"}}}), do: true
+  defp accepted?(_run), do: false
+
+  defp checkout_of(%{subject_type: type, subject_id: id} = run)
+       when type in ["Harness.Mission.Workspace", "Elixir.Harness.Mission.Workspace"] do
+    case Ash.get(Workspace, id, actor: Identity.owner_actor()) do
+      {:ok, %{status: :ready} = workspace} ->
+        if task_checkout?(workspace) do
+          with {:ok, out} <- Checkout.git(workspace.path, ["rev-parse", workspace.base]) do
+            {:ok, workspace,
+             %{path: workspace.path, branch: workspace.branch, base: String.trim(out)}}
+          else
+            {:error, reason} -> {:error, "cannot read the base #{workspace.base}: #{reason}"}
+          end
+        else
+          {:error, "#{workspace.path} is no task checkout"}
+        end
+
+      {:ok, %{status: status}} ->
+        {:error, "the workspace is #{status}, not ready"}
+
+      {:error, _} ->
+        {:error, "no workspace for run #{run.id}"}
+    end
+  end
+
+  defp checkout_of(_run), do: {:error, :no_workspace}
+
+  defp task_checkout?(%{branch: branch}) when is_binary(branch),
+    do: String.starts_with?(branch, Checkout.branch_prefix())
+
+  defp task_checkout?(_workspace), do: false
+
+  defp task(nil), do: {:ok, nil}
+
+  defp task(text) when is_binary(text) do
+    case Task.parse(text) do
+      {:ok, task} -> {:ok, task}
+      {:error, reasons} -> {:error, Enum.join(reasons, "; ")}
+    end
+  end
+
+  # The checkout's base is a commit sha (Checkout.create cuts from HEAD); the landing branch is
+  # the local branch that carries that commit (`--contains`, not `--points-at`: the common case
+  # for a conflict is the base having moved on, and the change still belongs on the branch that
+  # carries it). Zero or several candidates are refused: landing to a guess is how changes go
+  # to the wrong place.
+  defp landing_branch(workspace, checkout, nil) do
+    case Checkout.git(workspace.path, ["branch", "--contains", checkout.base]) do
+      {:ok, out} ->
+        names =
+          out
+          |> String.split("\n", trim: true)
+          # `*` marks the worktree's own branch, `+` one checked out in another worktree
+          # (the repository's own checkout of the landing branch is exactly that).
+          |> Enum.map(
+            &(&1
+              |> String.trim()
+              |> String.trim_leading("* ")
+              |> String.trim_leading("+ "))
+          )
+          |> Enum.reject(&(&1 == "" or String.starts_with?(&1, Checkout.branch_prefix())))
+
+        case names do
+          [branch] ->
+            {:ok, branch}
+
+          [] ->
+            {:error,
+             "no local branch carries the base " <> checkout.base <> "; name it with :base_branch"}
+
+          many ->
+            {:error,
+             "several branches carry the base (" <>
+               Enum.join(many, ", ") <>
+               "); name one with :base_branch"}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp landing_branch(_workspace, _checkout, name) when is_binary(name), do: {:ok, name}
+
+  # --- the lock -------------------------------------------------------------------------------
+
+  # The lock is a row per landing run: base commit, scope, run id (the key). Another landing
+  # is a conflict only when it is on the same base commit and its scope overlaps; disjoint
+  # scopes land together, which is the acceptance's second clause. A landing never survives
+  # the process that runs it, so rows are removed in `after` and nothing needs a sweeper.
+  defp lock(workspace, checkout, scope, run_id, fun) do
+    start_table()
+    :ets.insert(@table, {run_id, checkout.base, scope, run_id})
+
+    try do
+      overlapping =
+        :ets.tab2list(@table)
+        |> Enum.reject(fn {other, _base, _other_scope, _own} -> other == run_id end)
+        |> Enum.find(fn {_other, base, other_scope, _own} ->
+          base == checkout.base and overlap?(scope, other_scope)
+        end)
+
+      case overlapping do
+        nil -> fun.()
+        {other, _base, _scope, _own} -> {:busy, follow: other}
+      end
+    after
+      :ets.delete(@table, run_id)
+    end
+  end
+
+  # Two empty scopes never exclude each other; one empty and one declared never overlap
+  # (the empty scope means "nobody said", so it excludes nothing). Declared globs overlap
+  # when one covers the other's directory prefix or they are equal.
+  defp overlap?(scope, other) do
+    Enum.any?(scope, fn glob -> Enum.any?(other, &overlap(glob, &1)) end)
+  end
+
+  defp overlap(a, b) do
+    a = String.trim_trailing(a, "/")
+    b = String.trim_trailing(b, "/")
+    a == b or String.starts_with?(a, b <> "/") or String.starts_with?(b, a <> "/")
+  end
+
+  defp start_table do
+    if :ets.whereis(@table) == :undefined do
+      try do
+        :ets.new(@table, [:named_table, :public, :set])
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  # --- the landing ---------------------------------------------------------------------------
+
+  defp land_checkout(workspace, checkout, run, task, landing_branch) do
+    with {:ok, fresh} <- fresh_base(workspace, landing_branch),
+         :ok <- rebase(workspace, fresh, run),
+         :ok <- gate(workspace, task) do
+      merge(workspace, run.id, landing_branch)
+    end
+  end
+
+  # The fresh base is the landing branch's current tip — the design's "rebase onto the fresh
+  # default branch". The checkout's original base sha is only where the branch started; a base
+  # that moved on must be rebased onto, not landed over.
+  defp fresh_base(workspace, landing_branch) do
+    case Checkout.git(workspace.path, ["rev-parse", "--verify", landing_branch]) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, "cannot read the base #{landing_branch}: #{reason}"}
+    end
+  end
+
+  defp rebase(workspace, fresh, run) do
+    case Checkout.git(workspace.path, ["rebase", fresh]) do
+      {:ok, _} ->
+        :ok
+
+      {:error, _out} ->
+        files =
+          case Checkout.git(workspace.path, ["diff", "--name-only", "--diff-filter=U"]) do
+            {:ok, listed} -> String.split(listed, "\n", trim: true)
+            {:error, _} -> []
+          end
+
+        Checkout.git(workspace.path, ["rebase", "--abort"])
+
+        files =
+          case files do
+            [] -> ["(git did not list the conflicted files)"]
+            files -> files
+          end
+
+        start_continue(workspace, run.id, files, fresh)
+    end
+  end
+
+  # The design's narrow continue run: the ended run's conversation carries on in the same
+  # workspace, told which files conflict and what the fresh base is; its tests decide the
+  # outcome, and landing the resolution is a later land/2.
+  defp start_continue(workspace, run_id, files, fresh) do
+    note =
+      "Landing the change conflicted on: " <>
+        Enum.join(files, ", ") <>
+        ". Reapply the change onto " <> fresh <> " and keep the task's check passing."
+
+    case Harness.Drive.continue(run_id, note: note) do
+      {:ok, %{run_id: continue_run_id}} ->
+        {:conflict, %{continue_run_id: continue_run_id, files: files}}
+
+      {:error, reason} ->
+        # The conflict is real either way; why no continuation could start travels with it.
+        {:conflict, %{continue_run_id: nil, files: files, continue_refused: inspect(reason)}}
+    end
+  end
+
+  defp gate(_workspace, nil), do: :ok
+
+  defp gate(workspace, task) do
+    case Setup.run(workspace.path, task.test, Harness.Drive.Contract.default_timeout()) do
+      :ok -> :ok
+      {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+    end
+  end
+
+  # The merge moves the landing branch to the rebased head with `update-ref` in the common
+  # repository: the branch may be checked out in the repository's own working tree, where a
+  # fetch refuses, and on a forge this step is a push. It is a fast-forward by construction —
+  # the head was rebased onto the base a step before.
+  defp merge(workspace, run_id, landing_branch) do
+    with {:ok, sha} <- Checkout.git(workspace.path, ["rev-parse", "HEAD"]),
+         {:ok, common} <-
+           Checkout.git(workspace.path, [
+             "rev-parse",
+             "--path-format=absolute",
+             "--git-common-dir"
+           ]),
+         {:ok, _} <-
+           Checkout.git(String.trim(common), [
+             "update-ref",
+             "refs/heads/" <> landing_branch,
+             String.trim(sha)
+           ]) do
+      # The change is in the landing branch; the task's checkout is done. release counts the
+      # branch's commits against the landing head (none: they are the same commit) and deletes
+      # the branch with the worktree; the workspace row is torn down after it.
+      Checkout.release(workspace.path, workspace.branch, String.trim(sha))
+      Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
+
+      {:ok, %{run_id: run_id, commit: String.trim(sha), branch: landing_branch}}
+    else
+      {:error, reason} ->
+        {:error, "cannot move " <> landing_branch <> " to the rebased head: " <> reason}
+    end
+  end
+end
