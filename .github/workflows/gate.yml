@@ -54,11 +54,16 @@ jobs:
         working-directory: harness
         run: mix format --check-formatted
 
+      # "Non-vendor" means this application's own code. A dependency compiled from source
+      # reports its warnings as `lib/...` relative to the dependency (jason's charlist
+      # deprecations on Elixir 1.20, when the deps cache misses), which the old broad
+      # `lib/` filter wrongly counted as the harness's. The harness's own paths are
+      # lib/harness/**, lib/harness.ex, test/harness/**, config/** and priv/**.
       - name: Compile with no non-vendor warnings
         working-directory: harness
         run: |
           mix compile --force 2>&1 | tee "$RUNNER_TEMP/compile.log"
-          if grep -A1 '^warning:' "$RUNNER_TEMP/compile.log" | grep -E '(lib|config|priv|test)/[a-z_]' | grep -v -E '(deps|vendor)/'; then
+          if grep -A2 '^warning:' "$RUNNER_TEMP/compile.log" | grep -E '(lib/harness/|lib/harness\.ex|test/harness/|config/|priv/)' | grep -v -E '(deps|vendor)/'; then
             echo "non-vendor compile warnings above" >&2
             exit 1
           fi
