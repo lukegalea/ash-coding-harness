@@ -30,3 +30,11 @@ Designs that have a built mechanism, with the evidence that decided it.
 | [2026-12-21-run-events](2026-12-21-run-events.md) | nothing publishes what a run does; readers poll the tables | built: `phoenix_pubsub`, a notifier, topics per run, mission, workspace and all runs |
 | [2026-12-21-run-readings-and-evidence](2026-12-21-run-readings-and-evidence.md) | how a run is doing is gathered nowhere, and what a verdict rests on is a span | built: the package's gatherer, evidence as a row, the span store as a fragment |
 | [2026-12-21-edit-set](2026-12-21-edit-set.md) | what a run changed lives only in process memory | built: digests, paths and workspace on the journal row, `Harness.Edit.Set`, footprint on the edit actions |
+
+## Proposed
+
+Designs with no built mechanism yet.
+
+| Design | Question | Status |
+|---|---|---|
+| [2026-12-23-work-repo-governance](2026-12-23-work-repo-governance.md) | agents spend their time on git, environment setup, ticket tool surfaces and who may decide; three packages (`ash_repo`, `ash_work`, `ash_governance`) declare them | proposed; a throwaway spike decides whether the sync core fits |
