@@ -101,7 +101,7 @@
       "minLength": 10
     },
     "min_evidence": {
-      "description": "What evidence an answer must cite, as one AshProvenance.Address per cited record (https://<authority>/<slice_id>/<type>/<id>[?as_of=<ISO 8601>][#<attribute>], the id built from the source's own keys, never a surrogate id): every qualifying record (rows), the qualifying set a digest is taken of (aggregate), or none (a gap).",
+      "description": "What evidence an answer must cite, as one AshProvenance.Address per cited record (https://<authority>/<slice_id>/<type>/<id>[?as_of=<ISO 8601>][#<attribute>], the id built from the source's own keys, never a surrogate id; a composite id's k=v pairs are canonical sorted by key, and an address cited with its pairs in another order names the same record): every qualifying record (rows), the qualifying set a digest is taken of (aggregate), or none (a gap).",
       "type": "object",
       "additionalProperties": false,
       "required": ["basis", "types"],
@@ -114,7 +114,7 @@
           "uniqueItems": true
         },
         "over_cite": {
-          "description": "The cap on over-citing: evidence holds at most max(floor, factor × |minimal support|) addresses, contains the minimal support, and every address resolves in the slice. Absent means no cap.",
+          "description": "The cap on over-citing: evidence holds at most max(floor, factor × |minimal support|) addresses, contains the minimal support, and every address resolves in the slice, names a record the run's reads returned, and is of one of the types. Absent means no cap.",
           "type": "object",
           "additionalProperties": false,
           "required": ["factor", "floor"],

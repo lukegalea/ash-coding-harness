@@ -12,9 +12,12 @@ defmodule CqGrader.Address do
 
   An address is read with `AshProvenance.Address.parse/2` and written back with
   `to_iri/1`, so one address has one text: every byte outside the unreserved set
-  percent-encoded with upper-case hex. The record it names (`record/1`) is the same text
-  with its `as_of` and attribute dropped; two citations of one record, at two instants or
-  of two attributes, name one record.
+  percent-encoded with upper-case hex, and a composite id's `k=v` pairs sorted by key
+  (then value), since `AshProvenance.Address` keeps them in the order it was given and
+  the order says nothing about the record. The record it names (`record/1`) is the same
+  text with its `as_of` and attribute dropped; two citations of one record, at two
+  instants, of two attributes or with its pairs in two orders, name one record. Digests
+  (`digest/1`) are taken over these canonical texts.
 
   Nothing else is an address: not a bare source key, a trace reference
   (`<type>:<id>`), an `http://` IRI, or an IRI whose path is not exactly
@@ -135,8 +138,14 @@ defmodule CqGrader.Address do
 
   defp read(text, base) do
     case Address.parse(text, base: base) do
-      {:ok, address} -> {:ok, address}
-      {:error, reason} -> {:error, "#{text} is not an address (#{inspect(reason)})"}
+      {:ok, %Address{id: pairs} = address} when is_list(pairs) ->
+        {:ok, %{address | id: Enum.sort(pairs)}}
+
+      {:ok, address} ->
+        {:ok, address}
+
+      {:error, reason} ->
+        {:error, "#{text} is not an address (#{inspect(reason)})"}
     end
   end
 end

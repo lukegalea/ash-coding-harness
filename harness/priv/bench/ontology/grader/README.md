@@ -36,15 +36,21 @@ over. The oracle writes it once per slice; each key pins it by digest
    compiled from one of the grader's own source files. A module compiled from a
    string, or read from another build's beam file, is foreign whatever it is
    called.
-2. **What was not measured is `unknown`, never `in`.** That covers no run, a run
-   that did not complete, no answer, no key, a key whose bytes moved, a malformed
+2. **What was not measured is `unknown`, never `in`.** That covers a template
+   that does not validate against `cq.schema.json`, no run, a run that did not
+   complete, no answer, no key, a key whose bytes moved, a malformed
    key or one that does not fit its template, a draw that fails a presupposition,
    evidence the run did not record or whose re-read was capped or failed, and
    evidence cited with no slice, or a slice other than the one the key pinned.
+   One failed run is measured: when its answer is not a gap, is not empty and
+   cites nothing, and its `evidence` check says `uncited`, the answer is compared
+   and the evidence is `out`. A missing citation fails on `min_evidence`; it is
+   not an unmeasured draw.
 3. **Evidence is graded at addresses on source keys, never at the app's type
    names.** A citation is one `AshProvenance.Address`,
    `https://<authority>/<slice_id>/<type>/<id>[?as_of=...][#<attribute>]`, and
-   counts as the record it names. What counts is the answer's own `refs`, and
+   counts as the record it names; a composite id's pairs are sorted by key, so
+   one record has one text whatever order its pairs were cited in. What counts is the answer's own `refs`, and
    only those the run's reads returned. A citation the reads did not return
    counts against precision. The run's `refs` (what an answer may cite) are not
    scored themselves.
@@ -54,8 +60,12 @@ address (the old `source=...;stream=...` form included), is outside the slice,
 or names no record of it (a surrogate id is one) makes the evidence `out`.
 
 With `min_evidence.over_cite` in the template, evidence holds at most
-`max(floor, factor × |minimal support|)` addresses and contains the minimal
-support; that cap is the over-citing rule, so `:min_precision` is not applied.
+`max(floor, factor × |minimal support|)` addresses, contains the minimal
+support, and cites only records the run's reads returned, of the template's
+`types`; that cap is the over-citing rule, so `:min_precision` is not applied.
+With a digest-only aggregate key, a set inside the cap that does not hash to the
+digest is `unknown` (containment is not measured), or `out` when it is no larger
+than the support.
 Without it there is no cap, and the thresholds (`:min_recall`,
 `:min_precision`) hold; they default to 1.0 until they are calibrated.
 

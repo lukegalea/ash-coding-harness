@@ -11,8 +11,10 @@ defmodule CqGrader.Evidence do
       an address, is outside the slice, or names no record the slice holds (a surrogate
       id the app under test made up is one) makes the evidence `out`;
     * **with `over_cite`** (`min_evidence.over_cite` in the template), the evidence holds
-      at most `max(floor, factor × |minimal support|)` addresses, and it contains the
-      minimal support: over the cap, or short of the support, is `out`. The cap is the
+      at most `max(floor, factor × |minimal support|)` addresses, every one a record the
+      run's reads returned and of a type the template's `min_evidence.types` names, and
+      it contains the minimal support: over the cap, a citation the reads did not
+      return, one of another type, or short of the support, is `out`. The cap is the
       rule for over-citing then, so `:min_precision` is not applied;
     * **without `over_cite`** there is no cap: recall and precision are held to
       `:min_recall` and `:min_precision`.
@@ -26,9 +28,12 @@ defmodule CqGrader.Evidence do
       qualifying record, recall is 1; with no citation, precision is 1 (recall carries
       it).
     * `aggregate` with only a digest: the cited set either hashes to it (recall and
-      precision 1) or it does not, which is `out` when the support must be contained
-      (`over_cite`, or both thresholds 1) and `unknown` otherwise, since a digest says
-      nothing about how near a set is.
+      precision 1) or it does not. Without `over_cite`, a set that does not hash to it is
+      `out` when both thresholds are 1 (they ask for the set itself) and `unknown`
+      otherwise, since a digest says nothing about how near a set is. With `over_cite`,
+      a cited set no larger than the support's `count` cannot contain the support and is
+      `out`; a larger one inside the cap is `unknown`, since containment cannot be read
+      from a digest.
     * `none`: nothing to cite, so `in`.
 
   The verdict is `unknown`, never `in`, when what it needs was not measured: the run
@@ -68,7 +73,8 @@ defmodule CqGrader.Evidence do
           {:ok, slice} ->
             over_cite = get_in(template, ["min_evidence", "over_cite"])
             cap = Key.cap(over_cite, Key.support_size(evidence))
-            measured(evidence, cited(answer, run, slice), cap, thresholds)
+            types = get_in(template, ["min_evidence", "types"]) || []
+            measured(evidence, cited(answer, run, slice, types), cap, thresholds)
 
           {:error, why} ->
             {:unknown,
@@ -77,7 +83,7 @@ defmodule CqGrader.Evidence do
     end
   end
 
-  defp cited(answer, run, slice) do
+  defp cited(answer, run, slice, types) do
     returned = run.refs |> Enum.flat_map(&record/1) |> MapSet.new()
     refs = if is_list(answer["refs"]), do: Enum.uniq(answer["refs"]), else: []
 
@@ -97,11 +103,15 @@ defmodule CqGrader.Evidence do
     resolved = resolved |> Enum.reverse() |> Enum.uniq()
     backed = Enum.filter(resolved, &MapSet.member?(returned, &1))
 
+    off_type =
+      for r <- resolved, type = Address.type(r), type not in types, uniq: true, do: type
+
     %{
       backed: backed,
       total: length(resolved) + length(unresolved),
       unbacked: length(resolved) - length(backed),
-      unresolved: Enum.reverse(unresolved)
+      unresolved: Enum.reverse(unresolved),
+      off_type: off_type
     }
   end
 
@@ -134,6 +144,22 @@ defmodule CqGrader.Evidence do
 
       cap != nil and cited.total > cap ->
         {:out, Map.put(detail, "why", "#{cited.total} addresses cited, over the cap of #{cap}")}
+
+      cap != nil and cited.unbacked > 0 ->
+        {:out,
+         Map.put(
+           detail,
+           "why",
+           "#{cited.unbacked} citations name records the run's reads did not return"
+         )}
+
+      cap != nil and cited.off_type != [] ->
+        {:out,
+         Map.put(
+           detail,
+           "why",
+           "the evidence cites types the template does not name: #{Enum.join(cited.off_type, ", ")}"
+         )}
 
       true ->
         support(evidence, cited, cap, t, detail)
@@ -168,12 +194,30 @@ defmodule CqGrader.Evidence do
     end
   end
 
-  defp support(%{"basis" => "aggregate", "sha256" => sha}, cited, cap, t, detail) do
+  defp support(%{"basis" => "aggregate", "sha256" => sha} = evidence, cited, cap, t, detail) do
+    count = evidence["count"]
+
     cond do
       cited.total == length(cited.backed) and Address.digest(cited.backed) == sha ->
         {:in, Map.merge(detail, %{"recall" => 1.0, "precision" => 1.0})}
 
-      cap != nil or (t.recall >= 1.0 and t.precision >= 1.0) ->
+      cap != nil and length(cited.backed) <= count ->
+        {:out,
+         Map.put(
+           detail,
+           "why",
+           "#{length(cited.backed)} records cited that do not hash to the digest cannot contain the minimal support of #{count}"
+         )}
+
+      cap != nil ->
+        {:unknown,
+         Map.put(
+           detail,
+           "why",
+           "only the digest is known, so whether the evidence contains the minimal support is not measured"
+         )}
+
+      t.recall >= 1.0 and t.precision >= 1.0 ->
         {:out, Map.put(detail, "why", "the cited set does not hash to the key's digest")}
 
       true ->

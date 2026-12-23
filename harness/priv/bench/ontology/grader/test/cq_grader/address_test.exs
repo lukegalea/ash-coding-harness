@@ -25,6 +25,28 @@ defmodule CqGrader.AddressTest do
     assert {:ok, %{id: [{"document", "D1"}, {"item", "7"}], record: ^text}} = Address.parse(text)
   end
 
+  test "a composite id has one text: its pairs sorted by key, whatever order it is cited in" do
+    sorted = "https://lib.example/dev-1/loan/external_id=L2;region=main;source=lib;stream=loans"
+
+    for text <- [
+          "https://lib.example/dev-1/loan/source=lib;stream=loans;external_id=L2;region=main",
+          "https://lib.example/dev-1/loan/region=main;source=lib;stream=loans;external_id=L2",
+          sorted
+        ] do
+      assert {:ok, %{record: ^sorted, address: ^sorted}} = Address.parse(text), text
+    end
+
+    assert Address.digest([sorted]) ==
+             Address.digest([
+               elem(
+                 Address.record(
+                   "https://lib.example/dev-1/loan/source=lib;stream=loans;external_id=L2;region=main"
+                 ),
+                 1
+               )
+             ])
+  end
+
   test "the record drops the instant and the attribute" do
     plain = "https://lib.example/dev-1/notice/N1"
 

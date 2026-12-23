@@ -43,7 +43,10 @@ https://<authority>/<slice_id>/<type>/<id>[?as_of=<ISO 8601>][#<attribute>]
 
 The `<id>` is built from the source's own keys (for example `<document>_<item>`
 for an item), never from a surrogate id the app under test made up and showed
-the model: a surrogate is not an address. A `set` or `ranked` answer whose
+the model: a surrogate is not an address. A composite id is `k=v` pairs joined
+with `;`; its canonical text has the pairs sorted by key, so the same record
+cited with its pairs in another order is one record, and digests are taken over
+canonical texts. A `set` or `ranked` answer whose
 members are records lists their addresses, so set comparison and evidence use
 one form. Overlay refs, resource names and module names are never evidence, so
 a candidate built on any stack is graded the same way.
@@ -63,7 +66,12 @@ a candidate built on any stack is graded the same way.
 * `over_cite` (optional): `factor` and `floor`, both required and positive
   integers. Evidence may hold at most `max(floor, factor × |minimal support|)`
   addresses, must contain the minimal support, and every address must resolve
-  in the slice. Absent means no cap. The rule sits in the template so a
+  in the slice, name a record the run's reads returned, and be of one of the
+  `types`: the cap replaces the precision threshold, so an unread or off-type
+  citation is refused outright. With a key that gives only an aggregate's
+  digest, a cited set inside the cap that does not hash to it is `unknown`
+  (containment cannot be read from a digest) unless it is no larger than the
+  support, which is `out`. Absent means no cap. The rule sits in the template so a
   reviewer can see it; the grader (`../grader`) applies it.
 
 ## Acceptance roots
