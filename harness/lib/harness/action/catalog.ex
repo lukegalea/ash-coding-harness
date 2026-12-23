@@ -221,6 +221,23 @@ defmodule Harness.Action.Catalog do
       exit_meanings: %{},
       summary: "Generate snapshots and migrations for the Ash resources (mix ash.codegen)."
     },
+    "mix.compile" => %{
+      name: "mix.compile",
+      kind: :effect,
+      lane: :routine,
+      cwd: :app,
+      args: %{
+        "env" => %{
+          type: :string,
+          allowed: ["dev", "test"],
+          doc: "dev | test: the MIX_ENV to compile; omit to keep the run's own"
+        }
+      },
+      idempotent: true,
+      exit_meanings: %{},
+      summary:
+        "Compile the workspace's Mix app (mix compile): the feedback a worker needs before its tests run."
+    },
     "mix.test" => %{
       name: "mix.test",
       kind: :effect,
@@ -725,6 +742,8 @@ defmodule Harness.Action.Catalog do
   defp tokens("mix.codegen", p),
     do: ["mix", "ash.codegen", p["name"]] ++ bool_token(p["yes"], "--yes")
 
+  defp tokens("mix.compile", p), do: env_tokens(p["env"]) ++ ["mix", "compile"]
+
   defp tokens("mix.test", p),
     do:
       ["mix", "test"] ++
@@ -846,8 +865,8 @@ defmodule Harness.Action.Catalog do
 
   # --- policy: the mission scope gates the effect classes ---------------------
 
-  # The effect verbs that change files of the workspace. `mix.test`, `mix.migrate` and
-  # `mix.eval` change none they declare.
+  # The effect verbs that change files of the workspace. `mix.compile`, `mix.test`, `mix.migrate`
+  # and `mix.eval` change none they declare.
   @changes_files ~w(git.clean git.commit mix.format mix.codegen fs.rm)
 
   @doc """

@@ -28,6 +28,19 @@ defmodule Harness.DriveTest do
   Create lib/greeting.txt saying hello.
   """
 
+  # Evaluating this mixfile is how `mix deps.get` proves it ran: the marker it writes is
+  # untracked, so a checkout without the ignore refuses, and one with it proceeds.
+  @mix_exs """
+  defmodule TaskRepo.MixProject do
+    use Mix.Project
+
+    def project do
+      File.write!("mixfile_loaded", "deps.get evaluated this mixfile\\n")
+      [app: :task_repo, version: "0.1.0", deps: []]
+    end
+  end
+  """
+
   describe "Task.parse/1" do
     test "reads the front matter and the goal" do
       assert {:ok, task} = Task.parse(@task)
@@ -388,6 +401,60 @@ defmodule Harness.DriveTest do
       end)
 
       %{repo: repo, key: key, worktrees: worktrees}
+    end
+
+    test "a Mix checkout with no declared setup fetches its dependencies first, and refuses when that dirties the worktree",
+         %{repo: repo, key: key} do
+      File.write!(Path.join(repo, "mix.exs"), @mix_exs)
+      System.cmd("git", ["-C", repo, "add", "."], stderr_to_stdout: true)
+
+      System.cmd(
+        "git",
+        [
+          "-C",
+          repo,
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "user.name=t",
+          "commit",
+          "-q",
+          "-m",
+          "mix"
+        ],
+        stderr_to_stdout: true
+      )
+
+      assert {:error, errors} = Drive.submit(@task, repo: repo, agent: key)
+      message = Enum.map_join(List.wrap(errors), " ", &to_string/1)
+      assert message =~ "the default deps setup changed files git does not ignore"
+      assert message =~ "mixfile_loaded"
+    end
+
+    test "a Mix checkout whose default deps setup is ignored proceeds to a queued run",
+         %{repo: repo, key: key} do
+      File.write!(Path.join(repo, "mix.exs"), @mix_exs)
+      File.write!(Path.join(repo, ".gitignore"), "mixfile_loaded\n")
+      System.cmd("git", ["-C", repo, "add", "."], stderr_to_stdout: true)
+
+      System.cmd(
+        "git",
+        [
+          "-C",
+          repo,
+          "-c",
+          "user.email=t@example.com",
+          "-c",
+          "user.name=t",
+          "commit",
+          "-q",
+          "-m",
+          "mix"
+        ],
+        stderr_to_stdout: true
+      )
+
+      assert {:ok, %{run_id: _run_id}} = Drive.submit(@task, repo: repo, agent: key)
     end
 
     test "accept commits the reviewed diff to the task's branch and touches nothing of the repository's",

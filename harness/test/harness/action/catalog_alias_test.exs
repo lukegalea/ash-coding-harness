@@ -150,8 +150,8 @@ defmodule Harness.Action.CatalogAliasTest do
     end
   end
 
-  test "24 of the 88 recorded refusals would now pass the contract on the first try" do
+  test "25 of the 88 recorded refusals would now pass the contract on the first try" do
     passing = for %{"pass" => true, "count" => n} <- @shapes, do: n
-    assert Enum.sum(passing) == 24
+    assert Enum.sum(passing) == 25
   end
 end

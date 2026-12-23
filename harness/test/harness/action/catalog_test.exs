@@ -25,6 +25,7 @@ defmodule Harness.Action.CatalogTest do
              "git.push",
              "git.status",
              "mix.codegen",
+             "mix.compile",
              "mix.eval",
              "mix.format",
              "mix.migrate",
