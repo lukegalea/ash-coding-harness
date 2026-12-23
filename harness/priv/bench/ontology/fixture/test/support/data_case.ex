@@ -34,12 +34,14 @@ defmodule Fixture.DataCase do
   def asker_in(place) do
     Fixture.Grants.provision_asker(place.organization_id)
     asker = Fixture.Grants.asker(place)
-    toolset = Fixture.Asker.toolset(asker, place.organization_id)
+
+    toolset =
+      AshAsker.Toolset.toolset(asker, place.organization_id, Fixture.Types.question_types())
 
     %{
       asker: asker,
       toolset: toolset,
-      context: Fixture.Asker.context(asker, place.organization_id)
+      context: AshAsker.Toolset.context(asker, place.organization_id)
     }
   end
 

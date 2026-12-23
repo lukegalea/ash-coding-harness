@@ -1,4 +1,4 @@
-defmodule Fixture.AskerReadPathTest do
+defmodule AshAsker.ToolsetReadPathTest do
   @moduledoc """
   The asker's read path, run in this VM: the tools `AshAgent.Run.Toolset.build/3` offers
   the asker over the fixture's types, called the way an agent run's tool loop calls them.
@@ -11,7 +11,8 @@ defmodule Fixture.AskerReadPathTest do
   use Fixture.DataCase, async: false
 
   alias AshAgent.Run.Toolset
-  alias Fixture.{Asker, Grants, Library, Security, Types}
+  alias AshAsker.Toolset, as: Asker
+  alias Fixture.{Grants, Library, Security, Types}
 
   describe "what is offered, and to whom" do
     test "a person with no role is offered no tool, and the lint says why for each type", %{
@@ -19,7 +20,7 @@ defmodule Fixture.AskerReadPathTest do
       tenant: tenant
     } do
       stranger = Grants.stranger(place)
-      toolset = Asker.toolset(stranger, tenant)
+      toolset = Asker.toolset(stranger, tenant, Fixture.Types.question_types())
 
       assert toolset.by_name == %{}
 

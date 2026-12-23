@@ -2,7 +2,7 @@ import Config
 
 config :fixture,
   ecto_repos: [Fixture.Repo],
-  ash_domains: [Fixture.Security, Fixture.Landing, Fixture.Library, Fixture.Execution],
+  ash_domains: [Fixture.Security, Fixture.Landing, Fixture.Library, AshAsker.Execution],
   # The domains whose types hold landed source rows. The asker is granted a read on
   # every other type of the question domains and on none of these.
   landing_domains: [Fixture.Landing],
@@ -32,9 +32,12 @@ runtime = [
   price: %{input: 0.15, output: 0.60}
 ]
 
-config :fixture, Fixture.Execution.Runtime, runtime
-# The asker package prices and guards a live run from the same values.
+# The asker package reaches the model, prices a run and guards it from these values.
 config :ash_asker, :runtime, runtime
+
+# The fixture is the asker's first host (`Fixture.AskerHost`); the run machinery's tables live
+# in its repo.
+config :ash_asker, host: Fixture.AskerHost, repo: Fixture.Repo
 
 config :logger, level: :info
 

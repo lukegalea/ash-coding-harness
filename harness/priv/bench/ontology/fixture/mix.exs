@@ -33,11 +33,12 @@ defmodule Fixture.MixProject do
   defp deps do
     [
       {:ash, "~> 3.42"},
-      # The asker's pure parts: the address a record cites, the answer type, the spend guard
-      # and the port's `ask` call (`AshAsker.*`). The fixture is its first host. Pinned by
+      # The shared asker (`AshAsker.*`): the address a record cites, the answer type, the
+      # spend guard, the run machinery, the toolset and the port's `ask` call. The fixture is
+      # its first host (`Fixture.AskerHost`). Pinned by
       # commit, as the other packages the fixture's records and grader read.
       {:ash_asker,
-       github: "lukegalea/ash_asker", ref: "3072dc89801850f01bdf409bf7c93b2e730f43cf"},
+       github: "lukegalea/ash_asker", ref: "281db9749bc50a3fda39629388a6aee9a023f792"},
       {:ash_postgres, "~> 2.16"},
       # The read tools the asker is offered: one per read action, with filter, sort,
       # limit and a result type (rows, count, exists or one aggregate).
