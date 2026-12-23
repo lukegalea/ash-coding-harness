@@ -20,8 +20,10 @@ The environment comes from the parent repo's `devenv` (never bare `mix`
 outside `devenv shell`):
 
 ```sh
+bin/setup-vendors.sh # once: clone vendor/ at the pinned commits
 devenv up            # Postgres 18 (port read back from postgresql.conf -> PGPORT)
 cd harness
+mix deps.get
 mix ecto.create      # first time only (harness_dev / harness_test)
 mix ecto.migrate
 mix run priv/repo/seeds.exs   # repo files + project + published coder agent
@@ -64,6 +66,18 @@ is not `"default"`, so a run can never silently call a different endpoint.
   The P2 acceptance is: run it, kill it, rerun it, and inspect the run row,
   its steps and its invocations.
 
+## Loop guards
+
+The context-window guard stops a run before it overflows the model's window.
+Every model call carries a first-token deadline and a whole-call bound under
+the step's lease, so a hung endpoint cannot hold a run.
+`HARNESS_REASONING_REPLAY` trades replayed reasoning for context. The
+variables are listed above.
+
+## Domain map
+
+[docs/DOMAIN-MAP.md](docs/DOMAIN-MAP.md) lists the bounded contexts and their resources.
+
 ## Layout
 
 ```
@@ -81,6 +95,12 @@ lib/harness/
   model_call.ex    journal of every model call
   note.ex          the governed write effect the agent can perform
   dev/seeds.ex     idempotent seeds
+  drive/           the command line behind `bin/harness` (drive.ex, Harness.Drive.CLI)
+  bench/           benchmark support
+  exemplar/        the business exemplar mission
+  loop/            the loop's guards
+  memory/          notes, embeddings and staleness
+  mcp/             the MCP client surface
 priv/
   repo/seeds.exs   mix run entrypoint for the seeds
   repo/smoke.exs   endpoint + seed smoke

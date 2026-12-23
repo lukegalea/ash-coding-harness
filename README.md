@@ -1,99 +1,140 @@
 # ash-coding-harness
 
-An Ash-native coding harness: one process that runs governed agent work —
-agent versions, runs, steps and invocations — with mission-bound goals,
-deterministic done-checks, a model-call journal, and an A/B benchmark that
-measures it against coding-agent workbenches on the same tickets.
+<!-- package-card:overview:start -->
 
-It composes the public `ash_agent` / `ash_agent_tools` / `ash_judgments` /
-`ash_acceptance` / `ash_journeys` extension family (pinned under `vendor/`).
+An Ash application that runs a coding agent under a person's approval: each task has a budget, a write scope and checks that decide when it is done, and every model call is recorded. It also measures itself against other coding-agent workbenches on the same tickets.
 
-## Layout
+- **Status:** experimental. An application run from a clone. It has no releases.
+- **On the [spectrum](https://github.com/lukegalea/ash_enterprise/blob/main/docs/manifesto/08-models-observe-declarations-decide.md#the-spectrum):** a person or an open-ended model. A model does the work. Deterministic checks come first, then a judge or a person, to decide whether it is done.
+- **Where it fits:** [the domain map](https://github.com/lukegalea/ash_enterprise/blob/main/docs/DOMAIN-MAP.md).
 
-- `harness/` — the harness (an Ash Mix app, no Phoenix): the execution plane
-  (agent versions, runs, steps, invocations), the project catalog, missions,
-  workspaces, the model-call journal, and the governed file effect.
-  See `harness/README.md`.
-- `harness/missions/m1-ash-bench/` — the A/B benchmark: feature, regression,
-  lookup and replay tickets with fixtures, check scripts and acceptance
-  criteria.
-- `scripts/` — the bench drivers (`bench-ab.sh`, `bench-lib.sh`), the
-  contamination detector, and the checks/hide proof scripts.
-- `vendor/` — pinned clones of the extensions (gitignored); SHAs in
-  `vendor/PINS.md`. `bin/setup-vendors.sh` bootstraps them.
-- `.devcontainer/` + `devenv.nix` — the development environment
-  (Elixir 1.20.5 / OTP 28.5.0.9, PostgreSQL 18 + pgvector).
+<!-- package-card:overview:end -->
+
+## The idea in thirty seconds
+
+Start the runtime, hand it a task written in a markdown file, then read what
+it did and accept or reject it:
+
+```sh
+bin/harness serve &                          # the runtime; keep it running
+bin/harness submit task.md --repo /abs/path/to/repo
+bin/harness status <run>
+bin/harness diff <run>
+bin/harness verdict <run>
+bin/harness accept <run> --digest <digest>   # or: reject <run> --reason <text>
+```
+
+Every answer is one JSON object. The other verbs are `events`, `repair` and
+`cancel`. The command line reaches the runtime over loopback with a cookie
+file only you can read; there is no HTTP surface.
 
 ## The mission model
 
 A **mission** binds a run to a goal (an `ash_acceptance` item), an envelope
 (deadline, steps, tool calls, tokens), a write scope, and a person's
-approval. The done-condition evaluates deterministic criteria — check
-scripts, the test suite, the file footprint — and only involves a judge or a
-person when the facts cannot decide. Approval digests cover the write scope
-and agent version, so a stale approval fails closed.
+approval. The done-condition evaluates deterministic criteria first (check
+scripts, the test suite, the file footprint), then the journeys a goal names
+or the change touches, and only involves a judge or a person when the facts
+cannot decide. Approval digests cover the write scope and agent version, so a
+stale approval fails closed.
 
-## Loop guards
+## Installation
 
-The loop's guards are environment-tunable (defaults in
-`harness/config/runtime.exs`). The context-window guard stops a run before it
-overflows the model's window — `HARNESS_CONTEXT_WINDOW` overrides the window,
-taken from the active registry model's entry by default;
-`HARNESS_WINDOW_GUARD=off` turns the guard off. Every model call carries a
-first-token deadline (`HARNESS_TTFB_MS`, ten minutes by default) and a
-whole-call bound under the step's lease, so a hung endpoint cannot hold a
-run. `HARNESS_REASONING_REPLAY=drop` — or `keep:N`, the latest N turns —
-trades replayed reasoning for context.
-
-## The benchmark
-
-`scripts/bench-ab.sh` runs arms — the harness's native loop, its raw-shell
-baseline, budget-limited and mission-bound variants, and the omp coding-agent
-workbench — over the same tickets under the same 45-minute wall cap. Scoring
-runs from a pristine checkout; agent worktrees are isolated (standalone git
-repos, no shared history, paths confined to the workspace), and a
-contamination detector annotates every row with `clean` / `probed` /
-`contaminated` / `tampered`.
-
-A ticket is markdown: a `prompt:` header (multi-paragraph, indented
-continuation lines), then `setup:`, `check:` and `expect:` lines the
-done-condition evaluates. The omp arms take their model, profile, config
-overlay and workbench checkout through the `AB_OMP_*` environment; the
-overlays in `harness/priv/bench/` (`omp-bench.yml`, `omp-profile/`,
-`omp-profile-or27/`) pin one model across every role so a same-model
-comparison stays same-model. `--check-arms` validates the arm tokens before
-anything runs.
-
-## Running it
+This is an application you clone and run, not a library you add to `deps`.
+You need Elixir 1.20.5 on OTP 28, Postgres 18 with pgvector, and a model
+endpoint. `devenv.nix` provides the first two.
 
 ```sh
-bin/devc.sh build          # or: devenv up (Postgres 18, port -> $PGPORT)
+git clone https://github.com/lukegalea/ash-coding-harness
+cd ash-coding-harness
+bin/setup-vendors.sh      # clones vendor/ at the pinned commits; do this first
+devenv up -d
+devenv shell              # the rest runs inside it
 cd harness
+mix deps.get
 mix ecto.create && mix ecto.migrate
 mix run priv/repo/seeds.exs
-mix run priv/first_run.exs # one governed loop
-mix test                   # the fast gate (~1,300 tests)
+mix run priv/first_run.exs # one governed loop; needs the model endpoint
+mix test                   # the fast gate
 ```
 
-The `:engine`, `:chaos` and `:nightly` test layers are excluded from the
-default run; `scripts/engine-tests.sh`, `scripts/chaos.sh` and
-`scripts/properties-nightly.sh` run them on demand (`:chaos` also runs
-nightly in CI).
+Without Nix, `bin/devc.sh up` starts the same toolchain in containers and
+`bin/devc.sh shell` runs commands there.
 
-Every pull request runs two GitHub Actions workflows, both required checks:
-`gate` (format, a warning-free compile, the Ash codegen and domain-map
-checks, and the test suite against a Postgres with pgvector) and
-`leak-gate`, which scans the changed lines and file names for private
-infrastructure detail and fails closed when its term list is missing.
+Models are chosen by environment variable. A local OpenAI-compatible endpoint
+is the default. A cloud provider needs `HARNESS_CLOUD_APPROVED=<provider>`
+and a key; see [the model registry](docs/model-registry.md). Keys come from
+the environment only.
 
-Model endpoints are environment-driven — see the table in
-`harness/README.md`. Local OpenAI-compatible endpoints are the default;
-cloud providers need `HARNESS_CLOUD_APPROVED=<provider>` plus
-`HARNESS_MODEL_KEY=<key>` (see `docs/model-registry.md`). API keys enter
-through the environment only: a registry entry names the environment
-variable that carries its credential, and no literal credential is
-committed.
+## Works with
 
-## License
+<!-- package-card:works-with:start -->
 
-MIT — see [LICENSE](LICENSE).
+| With | You get | How it arrives | Where they join |
+|---|---|---|---|
+| `ash_agent` | Vendored clone: agent versions, runs, missions and invocations. | joined by the host, or by the other package | [code](harness/lib/harness/execution.ex) |
+| `ash_agent_tools` | Vendored clone: code introspection and structured edits for the agent. | joined by the host, or by the other package | [code](harness/lib/harness/edit/markdown.ex) |
+| `ash_judgments` | Vendored clone: typed judgments when the facts cannot decide. | joined by the host, or by the other package | [code](harness/lib/harness/mission/judge.ex) |
+| `ash_acceptance` | Vendored clone: the acceptance criteria a mission is judged against. | joined by the host, or by the other package | [code](harness/lib/harness/exemplar/criteria.ex) |
+| `ash_journeys` | Git pin: journeys a goal names or a change touches are part of done. | joined by the host, or by the other package | [code](harness/lib/harness/mission/journeys.ex) |
+| `ash_provenance` | Git pin: explains what a run did and why. | joined by the host, or by the other package | [code](harness/lib/harness/mission/explainer.ex) |
+| `ash_induction` | Git pin: seeded search that proposes improvements for a person to adopt. | joined by the host, or by the other package | [code](harness/lib/harness/induction/run.ex) |
+| `ash_oban` | Run steps and governed effects execute as jobs. | joined by the host, or by the other package | [code](harness/lib/harness/execution.ex) |
+| `ash_ai` | The model tool loop behind each step. | joined by the host, or by the other package | [code](harness/lib/harness/agent/runtime.ex) |
+
+<!-- package-card:works-with:end -->
+
+## What it adds
+
+<!-- package-card:surfaces:start -->
+
+| Surface | Kind |
+|---|---|
+| [`bin/harness`](harness/lib/harness/drive/cli.ex) | command line: submit, review, accept or reject a task |
+| [Missions](harness/lib/harness/mission.ex) | goal, envelope, write scope and a person's approval |
+| [Model-call journal](harness/lib/harness/model_call.ex) | a record of every model call |
+| [`scripts/bench-ab.sh`](scripts/bench-ab.sh) | A/B benchmark against other coding-agent workbenches |
+
+<!-- package-card:surfaces:end -->
+
+## See it working
+
+<!-- package-card:journeys:start -->
+
+A worked example that CI runs: [`harness/test/harness/drive_cli_test.exs`](harness/test/harness/drive_cli_test.exs).
+
+<!-- package-card:journeys:end -->
+
+## What it does not do
+
+<!-- package-card:limits:start -->
+
+- It is a single-tenant development setup. Stored terms are decoded as trusted data.
+- It has no web interface and no HTTP API for driving tasks.
+- It needs a model endpoint you supply, and Postgres with pgvector.
+- It declares no journeys of its own.
+- It depends on `ash_judgments` and `ash_induction`, which are source-available, not open source.
+
+<!-- package-card:limits:end -->
+
+## Guides
+
+- [The harness](harness/README.md): running it, the environment variables, loop guards and code layout.
+- [The benchmark](docs/benchmark.md): arms, tickets and scoring.
+- [Layout, tests and CI](docs/development.md): the repository and its two required checks.
+- [Model registry](docs/model-registry.md): the named models and cloud approval.
+- [Domain map](harness/docs/DOMAIN-MAP.md): the harness's bounded contexts.
+- [Designs](docs/design/README.md): design notes.
+- [Vendor pins](vendor/PINS.md): the pinned commits and why each moved.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
+
+Two dependencies are source-available and not open source:
+[ash_judgments](https://github.com/lukegalea/ash_judgments/tree/main/LICENSES)
+and
+[ash_induction](https://github.com/lukegalea/ash_induction/blob/main/LICENSES/LicenseRef-Individual-Use-1.0.txt).
+Both use the Individual Use Licence: individuals may use them for personal
+study, evaluation, education or research, not in production, and
+organisations need a written licence. Running this harness uses them.
