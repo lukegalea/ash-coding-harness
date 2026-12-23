@@ -1,7 +1,7 @@
 defmodule Fixture.Port.Command do
   @moduledoc """
   What `mix fixture.port.ask` does, as a function the tests call: the `ask` verb of the
-  procure-to-pay port (`Fixture.Port.Ask`), run through the ontology-only asker.
+  procure-to-pay port (`AshAsker.Port.Ask`), run through the ontology-only asker.
 
       mix fixture.port.ask --wording FILE --slice SLICE_ID --tenant ID [--timeout 150] [--max-cost-usd 1.00] CQ_ID PARAMS_JSON
 
@@ -19,7 +19,7 @@ defmodule Fixture.Port.Command do
   Either way the output is a null answer with the gap `failed`, exit 0, never a guess.
 
   **The guard.** A live run needs the owner's approval for the cloud model and its key
-  (`Fixture.Ask.Spend.guard/0`). Without them nothing is called and the exit is 1.
+  (`AshAsker.Spend.guard/0`). Without them nothing is called and the exit is 1.
 
   `opts`: `:runner`, `fn text, deadline_ms -> {:ok, record_map} | {:error, message}` (the
   live asker by default), and `:wording`, the table itself (read from `--wording` by
@@ -27,8 +27,9 @@ defmodule Fixture.Port.Command do
   """
 
   alias Fixture.Ask
-  alias Fixture.Ask.{Overlay, Spend}
-  alias Fixture.Port.Ask, as: Port
+  alias AshAsker.Spend
+  alias Fixture.Ask.Overlay
+  alias AshAsker.Port.Ask, as: Port
 
   @switches [
     wording: :string,

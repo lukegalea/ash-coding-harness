@@ -8,7 +8,7 @@ defmodule Fixture.Execution.Runtime do
   (the most one call may write) and `:req_llm` (the client module, `ReqLLM` unless a test
   replaces it).
 
-  A call to the real client needs what `Fixture.Ask.Spend.guard/0` checks, the owner's
+  A call to the real client needs what `AshAsker.Spend.guard/0` checks, the owner's
   approval and the key, here as well as in the task, so a run started some other way
   makes no unapproved call. A version whose `model_profile` is not `profile/0`, or a
   call the guard refuses, makes no call: the step records nothing and says why.
@@ -53,9 +53,9 @@ defmodule Fixture.Execution.Runtime do
   defp client_opts(_stand_in, _config, caller), do: {:ok, [caller: caller]}
 
   # The approval and the key are checked one at a time, so a refusal says which is
-  # missing; `Fixture.Ask.Spend.guard/0` checks both in the same order.
+  # missing; `AshAsker.Spend.guard/0` checks both in the same order.
   defp approved do
-    if Fixture.Ask.Spend.approved?(), do: :ok, else: {:error, :not_approved}
+    if AshAsker.Spend.approved?(), do: :ok, else: {:error, :not_approved}
   end
 
   defp fetch(config, key, error) do

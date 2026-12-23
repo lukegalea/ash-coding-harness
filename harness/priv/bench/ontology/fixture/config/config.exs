@@ -11,9 +11,9 @@ config :fixture,
 
 # How the asker's records cite a landed row: an `AshProvenance.Address` under
 # https://<authority>/<slice_id>, its type the one named here for the row's stream and its
-# id the row's own key (`Fixture.Ask.Address`). Streams are the source's words, not types
+# id the row's own key (`AshAsker.Address`). Streams are the source's words, not types
 # of the model.
-config :fixture, :address,
+config :ash_asker, :address,
   authority: "toollib.example",
   types: %{"tools" => "tool", "loans" => "loan"}
 
@@ -25,11 +25,16 @@ config :ash_platform, actor_context: Fixture.Security.ActorContext
 # The asker's model (`mix fixture.ask`). The key is read from the variable named here when
 # a call is made, never stored; the price is what the task's cost estimate and cap use,
 # in US dollars per million tokens. Nothing here reaches the harness's own config.
-config :fixture, Fixture.Execution.Runtime,
+runtime = [
   provider: :openrouter,
   model: "deepseek/deepseek-v4.1-flash-1214",
   api_key_env: "OPENROUTER_API_KEY",
   price: %{input: 0.15, output: 0.60}
+]
+
+config :fixture, Fixture.Execution.Runtime, runtime
+# The asker package prices and guards a live run from the same values.
+config :ash_asker, :runtime, runtime
 
 config :logger, level: :info
 

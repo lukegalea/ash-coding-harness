@@ -35,7 +35,7 @@ defmodule Mix.Tasks.Fixture.Ask do
       {:ok, summary} ->
         Mix.shell().info(
           "asked #{Enum.count(summary["questions"], & &1["asked"])} question(s); " <>
-            "spent $#{Fixture.Ask.Spend.format(summary["usd"])}"
+            "spent $#{AshAsker.Spend.format(summary["usd"])}"
         )
 
       {:error, message} ->

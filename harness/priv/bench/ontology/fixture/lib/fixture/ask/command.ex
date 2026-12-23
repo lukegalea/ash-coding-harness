@@ -3,7 +3,7 @@ defmodule Fixture.Ask.Command do
   What `mix fixture.ask` does, as a function the tests call.
 
   The order is the point: the questions are read and the cost bound is printed, then the
-  cap and the guard (`Fixture.Ask.Spend.guard/0`, or the `:guard` a test passes) are
+  cap and the guard (`AshAsker.Spend.guard/0`, or the `:guard` a test passes) are
   checked, and only then is the application started, a row written or a model called. A
   refusal leaves no run and no output behind.
 
@@ -12,7 +12,7 @@ defmodule Fixture.Ask.Command do
   fields of a line are ignored, so a CQ set's draws can be passed as they are.
 
   Every address a record cites is under the slice's base, `https://<authority>/<slice>`
-  (`Fixture.Ask.Address`): `--slice`, or `seed-<N>` for the sample data of `--seed N`.
+  (`AshAsker.Address`): `--slice`, or `seed-<N>` for the sample data of `--seed N`.
   A `--tenant` holds data the task did not load, so it needs `--slice`.
 
   Output, in the `--out` directory: `<question id>.json`, one `AshAcceptance.AgentRun`
@@ -22,7 +22,8 @@ defmodule Fixture.Ask.Command do
   """
 
   alias Fixture.Ask
-  alias Fixture.Ask.{Overlay, Spend}
+  alias AshAsker.Spend
+  alias Fixture.Ask.Overlay
 
   @switches [
     questions: :string,
@@ -35,7 +36,7 @@ defmodule Fixture.Ask.Command do
   @default_cap 1.0
 
   @doc """
-  Runs the command for `argv`. `opts`: `:guard` (default `Fixture.Ask.Spend.guard/0`),
+  Runs the command for `argv`. `opts`: `:guard` (default `AshAsker.Spend.guard/0`),
   `:shell` (a function given each line to print, default `IO.puts/1`). Returns
   `{:ok, summary}` or `{:error, message}`.
   """
@@ -74,7 +75,7 @@ defmodule Fixture.Ask.Command do
   defp defaults(args) do
     args
     |> Map.put(:cap, args[:max_cost_usd] || @default_cap)
-    |> Map.put_new_lazy(:slice, fn -> Fixture.Ask.Address.seed_slice(args[:seed] || 1) end)
+    |> Map.put_new_lazy(:slice, fn -> AshAsker.Address.seed_slice(args[:seed] || 1) end)
   end
 
   @doc "The questions of a JSON Lines file, or what is wrong with it."

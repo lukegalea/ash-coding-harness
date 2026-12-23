@@ -3,7 +3,7 @@ defmodule Fixture.Ask.Evidence do
   The evidence behind an answer: every read the run made that succeeded, run again after
   the run, as the asker, through `AshAgent.Run.Toolset.run_read/3`, and the address of
   the landed row behind every row it returns (each `origins` entry's `source_record_id`,
-  written as its address by `Fixture.Ask.Address`).
+  written as its address by `AshAsker.Address`).
 
   The addresses are what the run's reads returned, never more:
 
@@ -21,7 +21,7 @@ defmodule Fixture.Ask.Evidence do
   """
 
   alias AshAgent.Run.Toolset
-  alias Fixture.Ask.Address
+  alias AshAsker.Address
 
   @cap 10_000
   @page 250
