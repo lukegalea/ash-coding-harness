@@ -13,6 +13,15 @@ defmodule Fixture.Ask.Address do
   a surrogate the model shows (a row's `id`): a citation names the landed row its
   `origins` name.
 
+  **Id rules.** The fixture's rule is the composite one above. A host whose source keys
+  have another shape, the procure-to-pay candidate (`docs/design/p2p-port-contract.md`,
+  section 2), sets `config :fixture, :address, parts: [...], ids: %{type => rule}`: `parts`
+  are the key's pair names in order (they include `stream`, which names the type), and a
+  type's rule is `:composite` (the default) or `{:join, [pair, ...], separator}`, which
+  writes the id as those pairs' values joined, as the contract fixes it for an item
+  (`<document>_<item>`) and a rule (`<rule_id>@<version>`). A key missing a pair its rule
+  names has no address.
+
   The model is shown the key as `source_record_id`, in the same `k=v;...` text, and cites
   it as shown. `of_key/2` writes that key as its address; `rewrite/2` does so for every
   source key in an answer's value. Anything that is not a source key of a known stream
@@ -23,11 +32,28 @@ defmodule Fixture.Ask.Address do
 
   @parts ~w(source stream external_id region)
 
-  @doc "The address settings: `authority` and `types` (stream to address type)."
-  @spec config() :: %{authority: String.t(), types: %{String.t() => String.t()}}
+  @type rule :: :composite | {:join, [String.t(), ...], String.t()}
+
+  @doc """
+  The address settings: `authority`, `types` (stream to address type), `parts` (the key's
+  pair names, default the landing key's) and `ids` (address type to its id rule, default
+  `:composite`).
+  """
+  @spec config() :: %{
+          authority: String.t(),
+          types: %{String.t() => String.t()},
+          parts: [String.t()],
+          ids: %{String.t() => rule()}
+        }
   def config do
     config = Application.fetch_env!(:fixture, :address)
-    %{authority: Keyword.fetch!(config, :authority), types: Keyword.fetch!(config, :types)}
+
+    %{
+      authority: Keyword.fetch!(config, :authority),
+      types: Keyword.fetch!(config, :types),
+      parts: Keyword.get(config, :parts, @parts),
+      ids: Keyword.get(config, :ids, %{})
+    }
   end
 
   @doc """
@@ -66,8 +92,9 @@ defmodule Fixture.Ask.Address do
   @spec of_key(term(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def of_key(key, base) do
     with {:ok, pairs} <- pairs(key),
-         {:ok, type} <- type(pairs) do
-      case Address.new(base: base, type: type, id: Enum.sort(pairs)) do
+         {:ok, type} <- type(pairs),
+         {:ok, id} <- id(Map.get(config().ids, type, :composite), pairs, key) do
+      case Address.new(base: base, type: type, id: id) do
         {:ok, address} -> {:ok, Address.to_iri(address)}
         {:error, reason} -> {:error, "#{key} has no address (#{inspect(reason)})"}
       end
@@ -95,17 +122,29 @@ defmodule Fixture.Ask.Address do
   def rewrite(value, _base), do: value
 
   defp pairs(key) when is_binary(key) do
+    parts = config().parts
+
     pairs =
       key
       |> String.split(";")
       |> Enum.map(&String.split(&1, "=", parts: 2))
 
-    if Enum.map(pairs, &hd/1) == @parts and Enum.all?(pairs, &match?([_, v] when v != "", &1)),
+    if Enum.map(pairs, &hd/1) == parts and Enum.all?(pairs, &match?([_, v] when v != "", &1)),
       do: {:ok, Enum.map(pairs, fn [k, v] -> {k, v} end)},
-      else: {:error, "#{inspect(key)} is not a source key (#{Enum.join(@parts, "=..;")}=..)"}
+      else: {:error, "#{inspect(key)} is not a source key (#{Enum.join(parts, "=..;")}=..)"}
   end
 
   defp pairs(key), do: {:error, "#{inspect(key)} is not a source key"}
+
+  defp id(:composite, pairs, _key), do: {:ok, Enum.sort(pairs)}
+
+  defp id({:join, names, separator}, pairs, key) do
+    values = Enum.map(names, &:proplists.get_value(&1, pairs, nil))
+
+    if Enum.any?(values, &is_nil/1),
+      do: {:error, "#{key} has no #{Enum.join(names, separator)} to make an id of"},
+      else: {:ok, Enum.join(values, separator)}
+  end
 
   defp type(pairs) do
     stream = :proplists.get_value("stream", pairs)
