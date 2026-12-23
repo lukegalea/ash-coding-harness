@@ -30,7 +30,7 @@ so a citation can be checked against the source rows without reading the model.
   a grant on is unreachable.
 - Every action declares its effects (`AshAgent.Effects`). `AshAgent.Run.Toolset.build/3`
   drops a target with no declaration without an error, so a missing one would look like
-  a type nobody can ask about. `Fixture.Asker.lint/4` turns that drop into a finding.
+  a type nobody can ask about. `AshAsker.Toolset.lint/4` turns that drop into a finding.
 - Attributes a question may need are `public?`. `Tool.service_note` is not, on purpose:
   the tests check that a read tool never shows it and refuses to filter, sort or
   aggregate on it.
@@ -45,7 +45,7 @@ no grant for the asker. `Fixture.Grants.asker/1` makes a person holding that rol
 attaches their actor context, which every policy check then reads without a query.
 
 The types come from configuration (`:question_domains`, `:landing_domains`), so
-`Fixture.Types`, `Fixture.Grants` and `Fixture.Asker` name no type of the model; a test
+`Fixture.Types`, `Fixture.Grants` and `AshAsker.Toolset` name no type of the model; a test
 holds them to that.
 
 ## The asker
@@ -55,7 +55,7 @@ nothing but the ontology. It is the grading step's, not the model builder's: it 
 this VM because the tools it offers must run where the model's resources are loaded,
 and the harness reads only the files it writes.
 
-1. It regenerates the overlay (`Fixture.Ask.Overlay`, over `Fixture.OntologySource`)
+1. It regenerates the overlay (`AshAsker.Overlay`, over `Fixture.OntologySource`)
    and builds the asker's agent version from it alone: the primary read of every type
    whose kind is not `landing`, instructions that describe those types, and an answer
    type (`AshAsker.Answer`: `answer`, `refs`, `gap`). The same overlay gives the same
@@ -64,13 +64,13 @@ and the harness reads only the files it writes.
    read: on a field, on a field with no value (`is_nil`), and across a relationship, nested
    under its name, which over a to-many relationship matches when any related row does.
 2. It provisions the asker's grant, makes a person who holds it, and runs the lint
-   (`Fixture.Asker.lint/4`). A type the asker cannot read stops the task before any
+   (`AshAsker.Toolset.lint/4`). A type the asker cannot read stops the task before any
    question.
 3. It starts one `AshAgent` run per question, in `:eval` mode, and takes its steps
    itself. The machinery's rows (versions, runs, steps, invocations) live in
-   `Fixture.Execution`, which no question is about and no person holds a grant on.
+   `AshAsker.Execution`, which no question is about and no person holds a grant on.
 4. It runs again, as the asker, every read the run made that succeeded
-   (`Fixture.Ask.Evidence`, through `AshAgent.Run.Toolset.run_read/3`), and keeps the
+   (`AshAsker.Evidence`, through `AshAgent.Run.Toolset.run_read/3`), and keeps the
    addresses of the landed rows behind what it returned: a row read with its own limit,
    offset and cursor, so they are the page the model was shown; a count or an aggregate
    as a row query, page by page up to 10,000 rows, so they are the rows it counted.

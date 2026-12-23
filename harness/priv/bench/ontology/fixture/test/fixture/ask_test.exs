@@ -8,9 +8,8 @@ defmodule Fixture.AskTest do
   use Fixture.DataCase, async: false
 
   alias AshAcceptance.AgentRun
-  alias Fixture.Ask
   alias AshAsker.{Address, Spend}
-  alias Fixture.Ask.{Command, Overlay}
+  alias AshAsker.{Command, Overlay}
   alias Fixture.Library
   alias Fixture.Test.ScriptedModel
 
@@ -22,7 +21,7 @@ defmodule Fixture.AskTest do
   end
 
   defp prepared(place) do
-    {:ok, setup} = Ask.prepare(place)
+    {:ok, setup} = AshAsker.prepare(place)
     setup
   end
 
@@ -47,7 +46,7 @@ defmodule Fixture.AskTest do
   describe "the version" do
     test "is built from the overlay alone: a read of every modelled type, none of a landing type" do
       document = Overlay.regenerate()
-      content = Ask.version_content(document)
+      content = AshAsker.version_content(document)
 
       targets = Enum.map(content.toolset, & &1["target"])
 
@@ -66,12 +65,12 @@ defmodule Fixture.AskTest do
           do: assert(content.instructions =~ module)
 
       assert content.output_type == "AshAsker.Answer"
-      assert content.model_profile == Fixture.Execution.Runtime.profile()
+      assert content.model_profile == AshAsker.Execution.Runtime.profile()
     end
 
     test "the instructions say what to cite, in what form, and how to filter across a relationship" do
       document = Overlay.regenerate()
-      instructions = Ask.version_content(document).instructions
+      instructions = AshAsker.version_content(document).instructions
 
       # What to cite, and in what form: the origins' source keys, copied exactly; never an id.
       assert instructions =~ "copied exactly as the row shows it"
@@ -93,9 +92,9 @@ defmodule Fixture.AskTest do
 
     test "the same overlay gives the same published version" do
       document = Overlay.regenerate()
-      first = Ask.ensure_version!(document)
+      first = AshAsker.ensure_version!(document)
       assert first.status == :published
-      assert Ask.ensure_version!(document).id == first.id
+      assert AshAsker.ensure_version!(document).id == first.id
     end
   end
 
@@ -110,7 +109,7 @@ defmodule Fixture.AskTest do
 
       records =
         for question <- transcript["questions"] do
-          {record, run} = Ask.ask(setup, question)
+          {record, run} = AshAsker.ask(setup, question)
           assert run.mode == :eval
           {question["id"], record}
         end
@@ -128,7 +127,7 @@ defmodule Fixture.AskTest do
       # A count: the answer, citing every row it counted, read as rows after the count.
       out = records["loans-still-out"]
       still_out = addrs(setup, keys(Enum.filter(loans, &is_nil(&1.returned_on))))
-      assert %{status: "completed", agent: "fixture.asker"} = out
+      assert %{status: "completed", agent: "ash_asker.asker"} = out
       assert out.answer == %{"answer" => length(still_out), "refs" => still_out, "gap" => nil}
       assert out.refs == still_out
 
@@ -222,7 +221,7 @@ defmodule Fixture.AskTest do
       setup = prepared(place)
 
       {record, run} =
-        Ask.ask(setup, %{"id" => "ladders", "text" => "How many ladders are there?"})
+        AshAsker.ask(setup, %{"id" => "ladders", "text" => "How many ladders are there?"})
 
       assert run.status == :completed
       assert run.repair_count == 1
@@ -247,7 +246,9 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, run} = Ask.ask(setup, %{"id" => "count", "text" => "How many tools are there?"})
+
+      {record, run} =
+        AshAsker.ask(setup, %{"id" => "count", "text" => "How many tools are there?"})
 
       assert run.status == :failed
       assert run.error_code == "output_uncastable"
@@ -269,20 +270,20 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "none", "text" => "Which such loans?"})
+      {record, _run} = AshAsker.ask(setup, %{"id" => "none", "text" => "Which such loans?"})
 
       assert record.answer == %{"answer" => [], "refs" => [], "gap" => nil}
       assert %{"exit" => 0, "output" => %{"uncited" => false}} = check(record, "evidence")
     end
 
     test "addresses are under the slice the asker is prepared for", %{place: place} do
-      {:ok, setup} = Ask.prepare(place, Overlay.regenerate(), slice: "seed-7")
+      {:ok, setup} = AshAsker.prepare(place, Overlay.regenerate(), slice: "seed-7")
       assert setup.base == "https://toollib.example/seed-7"
 
       assert addr(setup, key("tools", "T0001")) ==
                "https://toollib.example/seed-7/tool/external_id=T0001;region=main;source=toollib;stream=tools"
 
-      assert {:error, why} = Ask.prepare(place, Overlay.regenerate(), slice: "a/b")
+      assert {:error, why} = AshAsker.prepare(place, Overlay.regenerate(), slice: "a/b")
       assert why =~ "one URI path segment"
     end
   end
@@ -295,7 +296,8 @@ defmodule Fixture.AskTest do
 
       setup = prepared(place)
 
-      {record, _run} = Ask.ask(setup, %{"id" => "guess", "text" => "How many ladders are there?"})
+      {record, _run} =
+        AshAsker.ask(setup, %{"id" => "guess", "text" => "How many ladders are there?"})
 
       assert record.status == "completed"
       assert record.answer == %{"answer" => nil, "refs" => [], "gap" => "failed"}
@@ -323,7 +325,9 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "raw", "text" => "What did the source send?"})
+
+      {record, _run} =
+        AshAsker.ask(setup, %{"id" => "raw", "text" => "What did the source send?"})
 
       assert [%{"name" => ^landing_tool, "ok" => false, "target" => nil}] = record.tool_calls
       assert record.refs == []
@@ -345,7 +349,7 @@ defmodule Fixture.AskTest do
       setup = prepared(place)
 
       {record, _run} =
-        Ask.ask(setup, %{"id" => "lazy-gap", "text" => "On which shelf is tool T0001 kept?"})
+        AshAsker.ask(setup, %{"id" => "lazy-gap", "text" => "On which shelf is tool T0001 kept?"})
 
       assert record.tool_calls == []
       assert record.answer == %{"answer" => nil, "refs" => [], "gap" => "failed"}
@@ -362,7 +366,7 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "gap", "text" => "On which shelf is T0001?"})
+      {record, _run} = AshAsker.ask(setup, %{"id" => "gap", "text" => "On which shelf is T0001?"})
 
       assert record.answer == %{"answer" => nil, "refs" => [], "gap" => "not_recorded"}
       assert %{"exit" => 0, "output" => %{"tried" => 1}} = check(record, "read_backed")
@@ -382,7 +386,7 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "empty", "text" => "How many loans?"})
+      {record, _run} = AshAsker.ask(setup, %{"id" => "empty", "text" => "How many loans?"})
 
       assert [%{"name" => "loan_read", "ok" => true}] = record.tool_calls
       assert record.answer == %{"answer" => nil, "refs" => [], "gap" => "failed"}
@@ -402,7 +406,7 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "zero", "text" => "How many such loans?"})
+      {record, _run} = AshAsker.ask(setup, %{"id" => "zero", "text" => "How many such loans?"})
 
       assert record.answer == %{"answer" => 0, "refs" => [], "gap" => nil}
       assert check(record, "read_backed")["exit"] == 0
@@ -426,7 +430,7 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "one-row", "text" => "Show me one loan."})
+      {record, _run} = AshAsker.ask(setup, %{"id" => "one-row", "text" => "Show me one loan."})
 
       assert [one] = record.refs
       assert one == addr(setup, key("loans", "L000001"))
@@ -443,7 +447,7 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "twice", "text" => "Which tool is T0001?"})
+      {record, _run} = AshAsker.ask(setup, %{"id" => "twice", "text" => "Which tool is T0001?"})
 
       assert record.refs == [addr(setup, key)]
       assert record.answer["refs"] == [addr(setup, key), addr(setup, key)]
@@ -463,7 +467,7 @@ defmodule Fixture.AskTest do
       ])
 
       setup = prepared(place)
-      {record, _run} = Ask.ask(setup, %{"id" => "bad-ref", "text" => "Which tool is T0001?"})
+      {record, _run} = AshAsker.ask(setup, %{"id" => "bad-ref", "text" => "Which tool is T0001?"})
 
       assert %{"exit" => 1, "output" => %{"unconfirmed" => [unconfirmed]}} =
                check(record, "evidence")
@@ -477,7 +481,7 @@ defmodule Fixture.AskTest do
       setup = prepared(place)
 
       {record, run} =
-        Ask.ask(setup, %{"id" => "capped", "text" => "How many?"},
+        AshAsker.ask(setup, %{"id" => "capped", "text" => "How many?"},
           before_step: fn _run -> {:stop, :cap} end
         )
 
@@ -508,7 +512,11 @@ defmodule Fixture.AskTest do
     defp env(vars), do: fn name -> Map.get(vars, name) end
 
     defp refused(argv, getenv) do
-      Command.run(argv, guard: fn -> Spend.guard(getenv) end, shell: &quiet/1)
+      Command.run(argv,
+        guard: fn -> Spend.guard(getenv) end,
+        shell: &quiet/1,
+        bootstrap: &Fixture.AskerHost.bootstrap/0
+      )
     end
 
     defp nothing_happened(out) do
@@ -545,6 +553,7 @@ defmodule Fixture.AskTest do
 
       assert {:error, message} =
                Command.run(["--questions", q, "--out", out, "--max-cost-usd", "0.01"],
+                 bootstrap: &Fixture.AskerHost.bootstrap/0,
                  guard: fn -> flunk("the guard runs after the cap") end,
                  shell: fn line ->
                    send(parent, {:printed, line})
@@ -567,7 +576,7 @@ defmodule Fixture.AskTest do
                  env(%{})
                )
 
-      assert message =~ "--tenant needs --slice"
+      assert message =~ "give --tenant and --slice together"
       nothing_happened(out)
     end
 
@@ -595,7 +604,8 @@ defmodule Fixture.AskTest do
       })
 
       assert {:ok, summary} =
-               Command.run(["--questions", q, "--out", out, "--seed", "1"],
+               Command.run(["--questions", q, "--out", out],
+                 bootstrap: &Fixture.AskerHost.bootstrap/0,
                  guard: fn -> :ok end,
                  shell: &quiet/1
                )
@@ -621,37 +631,37 @@ defmodule Fixture.AskTest do
 
   describe "the runtime" do
     test "the configured model is an inline OpenRouter spec ReqLLM accepts, with no network" do
-      config = Application.fetch_env!(:fixture, Fixture.Execution.Runtime)
+      config = Application.fetch_env!(:ash_asker, :runtime)
       assert config[:model] == "deepseek/deepseek-v4.1-flash-1214"
       assert {:ok, _model} = ReqLLM.model(%{id: config[:model], provider: config[:provider]})
     end
 
     test "the real client is refused without approval, whatever started the run" do
-      config = Application.fetch_env!(:fixture, Fixture.Execution.Runtime)
+      config = Application.fetch_env!(:ash_asker, :runtime)
 
       Application.put_env(
-        :fixture,
-        Fixture.Execution.Runtime,
+        :ash_asker,
+        :runtime,
         Keyword.put(config, :req_llm, ReqLLM)
       )
 
-      on_exit(fn -> Application.put_env(:fixture, Fixture.Execution.Runtime, config) end)
+      on_exit(fn -> Application.put_env(:ash_asker, :runtime, config) end)
 
       assert Spend.guard() != :ok
 
       assert {:error, :not_approved} =
-               Fixture.Execution.Runtime.loop_options(%{model_profile: "asker"}, nil, "run:x:1")
+               AshAsker.Execution.Runtime.loop_options(%{model_profile: "asker"}, nil, "run:x:1")
     end
 
     test "the real client is refused without the key, even with approval" do
-      config = Application.fetch_env!(:fixture, Fixture.Execution.Runtime)
+      config = Application.fetch_env!(:ash_asker, :runtime)
       key_env = config[:api_key_env]
       approval = Spend.approval_env()
       saved = for name <- [key_env, approval], into: %{}, do: {name, System.get_env(name)}
 
       Application.put_env(
-        :fixture,
-        Fixture.Execution.Runtime,
+        :ash_asker,
+        :runtime,
         Keyword.put(config, :req_llm, ReqLLM)
       )
 
@@ -659,14 +669,14 @@ defmodule Fixture.AskTest do
       System.delete_env(key_env)
 
       on_exit(fn ->
-        Application.put_env(:fixture, Fixture.Execution.Runtime, config)
+        Application.put_env(:ash_asker, :runtime, config)
 
         for {name, value} <- saved,
             do: if(value, do: System.put_env(name, value), else: System.delete_env(name))
       end)
 
       assert {:error, :api_key_missing} =
-               Fixture.Execution.Runtime.loop_options(%{model_profile: "asker"}, nil, "run:x:1")
+               AshAsker.Execution.Runtime.loop_options(%{model_profile: "asker"}, nil, "run:x:1")
     end
   end
 end

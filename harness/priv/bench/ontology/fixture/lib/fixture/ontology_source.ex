@@ -6,7 +6,7 @@ defmodule Fixture.OntologySource do
   for the types that hold landed source rows.
 
   The overlay is then the one description of the model the asker is built from
-  (`Fixture.Ask.Overlay`): a type is offered to the asker when its entry's kind is not
+  (`AshAsker.Overlay`): a type is offered to the asker when its entry's kind is not
   `landing`, and never because a list here names it.
   """
   @behaviour AshOntology.Source
