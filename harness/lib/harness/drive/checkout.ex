@@ -133,7 +133,9 @@ defmodule Harness.Drive.Checkout do
     end
   end
 
-  defp git(dir, args) do
+  @doc "Run git in `dir` and trim its stdout. `{:ok, out}` on exit 0, `{:error, out}` otherwise."
+  @spec git(String.t(), [String.t()]) :: {:ok, String.t()} | {:error, String.t()}
+  def git(dir, args) do
     case System.cmd("git", ["-C", dir | args], stderr_to_stdout: true) do
       {out, 0} -> {:ok, out}
       {out, _code} -> {:error, String.trim(out)}
