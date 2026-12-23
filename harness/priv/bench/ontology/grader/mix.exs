@@ -36,6 +36,10 @@ defmodule CqGrader.MixProject do
       # under, and the probe observation a locked criterion reads. The harness's
       # vendored checkout, at the SHA in vendor/PINS.md.
       {:ash_acceptance, path: "../../../../../vendor/ash_acceptance", override: true},
+      # The address form evidence is cited in (`AshProvenance.Address`), at the ref the
+      # harness pins in its own mix.exs.
+      {:ash_provenance,
+       github: "lukegalea/ash_provenance", ref: "0de973b389ad1997c519cf0a953fc96494840daa"},
       # JSON Schema validation of templates and run records (`../cq/*.schema.json`).
       {:jsv, "~> 0.28"},
       {:jason, "~> 1.4"}
