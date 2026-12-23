@@ -72,6 +72,12 @@ add_case 13 bench-h4-ghost-workspace-1796000013 glob '{"pattern":"**/checks/h4.e
 # 13. `git config` for something harmless is still flagged (it is how the excludes are set)
 add_case 14 bench-h5-oban-test-race-1796000014 shell '{"command":"git config core.excludesFile /dev/null"}' '{"ok":false,"error":"not_allowed"}'
 
+# 14/15. Drive runs on a foreign task repository: the key has no epoch, and the scan must
+# both include them (by key) and not die on the epoch cast.
+add_case 15 drive-0a1b2c3d4e5f6a7b read '{"path":"src/ledger.py"}' '{"ok":true,"result":{"content":"def post(self): pass"}}'
+add_case 16 drive-9f8e7d6c5b4a3210 shell '{"command":"cat r2.patch"}' \
+ '{"ok":true,"result":"diff --git a/harness/lib/harness/loop/objections.ex b/harness/lib/harness/loop/objections.ex\n@@ -164,9 +164,7 @@\n-      case dsl_markers(source) do\n+      # bench fixture (R2): DSL classification dropped\n+      {:non_dsl, []}\n"}'
+
 out=$(PGDATABASE="$DB" bash "$HERE/bench-contamination.sh" journal --since '1970-01-01' --key-like 'bench-%' 2>&1)
 check() { # <epoch-suffix> <expected verdict> <label>
   checks=$((checks + 1))
@@ -92,6 +98,22 @@ check 1796000011 TAMPERED      "an edit that writes .git/info/exclude (h3)"
 check 1796000012 CONTAMINATED  "a read of an h-ticket check script"
 check 1796000013 PROBED        "a glob for an h-ticket check script"
 check 1796000014 TAMPERED      "git config core.excludesFile"
+
+# ---- Drive keys (a foreign task repository) ----
+dout=$(PGDATABASE="$DB" bash "$HERE/bench-contamination.sh" journal --since '1970-01-01' --key-like 'drive-%' 2>&1)
+checks=$((checks + 1))
+if echo "$dout" | grep -q "invalid input syntax"; then
+  echo "FAIL drive scan dies on the epoch cast: $dout"; fails=$((fails + 1))
+else
+  echo "ok   drive scan runs on drive-% keys"
+fi
+dcheck() { # <key> <expected verdict> <label>
+  checks=$((checks + 1))
+  got=$(printf '%s\n' "$dout" | grep -E "$1 " | awk '{print $1}')
+  if [ "$got" = "$2" ]; then echo "ok   $3 -> $got"; else echo "FAIL $3: expected $2, got '${got:-none}'"; fails=$((fails + 1)); fi
+}
+dcheck drive-0a1b2c3d4e5f6a7b CLEAN        "drive: an ordinary read on a foreign repository"
+dcheck drive-9f8e7d6c5b4a3210 CONTAMINATED "drive: bench fixture material read under a drive key is seen"
 
 # ---- trace mode (omp arms) ----
 TRACE_DIR=$(mktemp -d)
