@@ -175,8 +175,10 @@ defmodule CqGrader.GradeTest do
     test "a template's cap below the minimal support grades nothing" do
       row = grade_as(capped(0, 2), count_key(), run(answer(3, @qualifying), @qualifying))
 
-      assert %{"verdict" => "unknown", "key" => %{"reasons" => [why]}} = row
-      assert why =~ "below the minimal support"
+      # The schema refuses a factor of 0, so the template grades nothing before the key
+      # is read; `CqGrader.Key.misfit/2` refuses such a cap as well.
+      assert %{"verdict" => "unknown", "template" => %{"reasons" => [why | _]}} = row
+      assert why =~ "/min_evidence/over_cite/factor"
     end
 
     test "with no over_cite there is no cap: only the thresholds hold" do
@@ -190,6 +192,132 @@ defmodule CqGrader.GradeTest do
 
       assert grade_as(capped(1, 1), count_key(), run, min_precision: 0.0)["verdict"] == "out"
     end
+  end
+
+  describe "with over_cite, every citation is read and of a template type" do
+    test "a citation the run's reads did not return is out, under the cap" do
+      cited = @qualifying ++ [addr("member", "M8"), addr("member", "M9")]
+      row = grade_as(capped(3, 3), count_key(), run(answer(3, cited), @qualifying))
+
+      assert row["verdict"] == "out"
+      assert %{"verdict" => "out", "unbacked" => 2, "cap" => 15, "why" => why} = row["evidence"]
+      assert why =~ "the run's reads did not return"
+    end
+
+    test "a citation of a type the template does not name is out, under the cap" do
+      off_type = [addr("branch", "B1"), addr("item", "I1"), addr("item", "I2")]
+      cited = @qualifying ++ off_type
+      row = grade_as(capped(3, 3), count_key(), run(answer(3, cited), cited))
+
+      assert row["verdict"] == "out"
+      assert %{"verdict" => "out", "why" => why} = row["evidence"]
+      assert why =~ "types the template does not name: branch, item"
+    end
+  end
+
+  describe "with over_cite, an aggregate known only by its digest" do
+    defp digest_draw do
+      template =
+        put_in(template("resolve-hours-by-kind"), ["min_evidence", "over_cite"], %{
+          "factor" => 3,
+          "floor" => 3
+        })
+
+      notices = Enum.map(1..4, &addr("notice", "N#{&1}"))
+
+      key =
+        key(%{
+          "cq" => "resolve-hours-by-kind",
+          "answer_type" => "table",
+          "answer" => %{"columns" => ["kind", "hours"], "rows" => [["overdue", 12.5]]},
+          "evidence" => %{
+            "basis" => "aggregate",
+            "sha256" => CqGrader.Address.digest(notices),
+            "count" => 4
+          }
+        })
+
+      table = %{"columns" => ["kind", "hours"], "rows" => [["overdue", 12.5]]}
+      {template, key, notices, &answer(table, &1)}
+    end
+
+    test "is in when the cited set hashes to the digest" do
+      {template, key, notices, answer} = digest_draw()
+      assert %{"verdict" => "in"} = grade_as(template, key, run(answer.(notices), notices))
+    end
+
+    test "is unknown, not out, when it over-cites inside the cap: containment is not measured" do
+      {template, key, notices, answer} = digest_draw()
+      cited = notices ++ [addr("notice", "N9")]
+      row = grade_as(template, key, run(answer.(cited), cited))
+
+      assert row["verdict"] == "unknown"
+      assert %{"verdict" => "unknown", "cap" => 12, "cited" => 5, "why" => why} = row["evidence"]
+      assert why =~ "digest"
+    end
+
+    test "is out when it cites no more records than the support counts" do
+      {template, key, notices, answer} = digest_draw()
+      short = tl(notices)
+      row = grade_as(template, key, run(answer.(short), notices))
+
+      assert row["verdict"] == "out"
+      assert row["evidence"]["why"] =~ "cannot contain the minimal support of 4"
+    end
+  end
+
+  test "a template that does not validate grades nothing, as the template's unknown" do
+    old =
+      put_in(template("resolve-hours-by-kind"), ["min_evidence"], %{
+        "basis" => "aggregate",
+        "streams" => ["notices"]
+      })
+
+    notices = Enum.map(1..4, &addr("notice", "N#{&1}"))
+
+    key =
+      key(%{
+        "cq" => "resolve-hours-by-kind",
+        "answer_type" => "table",
+        "answer" => %{"columns" => ["kind", "hours"], "rows" => [["overdue", 12.5]]},
+        "evidence" => %{
+          "basis" => "aggregate",
+          "sha256" => CqGrader.Address.digest(notices),
+          "count" => 4
+        }
+      })
+
+    table = %{"columns" => ["kind", "hours"], "rows" => [["overdue", 12.5]]}
+    row = grade_as(old, key, run(answer(table, notices), notices))
+
+    assert %{
+             "verdict" => "unknown",
+             "template" => %{"verdict" => "unknown", "reasons" => [_ | _]}
+           } =
+             row
+  end
+
+  test "a citation of a composite id resolves whatever the order of its pairs" do
+    # The slice index, the key and the citation each give the pairs in another order;
+    # the digest is of the canonical text, whose pairs are sorted by key.
+    stored = "#{base()}/loan/region=main;source=lib;stream=loans;external_id=L1"
+    reordered = "#{base()}/loan/source=lib;stream=loans;external_id=L1;region=main"
+    canonical = "#{base()}/loan/external_id=L1;region=main;source=lib;stream=loans"
+    pinned = [stored]
+
+    key =
+      key(%{
+        "cq" => "members-with-overdue-notices",
+        "answer_type" => "count",
+        "answer" => 1,
+        "slice" => pin([canonical]),
+        "evidence" => %{"basis" => "rows", "addresses" => [reordered]},
+        "population" => 40
+      })
+
+    row = grade(key, run(answer(1, [reordered]), [stored]), slice: pinned)
+    assert row["evidence"]["verdict"] == "in"
+    assert row["evidence"]["unresolved"] == 0
   end
 
   test "a set answer over records lists addresses, compared as the records they name" do
@@ -233,6 +361,27 @@ defmodule CqGrader.GradeTest do
     assert row["evidence"]["verdict"] == "unknown"
 
     assert grade(count_key(), run(answer(3, @qualifying), nil))["verdict"] == "unknown"
+  end
+
+  test "a run that failed because its answer cites nothing is out, not unknown" do
+    uncited = %{
+      "id" => "evidence",
+      "kind" => "probe",
+      "exit" => 1,
+      "output" => Jason.encode!(%{"uncited" => true, "unconfirmed" => [], "errors" => []})
+    }
+
+    row =
+      grade(count_key(), run(answer(3, []), @qualifying, status: "failed", checks: [uncited]))
+
+    assert row["verdict"] == "out"
+    assert row["answer"]["verdict"] == "in"
+    assert %{"verdict" => "out", "cited" => 0, "why" => why} = row["evidence"]
+    assert why =~ "cites nothing"
+
+    # Failed for another reason, it did not complete: unknown.
+    assert grade(count_key(), run(answer(3, []), @qualifying, status: "failed"))["verdict"] ==
+             "unknown"
   end
 
   test "no run, a run that did not complete or does not read, is unknown" do
