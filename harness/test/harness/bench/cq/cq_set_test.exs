@@ -84,19 +84,19 @@ defmodule Harness.Bench.CqSetTest do
       assert [_ | _] = Template.problems(%{gap | "expected_gap" => "lost"})
     end
 
-    test "a gap CQ that asks for evidence, and an answer that cites no stream" do
+    test "a gap CQ that asks for evidence, and an answer that cites no type" do
       gap = template("first-shelf-of-item")
 
       assert [_ | _] =
                Template.problems(%{
                  gap
-                 | "min_evidence" => %{"basis" => "rows", "streams" => ["items"]}
+                 | "min_evidence" => %{"basis" => "rows", "types" => ["item"]}
                })
 
       assert [_ | _] =
                Template.problems(%{
                  template()
-                 | "min_evidence" => %{"basis" => "rows", "streams" => []}
+                 | "min_evidence" => %{"basis" => "rows", "types" => []}
                })
     end
 
@@ -225,7 +225,7 @@ defmodule Harness.Bench.CqSetTest do
         {:ok, root} = Root.load(dir)
 
         assert {:error, [msg]} = Lock.current?(root), field
-        assert msg =~ "cq/smoke/open-notices-as-of: changed at version 1"
+        assert msg =~ "cq/smoke/open-notices-as-of: changed at version 2"
         assert {:error, [_]} = Lock.write(root)
 
         assert File.read!(AshAcceptance.Lock.path(dir)) ==
@@ -243,13 +243,13 @@ defmodule Harness.Bench.CqSetTest do
 
     test "a version below the locked one" do
       dir = copy_smoke()
-      edit(dir, "open-notices-as-of", &%{&1 | "version" => 2})
+      edit(dir, "open-notices-as-of", &%{&1 | "version" => 3})
       {:ok, root} = Root.load(dir)
       assert :ok = Lock.write(root)
-      edit(dir, "open-notices-as-of", &%{&1 | "version" => 1})
+      edit(dir, "open-notices-as-of", &%{&1 | "version" => 2})
       {:ok, root} = Root.load(dir)
       assert {:error, [msg]} = Lock.current?(root)
-      assert msg =~ "below the locked version 2"
+      assert msg =~ "below the locked version 3"
     end
 
     test "a retired id declared again" do
@@ -293,7 +293,7 @@ defmodule Harness.Bench.CqSetTest do
       edit(
         dir,
         "open-notices-as-of",
-        &%{&1 | "version" => 2, "rule" => "Sent at or before, not yet resolved."}
+        &%{&1 | "version" => 3, "rule" => "Sent at or before, not yet resolved."}
       )
 
       {:ok, root} = Root.load(dir)
@@ -393,8 +393,8 @@ defmodule Harness.Bench.CqSetTest do
                RunRecord.admit(put_in(r, ["template", "hash"], String.duplicate("0", 64)), ctx)
 
       assert msg =~ "the template changed since the draw"
-      assert {:refused, [msg]} = RunRecord.admit(put_in(r, ["template", "version"], 2), ctx)
-      assert msg =~ "drawn at version 2"
+      assert {:refused, [msg]} = RunRecord.admit(put_in(r, ["template", "version"], 3), ctx)
+      assert msg =~ "drawn at version 3"
     end
 
     test "refuses a draw whose realised text or slots do not match", %{ctx: ctx, record: r} do
@@ -435,7 +435,7 @@ defmodule Harness.Bench.CqSetTest do
       dir = copy_smoke()
       edit(dir, "open-notices-as-of", &Map.put(&1, "rule", "Edited without a new version."))
       assert {:error, [msg]} = RunRecord.context([dir], keys)
-      assert msg =~ "changed at version 1"
+      assert msg =~ "changed at version 2"
     end
 
     test "admit_all keeps every refused record beside the admitted ones", %{
