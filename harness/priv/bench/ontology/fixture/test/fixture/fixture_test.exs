@@ -22,9 +22,35 @@ defmodule Fixture.FixtureTest do
     assert [:source, :stream, :external_id, :region] in keys
   end
 
+  # The grading machinery (`Fixture.Execution`: agent versions, runs, steps, invocations)
+  # is never offered to the asker as a tool, so its actions declare nothing. That holds
+  # only while no question is about it and the overlay names none of its types, which
+  # the next test checks, so the skip below cannot outlive its reason.
+  test "the grading machinery is no question's type and the overlay names none of it" do
+    refute Fixture.Execution in Application.fetch_env!(:fixture, :question_domains)
+
+    machinery = MapSet.new(Ash.Domain.Info.resources(Fixture.Execution), &inspect/1)
+    document = Fixture.Ask.Overlay.regenerate()
+
+    named =
+      for %{"module" => module} <- document["resources"],
+          MapSet.member?(machinery, module),
+          do: module
+
+    offered =
+      for %{"target" => target} <- Fixture.Ask.Overlay.toolset(document),
+          module <- machinery,
+          String.starts_with?(target, module <> "."),
+          do: target
+
+    assert named == []
+    assert offered == []
+  end
+
   test "every action of every resource declares what it does" do
     undeclared =
       for domain <- Application.fetch_env!(:fixture, :ash_domains),
+          domain != Fixture.Execution,
           resource <- Ash.Domain.Info.resources(domain),
           action <- Ash.Resource.Info.actions(resource),
           not AshAgent.Effects.Info.declared?(resource, action.name),

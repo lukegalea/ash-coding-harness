@@ -1,0 +1,72 @@
+{
+  "note": "A fixed transcript for three questions over the hand fixture's sample data (seed 1, 40 tools, 400 loans), written in the shape a model's turns take. Each question's turns are replayed in order by Fixture.Test.ScriptedModel; no model wrote it and nothing reaches a network.",
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "questions": [
+    {
+      "id": "loans-still-out",
+      "text": "How many loans have not been returned?",
+      "turns": [
+        {
+          "tool_calls": [
+            {
+              "id": "call-out-1",
+              "name": "loan_read",
+              "arguments": {
+                "input": {},
+                "filter": {"returned_on": {"is_nil": true}},
+                "result_type": "count"
+              }
+            }
+          ]
+        },
+        {"answer": {"answer": 20, "refs": [], "gap": null}}
+      ]
+    },
+    {
+      "id": "drills-at-north",
+      "text": "Which drills does branch NORTH hold?",
+      "turns": [
+        {
+          "tool_calls": [
+            {
+              "id": "call-drills-1",
+              "name": "tool_read",
+              "arguments": {
+                "input": {},
+                "filter": {"category": {"eq": "drill"}, "branch_code": {"eq": "NORTH"}},
+                "limit": 250
+              }
+            }
+          ]
+        },
+        {
+          "answer": {
+            "answer": ["T0012", "T0014", "T0033"],
+            "refs": [
+              "source=toollib;stream=tools;external_id=T0012;region=main",
+              "source=toollib;stream=tools;external_id=T0014;region=main",
+              "source=toollib;stream=tools;external_id=T0033;region=main"
+            ],
+            "gap": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "shelf-of-tool",
+      "text": "On which shelf is tool T0001 kept?",
+      "turns": [
+        {
+          "tool_calls": [
+            {
+              "id": "call-shelf-1",
+              "name": "tool_read",
+              "arguments": {"input": {}, "filter": {"code": {"eq": "T0001"}}}
+            }
+          ]
+        },
+        {"answer": {"answer": null, "refs": [], "gap": "not_recorded"}}
+      ]
+    }
+  ]
+}

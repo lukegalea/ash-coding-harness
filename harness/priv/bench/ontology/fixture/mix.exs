@@ -45,6 +45,29 @@ defmodule Fixture.MixProject do
       # reads a precomputed actor context, never a query.
       {:ash_platform,
        github: "lukegalea/ash_platform", ref: "0fd6fffbeece58609942afc023335b8f40e861b7"},
+      # The overlay (`docs/ontology.json`): which types exist, what backs each one and
+      # which actions it offers. `mix fixture.ask` regenerates it and builds the asker's
+      # agent version from it alone. Pinned by commit, so a change to the overlay's
+      # format reaches the fixture only through a pin bump.
+      {:ash_ontology,
+       github: "lukegalea/ash_ontology", ref: "fa39f81bc1c9b1fe0c613929cc8183d32f832e0a"},
+      # The semantic manifest the overlay is generated from
+      # (`AshAgentTools.semantic_manifest/1`). The harness's vendored checkout.
+      {:ash_agent_tools, path: "../../../../../vendor/ash_agent_tools", override: true},
+      # The record an answer is written as (`AshAcceptance.AgentRun`), built from the
+      # run's rows by `AshAcceptance.AgentRun.Records`. The harness's vendored checkout,
+      # with the ash_journeys pin the harness settles.
+      {:ash_acceptance, path: "../../../../../vendor/ash_acceptance", override: true},
+      {:ash_journeys,
+       github: "lukegalea/ash_journeys",
+       ref: "c47f46c2c20fe2f93a13917f42f1ac005a686047",
+       override: true},
+      # ash_agent asks for v0.1.0, ash_a2ui (through ash_ontology) for v0.2.0; the lock
+      # already held v0.2.0, and the override settles the one spec.
+      {:scoped_env, github: "lukegalea/scoped_env", tag: "v0.2.0", override: true},
+      # ash_agent_tools declares ash_state_machine `~> 0.2.13` (optional); the fixture's
+      # lock already held 0.3.1 through ash_agent, and the override keeps it.
+      {:ash_state_machine, "~> 0.3.1", override: true},
       # Ash's policy authorizer needs a SAT solver.
       {:simple_sat, "~> 0.1"},
       {:jason, "~> 1.4"}

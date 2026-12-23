@@ -13,6 +13,8 @@ defmodule Fixture.Grants do
 
   alias Fixture.Security
 
+  require Ash.Query
+
   @asker_role "asker"
 
   @doc "The name of the role the asker holds."
@@ -72,6 +74,14 @@ defmodule Fixture.Grants do
     )
 
     attach(person, tenant)
+  end
+
+  @doc "The root business unit of `tenant` (path `root.`), or nil."
+  @spec root_unit(Ash.UUID.t()) :: struct() | nil
+  def root_unit(tenant) do
+    Fixture.Security.BusinessUnit
+    |> Ash.Query.filter(organization_id == ^tenant and path == "root.")
+    |> Ash.read_one!(actor: system())
   end
 
   @doc "A person in `tenant` with no role at all, with their (empty) context attached."
