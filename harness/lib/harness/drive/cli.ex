@@ -38,6 +38,7 @@ defmodule Harness.Drive.CLI do
     cancel <run>
     release <run>
     land <run> [--task-file <path>]
+    pin-move <repo> <sha> [--issue <id>] [--note <text>] [--execute] [--root <path>]
   """
 
   @doc "Run `argv`; `opts` may carry `:task_text` (a `submit`'s task file, read by the caller)."
@@ -103,6 +104,19 @@ defmodule Harness.Drive.CLI do
     with {:ok, flags} <- flags_or_usage(rest),
          {:ok, text} <- task_text(flags["task-file"], opts) do
       Drive.land(run, task: text)
+    end
+  end
+
+  # pin-move moves one vendored pin to a merged upstream commit: the record edit, the clone
+  # move, the gate and the pull request (execute). Without --execute it plans and checks only.
+  defp dispatch(["pin-move", repo, sha | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest) do
+      Harness.Vendor.Pin.move(repo, sha,
+        issue: flags["issue"],
+        note: flags["note"],
+        execute: flags["execute"] == "true",
+        root: flags["root"]
+      )
     end
   end
 
