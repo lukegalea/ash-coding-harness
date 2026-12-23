@@ -223,6 +223,57 @@ defmodule Fixture.AskerReadPathTest do
       })
     end
 
+    # The live check's "which tools are out on loan right now?": the loan read filters on a
+    # public attribute's absence (no return date), and a tool read filters across its
+    # to-many relationship, matching a tool when any of its loans matches. A path in the
+    # condition form ("loans.returned_on") is refused, never read as no filter.
+    test "filter on no value, and across a to-many relationship", %{place: place, tenant: tenant} do
+      %{toolset: toolset, context: context} = asker_in(place)
+      loans = Library.list_loans!(actor: system(), tenant: tenant)
+      open = Enum.filter(loans, &is_nil(&1.returned_on))
+      assert open != []
+
+      assert {:ok, page} =
+               call(toolset, context, "loan_read", %{
+                 "input" => %{},
+                 "filter" => %{"field" => "returned_on", "operator" => "is_nil", "value" => true},
+                 "limit" => 250
+               })
+
+      assert Enum.sort(for r <- page["results"], do: r["loan_ref"]) ==
+               Enum.sort(for l <- open, do: l.loan_ref)
+
+      assert {:ok, tools} =
+               call(toolset, context, "tool_read", %{
+                 "input" => %{},
+                 "filter" => %{"loans" => %{"returned_on" => %{"is_nil" => true}}},
+                 "limit" => 250
+               })
+
+      open_tools = open |> Enum.map(& &1.tool_id) |> Enum.uniq()
+      assert Enum.sort(for r <- tools["results"], do: r["id"]) == Enum.sort(open_tools)
+      refute tools["has_more"]
+
+      assert {:error, refused} =
+               call(toolset, context, "tool_read", %{
+                 "input" => %{},
+                 "filter" => %{
+                   "field" => "loans.returned_on",
+                   "operator" => "is_nil",
+                   "value" => true
+                 },
+                 "result_type" => "count"
+               })
+
+      assert refused =~ "no such field"
+
+      ProbeLog.record("filter: open loans and the tools out on loan", %{
+        open_loans: %{got: length(page["results"]), expected: length(open)},
+        tools_out: %{got: length(tools["results"]), expected: length(open_tools)},
+        condition_path: refused
+      })
+    end
+
     test "sort", %{place: place, tenant: tenant} do
       %{toolset: toolset, context: context} = asker_in(place)
 

@@ -51,6 +51,14 @@ defmodule Fixture.MixProject do
       # format reaches the fixture only through a pin bump.
       {:ash_ontology,
        github: "lukegalea/ash_ontology", ref: "fa39f81bc1c9b1fe0c613929cc8183d32f832e0a"},
+      # The address a record cites evidence in (`AshProvenance.Address`), at the pin the
+      # harness and the grader use, so the asker writes the text the grader reads.
+      # ash_strangler (through ash_agent) names it optionally with no ref; the override
+      # settles the one pin.
+      {:ash_provenance,
+       github: "lukegalea/ash_provenance",
+       ref: "0de973b389ad1997c519cf0a953fc96494840daa",
+       override: true},
       # The semantic manifest the overlay is generated from
       # (`AshAgentTools.semantic_manifest/1`). The harness's vendored checkout.
       {:ash_agent_tools, path: "../../../../../vendor/ash_agent_tools", override: true},
