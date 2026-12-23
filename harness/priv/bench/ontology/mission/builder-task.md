@@ -63,8 +63,12 @@ procure-to-pay-shaped application with its own tables and actor, in the package'
 (roundtable D2 A). It holds both halves: the wording table per cq-id (`{slot}` holes
 filled from the question's parameters) and the per-type address-id rules — `item` is
 `<document>_<item>`, `rule` is `<rule_id>@<version>`, `event` is the slice's
-`event_id`, `request` is the grader's `request_id`, the rest the source's own key;
-composite ids are canonical with pairs sorted by key then value. The slice id is
+`event_id`, `request` is the grader's `request_id`, the rest the source's own key.
+Write every key's pairs in the order of the configured `parts` (`stream=items;document=PO7;item=10`
+for the p2p track): a key whose pairs are in another order has no address, and the
+model is shown and cites the key shape the host's parts fix (ash_asker#2). The
+address text itself stays canonical with its pairs sorted by key, which the asker
+writes; your config and keys never do that job. The slice id is
 read from `slice.json` at import time and persisted by your store. It is a candidate
 deliverable: the grader never reads it, and no harness-injected config exists. The
 reference candidate ships it on day one (bench's amendment).
