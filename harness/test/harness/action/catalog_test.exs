@@ -29,7 +29,9 @@ defmodule Harness.Action.CatalogTest do
              "mix.eval",
              "mix.format",
              "mix.migrate",
-             "mix.test"
+             "mix.test",
+             "port.act",
+             "port.read"
            ]
 
     # Every verb carries the general contract's fields.
@@ -476,6 +478,61 @@ defmodule Harness.Action.CatalogTest do
              "compose(from_command(#{inspect(cmd)})) must re-split to the same argv (modulo " <>
                "short-flag clustering); got #{composed}"
     end
+  end
+
+  # -- the port verbs --------------------------------------------------------
+
+  test "port.read composes the verb, its positionals and the params last" do
+    {:ok, decl} = Catalog.fetch("port.read")
+
+    {:ok, clean} =
+      Catalog.validate(decl, %{
+        "verb" => "ask",
+        "positional" => ["CQ-1.01"],
+        "params" => ~s({"as_of": "2030-01-01"})
+      })
+
+    {:ok, composed} = Catalog.compose(decl, clean)
+    assert composed == ~s(bin/p2p ask CQ-1.01 '{"as_of": "2030-01-01"}')
+  end
+
+  test "port.read audits with flag positionals" do
+    {:ok, decl} = Catalog.fetch("port.read")
+
+    {:ok, clean} =
+      Catalog.validate(decl, %{
+        "verb" => "audit",
+        "positional" => ["--subject", "https://p2p.invalid/item/D1_00010"]
+      })
+
+    {:ok, composed} = Catalog.compose(decl, clean)
+    assert composed == "bin/p2p audit --subject https://p2p.invalid/item/D1_00010"
+  end
+
+  test "port.read refuses a verb outside the contract's read set" do
+    {:ok, decl} = Catalog.fetch("port.read")
+
+    {:error, message} = Catalog.validate(decl, %{"verb" => "approve"})
+    assert message =~ "must be one of: ask, audit, explain, show"
+  end
+
+  test "port params must be one serialised JSON object" do
+    {:ok, decl} = Catalog.fetch("port.act")
+
+    assert {:ok, _} =
+             Catalog.validate(decl, %{"verb" => "import", "params" => ~s({"slice": "s1"})})
+
+    {:error, message} = Catalog.validate(decl, %{"verb" => "import", "params" => "not json"})
+    assert message =~ "one JSON object"
+  end
+
+  test "port.act is an effect verb at the root; port.read an observation" do
+    {:ok, read} = Catalog.fetch("port.read")
+    {:ok, act} = Catalog.fetch("port.act")
+
+    assert read.kind == :observation and read.cwd == :root
+    assert act.kind == :effect and act.cwd == :root
+    assert Catalog.effect_class(act) == :effect
   end
 
   # Combined short flags ("-rn") and their expansion ("-r -n") are the same

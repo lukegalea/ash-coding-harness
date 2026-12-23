@@ -56,12 +56,19 @@ defmodule Harness.Action.Catalog do
   @typedoc """
   One argument's declaration: type (`:string`, `:boolean`, `:integer`,
   `:branch_name`, `{:list, :path}` workspace-root-relative, `{:list,
-  :app_path}` root-relative under `harness/`), whether it is required,
-  its allowed values or numeric range, and its default.
+  :app_path}` root-relative under `harness/`, `{:list, :raw}` plain
+  non-path tokens such as a port verb's flags and identifiers), whether
+  it is required, its allowed values or numeric range, and its default.
   """
   @type arg_spec :: %{
           required(:type) =>
-            :string | :boolean | :integer | :branch_name | {:list, :path} | {:list, :app_path},
+            :string
+            | :boolean
+            | :integer
+            | :branch_name
+            | {:list, :path}
+            | {:list, :app_path}
+            | {:list, :raw},
           optional(:required) => boolean(),
           optional(:allowed) => [String.t()],
           optional(:min) => integer(),
@@ -288,6 +295,60 @@ defmodule Harness.Action.Catalog do
       summary:
         "Evaluate one Elixir expression in the app's VM (mix run -e). The catalog's typed escape hatch; an effect-class verb."
     },
+    "port.read" => %{
+      name: "port.read",
+      kind: :observation,
+      lane: :routine,
+      cwd: :root,
+      args: %{
+        "verb" => %{
+          type: :string,
+          allowed: ["ask", "audit", "explain", "show"],
+          required: true,
+          doc: "the port verb: ask (a CQ's answer), audit (a subject's history), explain, show"
+        },
+        "positional" => %{
+          type: {:list, :raw},
+          doc:
+            "the verb's positional tokens in order — ask's CQ id; audit's --subject and its address — plain strings, no workspace paths"
+        },
+        "params" => %{
+          type: :string,
+          doc: "the JSON parameters object, serialised; the port takes it as the last argument"
+        }
+      },
+      idempotent: true,
+      exit_meanings: %{3 => "refused_by_policy", 4 => "not_found"},
+      summary:
+        "Ask the workspace's port (bin/p2p) a read — one JSON document on stdout; exit 3 is a policy refusal, 4 not found (docs/design/p2p-port-contract.md)."
+    },
+    "port.act" => %{
+      name: "port.act",
+      kind: :effect,
+      lane: :routine,
+      cwd: :root,
+      args: %{
+        "verb" => %{
+          type: :string,
+          allowed: ["setup", "import", "request", "approve"],
+          required: true,
+          doc:
+            "the port verb: setup (own schema on the given database), import (the slice), request (an act needing approval), approve"
+        },
+        "positional" => %{
+          type: {:list, :raw},
+          doc: "the verb's positional tokens in order — request's rule, approve's request id"
+        },
+        "params" => %{
+          type: :string,
+          doc: "the JSON parameters object, serialised; the port takes it as the last argument"
+        }
+      },
+      idempotent: false,
+      exit_meanings: %{3 => "refused_by_policy", 4 => "not_found"},
+      summary:
+        "Act on the workspace's port (bin/p2p) — the candidate's own state, not workspace files; the contract's act verbs (docs/design/p2p-port-contract.md)."
+    },
     "fs.ls" => %{
       name: "fs.ls",
       kind: :observation,
@@ -495,6 +556,17 @@ defmodule Harness.Action.Catalog do
          "its args: #{fields_doc(decl)}"}
 
   # Rules a verb carries beyond its fields' types: policy as types, one place.
+  defp verb_rules(%__MODULE__{name: "port." <> _} = decl, %{"params" => json}) do
+    case Jason.decode(json) do
+      {:ok, object} when is_map(object) and not is_struct(object) ->
+        :ok
+
+      _ ->
+        {:error,
+         "#{decl.name}'s params must be one JSON object, serialised (the port takes it as the last argument); got #{inspect(json)}"}
+    end
+  end
+
   defp verb_rules(%__MODULE__{name: "fs.rm"} = decl, %{"paths" => paths}) do
     protected =
       Enum.find(paths, fn p ->
@@ -585,6 +657,13 @@ defmodule Harness.Action.Catalog do
   defp type_ok?({:list, kind}, v, d, f) when is_list(v), do: list_ok?(kind, v, d, f)
   defp type_ok?(:path, v, d, f), do: list_ok?(:path, [v], d, f)
   defp type_ok?(type, v, d, f), do: type_error(d, f, type_name(type), v)
+
+  defp list_ok?(:raw, values, _d, _f) do
+    Enum.find_value(values, :ok, fn
+      v when is_binary(v) and v != "" -> nil
+      v -> {:error, "plain strings, non-empty (got #{inspect(v)})"}
+    end)
+  end
 
   defp list_ok?(:path, [], d, f),
     do:
@@ -685,6 +764,7 @@ defmodule Harness.Action.Catalog do
   defp type_name(:boolean), do: "true or false"
   defp type_name(:integer), do: "an integer"
   defp type_name(:branch_name), do: "a branch-name string"
+  defp type_name({:list, :raw}), do: "a list of plain strings"
   defp type_name({:list, _}), do: "a list of path strings"
   defp type_name(:path), do: "a path string"
 
@@ -762,6 +842,19 @@ defmodule Harness.Action.Catalog do
 
   defp tokens("mix.eval", p),
     do: ["mix", "run"] ++ bool_token(p["no_start"], "--no-start") ++ ["-e", p["code"]]
+
+  # The port contract: the verb, its positional tokens, the JSON parameters
+  # as the last argument. `bin/p2p` sits at the workspace root (cwd :root).
+  defp tokens("port.read", p),
+    do: ["bin/p2p", p["verb"]] ++ positional_tokens(p) ++ params_token(p["params"])
+
+  defp tokens("port.act", p),
+    do: ["bin/p2p", p["verb"]] ++ positional_tokens(p) ++ params_token(p["params"])
+
+  defp positional_tokens(p), do: p["positional"] || []
+
+  defp params_token(nil), do: []
+  defp params_token(json) when is_binary(json), do: [json]
 
   defp tokens("fs.ls", p), do: (p["path"] in [nil, ".", ""] && ["ls"]) || ["ls", p["path"]]
 
