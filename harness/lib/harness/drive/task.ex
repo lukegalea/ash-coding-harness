@@ -21,14 +21,34 @@ defmodule Harness.Drive.Task do
     * `model`: optional. The runtime runs one model (`HARNESS_MODEL_KEY`, chosen when it boots, a
       cloud model only with its approval variable). A task that names another is refused.
     * `title`: optional, shown in listings.
+    * `kind`: `code` (the default) or `ontology`, a task that models a dataset. An ontology task
+      changes files, so it is never `read_only`, and it needs `data`.
+    * `data`: a directory the run reads and never changes, as two fields, `path` (where it is
+      staged in the checkout, relative, outside every `scope` glob and ignored by git) and
+      `digest` (`sha256:` and 64 lowercase hex digits, `Harness.Drive.Data`). A `data` with no
+      digest is refused. `Harness.Drive.submit/2` stages it from the directory it is given and
+      refuses it unless its digest is this one.
+    * `setup`: a command run once in the checkout after the data is staged and before the run
+      starts, outside the agent's tools, as two fields, `command` and `timeout` (whole seconds,
+      1 to 86400). The run is not started when it fails, runs out of time, or changes a file git
+      does not ignore.
+    * `envelope`: the task's own limits over `envelope/0`, any of `max_prompt_tokens`,
+      `max_output_tokens`, `max_tool_calls` and `deadline` (seconds), each a positive integer.
+    * `base`: the commit-ish the checkout is cut from (a chained task names the branch of the
+      task before it), instead of `HEAD`. A submit that names another base is refused.
+
+  Fields are one level deep: `key:` on its own line, then indented `field: value` lines (or
+  `- item` lines for a list).
 
   A task that is not read-only and has no `test` or no `scope` is refused: "done" would then be the
   agent's own word. `to_item/1` turns a task into the mission item the done-condition judges:
   an `AC-check` criterion over the test command (a probe on the check `task-test`, whose command
   is part of the criterion and so of the approved lock) and an `AC-scope` footprint, or, for a
-  question, `AC-read-only`.
+  question, `AC-read-only`. A task with data adds `AC-data`: a probe on the check `task-data`
+  whose command recomputes the data's digest, so data the run changed fails the task.
   """
 
+  alias Harness.Drive.{Data, Diff}
   alias Harness.Mission.Catalogue
 
   @type t :: %{
@@ -37,11 +57,30 @@ defmodule Harness.Drive.Task do
           test: String.t() | nil,
           scope: [String.t()],
           read_only: boolean(),
-          model: String.t() | nil
+          model: String.t() | nil,
+          kind: :code | :ontology,
+          data: %{path: String.t(), digest: String.t()} | nil,
+          setup: %{command: String.t(), timeout: pos_integer()} | nil,
+          envelope: keyword(pos_integer()),
+          base: String.t() | nil
         }
 
-  @keys ~w(title test scope read_only model)
+  @keys ~w(title test scope read_only model kind data setup envelope base)
   @envelope [max_prompt_tokens: 3_000_000, max_tool_calls: 120, deadline: 2_700]
+  # The limits a mission takes (`AshAgent.Mission`), in the order an item carries them.
+  @envelope_keys ~w(max_prompt_tokens max_output_tokens max_tool_calls deadline)
+  @envelope_atoms %{
+    "max_prompt_tokens" => :max_prompt_tokens,
+    "max_output_tokens" => :max_output_tokens,
+    "max_tool_calls" => :max_tool_calls,
+    "deadline" => :deadline
+  }
+  @data_keys ~w(path digest)
+  @setup_keys ~w(command timeout)
+  @max_setup_s 86_400
+  @digest ~r/\Asha256:[0-9a-f]{64}\z/
+  # A data path is quoted into a shell command and named in git: plain characters only.
+  @data_path ~r/\A[A-Za-z0-9._\/-]+\z/
 
   @doc "The envelope an ad-hoc task runs under unless `submit/2` overrides it."
   @spec envelope() :: keyword()
@@ -54,16 +93,25 @@ defmodule Harness.Drive.Task do
   def parse(content) when is_binary(content) do
     with {:ok, front, body} <- split(content),
          {:ok, fields} <- fields(front) do
+      {data, data_problems} = data(fields)
+      {setup, setup_problems} = setup(fields)
+      {envelope, envelope_problems} = envelope_overrides(fields)
+
       task = %{
-        title: fields["title"],
+        title: scalar(fields["title"]),
         goal: String.trim(body),
-        test: fields["test"],
-        scope: List.wrap(fields["scope"]),
+        test: scalar(fields["test"]),
+        scope: if(is_map(fields["scope"]), do: [], else: List.wrap(fields["scope"])),
         read_only: fields["read_only"] in ["true", true],
-        model: fields["model"]
+        model: scalar(fields["model"]),
+        kind: kind(fields["kind"]),
+        data: data,
+        setup: setup,
+        envelope: envelope,
+        base: scalar(fields["base"])
       }
 
-      case problems(task, fields) do
+      case problems(task, fields) ++ data_problems ++ setup_problems ++ envelope_problems do
         [] -> {:ok, task}
         problems -> {:error, problems}
       end
@@ -76,7 +124,17 @@ defmodule Harness.Drive.Task do
     base =
       [
         task.goal == "" && "the goal (the text after the front matter) is empty",
-        fields["read_only"] not in [nil, "true", "false"] && "read_only must be true or false"
+        fields["read_only"] not in [nil, "true", "false"] && "read_only must be true or false",
+        is_map(fields["scope"]) && "scope is a list of path globs, one `- glob` line each",
+        fields["kind"] not in [nil, "code", "ontology"] && "kind must be code or ontology",
+        (task.kind == :ontology and task.read_only) &&
+          "an ontology task changes files: it cannot be read-only",
+        (task.kind == :ontology and is_nil(fields["data"])) &&
+          "an ontology task needs data: its path and its digest (sha256:<64 hex digits>)",
+        (fields["base"] != nil and not ref?(fields["base"])) &&
+          "base must be a branch, tag or commit git accepts (not an option, a range or a reflog entry)",
+        task.data && covered?(task.data.path, task.scope) &&
+          "the data path #{task.data.path} is read-only: no scope glob may cover it"
       ]
 
     needs =
@@ -100,6 +158,138 @@ defmodule Harness.Drive.Task do
 
   defp blank?(value), do: value in [nil, ""]
 
+  # A field written as a map or a list where a value belongs is no value.
+  defp scalar(value) when is_binary(value), do: value
+  defp scalar(_value), do: nil
+
+  defp kind("ontology"), do: :ontology
+  defp kind(_code_or_refused), do: :code
+
+  # `data:` is two fields; anything else, a bare path included, is refused and names the digest.
+  defp data(%{"data" => %{} = fields}) do
+    unknown = for k <- Map.keys(fields), k not in @data_keys, do: "unknown data key #{inspect(k)}"
+    path = scalar(fields["path"])
+    digest = scalar(fields["digest"])
+
+    problems =
+      unknown ++
+        Enum.filter(
+          [
+            blank?(digest) &&
+              "data needs a digest: sha256: followed by 64 lowercase hex digits",
+            (not blank?(digest) and not Regex.match?(@digest, digest)) &&
+              "the data digest must be sha256: followed by 64 lowercase hex digits, not #{inspect(digest)}",
+            blank?(path) && "data needs a path: where it is staged in the checkout",
+            (not blank?(path) and unsafe_data_path?(path)) &&
+              "the data path must be relative, stay inside the repository and use only letters, digits, . _ - and /"
+          ],
+          &is_binary/1
+        )
+
+    if problems == [], do: {%{path: path, digest: digest}, []}, else: {nil, problems}
+  end
+
+  defp data(%{"data" => _other}),
+    do:
+      {nil,
+       [
+         "data needs a path and a digest, as fields: path: <dir> and digest: sha256:<64 hex digits>"
+       ]}
+
+  defp data(_fields), do: {nil, []}
+
+  defp setup(%{"setup" => nil}),
+    do: {nil, ["setup needs a command and a timeout, as fields: command: and timeout:"]}
+
+  defp setup(%{"setup" => %{} = fields}) do
+    unknown =
+      for k <- Map.keys(fields), k not in @setup_keys, do: "unknown setup key #{inspect(k)}"
+
+    command = scalar(fields["command"])
+    timeout = positive(fields["timeout"])
+
+    problems =
+      unknown ++
+        Enum.filter(
+          [
+            blank?(command) && "setup needs a command",
+            (is_nil(timeout) or timeout > @max_setup_s) &&
+              "setup needs a timeout: whole seconds from 1 to #{@max_setup_s}"
+          ],
+          &is_binary/1
+        )
+
+    if problems == [], do: {%{command: command, timeout: timeout}, []}, else: {nil, problems}
+  end
+
+  defp setup(%{"setup" => _other}),
+    do: {nil, ["setup needs a command and a timeout, as fields: command: and timeout:"]}
+
+  defp setup(_fields), do: {nil, []}
+
+  defp envelope_overrides(%{"envelope" => %{} = fields}) when map_size(fields) > 0 do
+    unknown =
+      for k <- Map.keys(fields),
+          k not in @envelope_keys,
+          do: "unknown envelope key #{inspect(k)} (#{Enum.join(@envelope_keys, ", ")})"
+
+    {limits, bad} =
+      for key <- @envelope_keys, Map.has_key?(fields, key), reduce: {[], []} do
+        {limits, bad} ->
+          case positive(fields[key]) do
+            nil -> {limits, ["envelope #{key} must be a positive whole number" | bad]}
+            n -> {[{Map.fetch!(@envelope_atoms, key), n} | limits], bad}
+          end
+      end
+
+    case unknown ++ Enum.reverse(bad) do
+      [] -> {Enum.reverse(limits), []}
+      problems -> {[], problems}
+    end
+  end
+
+  defp envelope_overrides(%{"envelope" => _empty_or_value}),
+    do: {[], ["envelope names no limit: give one or more of #{Enum.join(@envelope_keys, ", ")}"]}
+
+  defp envelope_overrides(_fields), do: {[], []}
+
+  defp positive(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, ""} when n > 0 -> n
+      _ -> nil
+    end
+  end
+
+  defp positive(_value), do: nil
+
+  defp unsafe_data_path?(path),
+    do: unsafe_path?(path) or not Regex.match?(@data_path, path) or "." in Path.split(path)
+
+  # Whether a scope glob covers the data path, a file under it, or starts inside it.
+  # `Harness.Drive.submit/2` checks every staged file as well.
+  defp covered?(path, scope) do
+    Diff.outside_scope([%{"path" => path}, %{"path" => path <> "/x"}], scope) != [
+      path,
+      path <> "/x"
+    ] or
+      Enum.any?(
+        scope,
+        &(String.starts_with?(literal_prefix(&1), path <> "/") or literal_prefix(&1) == path)
+      )
+  end
+
+  defp literal_prefix(glob), do: glob |> String.split("*", parts: 2) |> hd()
+
+  # A ref git takes as a revision and cannot read as an option, a range, a reflog entry or a
+  # path: plain name characters, no `..`, no leading `-` or `/`, no trailing `/`, `.` or `.lock`.
+  defp ref?(value) when is_binary(value) do
+    Regex.match?(~r/\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/, value) and
+      not String.contains?(value, ["..", "//", "/."]) and
+      not String.ends_with?(value, ["/", ".", ".lock"])
+  end
+
+  defp ref?(_value), do: false
+
   defp unsafe_path?(path),
     do: String.starts_with?(path, "/") or ".." in Path.split(path) or path == ""
 
@@ -110,35 +300,52 @@ defmodule Harness.Drive.Task do
     end
   end
 
-  # `key: value` lines, and `key:` followed by `- item` lines for a list.
+  # `key: value` lines; `key:` followed by indented `- item` lines for a list, or by indented
+  # `field: value` lines for one level of fields. A key with both is refused.
   defp fields(front) do
-    {fields, _last} =
-      front
-      |> String.split("\n")
-      |> Enum.reject(&(String.trim(&1) == "" or String.starts_with?(String.trim(&1), "#")))
-      |> Enum.reduce({%{}, nil}, fn line, {acc, last} ->
-        trimmed = String.trim(line)
+    front
+    |> String.split("\n")
+    |> Enum.reject(&(String.trim(&1) == "" or String.starts_with?(String.trim(&1), "#")))
+    |> Enum.reduce_while({:ok, %{}, nil}, fn line, {:ok, acc, last} ->
+      trimmed = String.trim(line)
+      indented? = String.match?(line, ~r/\A\s/)
+      open = last && Map.get(acc, last)
 
-        cond do
-          String.starts_with?(trimmed, "- ") and last != nil ->
-            {Map.update!(
-               acc,
-               last,
-               &(List.wrap(&1 || []) ++ [unquote_value(String.slice(trimmed, 2..-1//1))])
-             ), last}
+      cond do
+        String.starts_with?(trimmed, "- ") and last != nil and not is_map(open) ->
+          item = unquote_value(String.slice(trimmed, 2..-1//1))
+          {:cont, {:ok, Map.update!(acc, last, &(List.wrap(&1 || []) ++ [item])), last}}
 
-          match?([_, _], String.split(trimmed, ":", parts: 2)) ->
-            [key, value] = String.split(trimmed, ":", parts: 2)
-            key = String.trim(key)
-            value = String.trim(value)
-            {Map.put(acc, key, if(value == "", do: nil, else: unquote_value(value))), key}
+        String.starts_with?(trimmed, "- ") and is_map(open) ->
+          {:halt, {:error, ["#{last} mixes fields and list items"]}}
 
-          true ->
-            {acc, last}
-        end
-      end)
+        indented? and last != nil and (is_nil(open) or is_map(open)) and pair?(trimmed) ->
+          {field, value} = pair(trimmed)
+          {:cont, {:ok, Map.put(acc, last, Map.put(open || %{}, field, value)), last}}
 
-    {:ok, fields}
+        indented? and is_list(open) and pair?(trimmed) ->
+          {:halt, {:error, ["#{last} mixes list items and fields"]}}
+
+        pair?(trimmed) ->
+          {key, value} = pair(trimmed)
+          {:cont, {:ok, Map.put(acc, key, value), key}}
+
+        true ->
+          {:cont, {:ok, acc, last}}
+      end
+    end)
+    |> case do
+      {:ok, fields, _last} -> {:ok, fields}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp pair?(trimmed), do: match?([_, _], String.split(trimmed, ":", parts: 2))
+
+  defp pair(trimmed) do
+    [key, value] = String.split(trimmed, ":", parts: 2)
+    value = String.trim(value)
+    {String.trim(key), if(value == "", do: nil, else: unquote_value(value))}
   end
 
   defp unquote_value(value) do
@@ -171,18 +378,35 @@ defmodule Harness.Drive.Task do
         ]
       end
 
-    %{
-      goal_item: item_key,
-      goal_version: 1,
-      goal: task.goal,
-      prompt: task.goal,
-      criteria: criteria,
-      criteria_lock: Catalogue.criteria_lock(criteria),
-      max_prompt_tokens: @envelope[:max_prompt_tokens],
-      max_tool_calls: @envelope[:max_tool_calls],
-      deadline: @envelope[:deadline],
-      write_scope: %{"paths" => if(task.read_only, do: [], else: task.scope)}
-    }
+    criteria = criteria ++ data_criterion(item_key, Map.get(task, :data))
+    envelope = Keyword.merge(@envelope, Map.get(task, :envelope) || [])
+
+    Map.merge(
+      %{
+        goal_item: item_key,
+        goal_version: 1,
+        goal: task.goal,
+        prompt: task.goal,
+        criteria: criteria,
+        criteria_lock: Catalogue.criteria_lock(criteria),
+        write_scope: %{"paths" => if(task.read_only, do: [], else: task.scope)}
+      },
+      Map.new(envelope)
+    )
+  end
+
+  defp data_criterion(_key, nil), do: []
+
+  defp data_criterion(key, %{path: path, digest: digest}) do
+    [
+      criterion(key, "AC-data", "The task's data is unchanged: its digest is #{digest}.", [
+        %{
+          "type" => "probe",
+          "check" => "task-data",
+          "command" => Data.check_command(path, digest)
+        }
+      ])
+    ]
   end
 
   defp criterion(key, ac, wording, observe),

@@ -431,6 +431,240 @@ defmodule Harness.DriveTest do
     end
   end
 
+  describe "a task over staged data, with its setup, envelope and base" do
+    setup do
+      {:ok, _} = Application.ensure_all_started(:harness)
+
+      unless table?("agent_missions"),
+        do: raise("harness test database is not migrated (agent_missions missing)")
+
+      runtime = Application.get_env(:harness, Harness.AgentRuntime, [])
+      done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+      Application.put_env(
+        :harness,
+        Harness.AgentRuntime,
+        runtime
+        |> Keyword.put(:req_llm, ScriptedModel)
+        |> Keyword.put_new(:model, "openai:gpt-4o-mini")
+      )
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs -> [] end
+      )
+
+      repo = git_repo!()
+      File.write!(Path.join(repo, ".gitignore"), "/data/\n")
+      git!(repo, ["add", "."])
+
+      git!(repo, [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        "ignore data"
+      ])
+
+      scratch = Harness.TestTmp.dir("drive-data-src")
+      data = Path.join(scratch, "slice")
+      File.mkdir_p!(Path.join(data, "events"))
+      File.write!(Path.join(data, "items.csv"), "id,qty\n1,2\n")
+      File.write!(Path.join(data, "events/e.csv"), "case,activity\nA,create\n")
+      {:ok, digest} = Harness.Drive.Data.digest(data)
+
+      worktrees = Harness.TestTmp.dir("drive-worktrees")
+      System.put_env("HARNESS_DRIVE_WORKTREES", worktrees)
+      key = "drive-data-#{System.unique_integer([:positive])}"
+      version = publish!(key)
+
+      on_exit(fn ->
+        System.delete_env("HARNESS_DRIVE_WORKTREES")
+        Application.put_env(:harness, Harness.AgentRuntime, runtime)
+
+        if done,
+          do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+          else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+
+        cleanup_repo_task(version.id)
+
+        for dir <- [repo, scratch, worktrees] do
+          System.cmd("chmod", ["-R", "u+w", dir], stderr_to_stdout: true)
+          File.rm_rf!(dir)
+        end
+      end)
+
+      %{repo: repo, key: key, worktrees: worktrees, data: data, digest: digest, scratch: scratch}
+    end
+
+    test "a task with data and no data given is refused, leaving nothing", %{
+      repo: repo,
+      key: key,
+      worktrees: worktrees,
+      digest: digest
+    } do
+      assert {:error, [msg]} = Drive.submit(data_task(digest), repo: repo, agent: key)
+      assert msg =~ "data"
+      assert msg =~ "not staged"
+      nothing_left!(repo, worktrees)
+    end
+
+    test "data whose digest is not the task's is refused, leaving nothing", %{
+      repo: repo,
+      key: key,
+      worktrees: worktrees,
+      data: data
+    } do
+      other = "sha256:" <> String.duplicate("0", 64)
+
+      assert {:error, [msg]} =
+               Drive.submit(data_task(other), repo: repo, data: data, agent: key)
+
+      assert msg =~ "digest"
+      assert msg =~ other
+      nothing_left!(repo, worktrees)
+    end
+
+    test "data git does not ignore is refused: its files would count as the run's changes", %{
+      repo: repo,
+      key: key,
+      worktrees: worktrees,
+      data: data,
+      digest: digest
+    } do
+      task = String.replace(data_task(digest), "path: data/dev", "path: lib-data")
+      assert {:error, [msg]} = Drive.submit(task, repo: repo, data: data, agent: key)
+      assert msg =~ "ignored"
+      nothing_left!(repo, worktrees)
+    end
+
+    test "data given to a task that declares none is refused", %{
+      repo: repo,
+      key: key,
+      worktrees: worktrees,
+      data: data
+    } do
+      assert {:error, [msg]} = Drive.submit(@task, repo: repo, data: data, agent: key)
+      assert msg =~ "declares no data"
+      nothing_left!(repo, worktrees)
+    end
+
+    test "a setup that fails, runs out of time or changes the repository is refused, leaving nothing",
+         %{repo: repo, key: key, worktrees: worktrees, data: data, digest: digest} do
+      for {setup, expect} <- [
+            {"setup:\n  command: exit 3\n  timeout: 30", "exited 3"},
+            {"setup:\n  command: sleep 5\n  timeout: 1", "timeout"},
+            {"setup:\n  command: echo x > lib/stray.txt\n  timeout: 30", "lib/stray.txt"}
+          ] do
+        assert {:error, [msg]} =
+                 Drive.submit(data_task(digest, setup), repo: repo, data: data, agent: key)
+
+        assert msg =~ "setup", setup
+        assert msg =~ expect, setup
+        nothing_left!(repo, worktrees)
+      end
+    end
+
+    test "a base the task names and submit contradicts is refused", %{
+      repo: repo,
+      key: key,
+      worktrees: worktrees,
+      data: data,
+      digest: digest
+    } do
+      assert {:error, [msg]} =
+               Drive.submit(data_task(digest, "base: main"),
+                 repo: repo,
+                 base: "HEAD~1",
+                 data: data,
+                 agent: key
+               )
+
+      assert msg =~ "base"
+      nothing_left!(repo, worktrees)
+    end
+
+    test "a met task stages its data read-only, runs its setup, takes its envelope and base, and releases",
+         %{repo: repo, key: key, data: data, digest: digest} do
+      first = git!(repo, ["rev-parse", "HEAD~1"])
+
+      extra = """
+      setup:
+        command: test -f data/dev/items.csv && mkdir -p _build && touch _build/landed
+        timeout: 30
+      envelope:
+        max_tool_calls: 400
+        deadline: 7200
+      base: #{first}
+      """
+
+      # The first commit has no .gitignore: the base the task names is the one used.
+      assert {:error, [msg]} =
+               Drive.submit(data_task(digest, extra), repo: repo, data: data, agent: key)
+
+      assert msg =~ "ignored"
+
+      head = git!(repo, ["rev-parse", "HEAD"])
+      File.write!(Path.join(repo, ".gitignore"), "/data/\n/_build/\n")
+      git!(repo, ["add", "."])
+
+      git!(repo, [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        "ignore build"
+      ])
+
+      base = git!(repo, ["rev-parse", "HEAD"])
+      refute base == head
+      task = data_task(digest, String.replace(extra, "base: " <> first, "base: main"))
+
+      assert {:ok, %{run_id: run_id, workspace_id: wid, mission_id: mid}} =
+               Drive.submit(task, repo: repo, data: data, agent: key)
+
+      workspace = Ash.get!(Workspace, wid, actor: @owner)
+      assert workspace.base == base
+      staged = Path.join(workspace.path, "data/dev")
+      assert File.read!(Path.join(staged, "items.csv")) == "id,qty\n1,2\n"
+      assert {:error, _} = File.write(Path.join(staged, "items.csv"), "x")
+      assert File.exists?(Path.join(workspace.path, "_build/landed"))
+
+      mission = Ash.get!(Harness.Execution.Mission, mid, actor: @owner)
+      assert mission.max_tool_calls == 400
+      assert mission.deadline == 7200
+      assert Enum.any?(mission.criteria, &(&1["id"] =~ "AC-data"))
+
+      # The data criterion's own command passes on the staged data, and fails once it changes.
+      [command] =
+        for c <- mission.criteria,
+            %{"check" => "task-data", "command" => cmd} <- c["observe"],
+            do: cmd
+
+      assert {_, 0} = System.cmd("/bin/sh", ["-c", command], cd: workspace.path)
+      System.cmd("chmod", ["-R", "u+w", staged])
+      File.write!(Path.join(staged, "items.csv"), "id,qty\n1,9\n")
+      assert {_, code} = System.cmd("/bin/sh", ["-c", command], cd: workspace.path)
+      refute code == 0
+      System.cmd("chmod", ["-R", "a-w", staged])
+
+      # Nothing staged or set up counts as the run's change.
+      assert {:ok, %{files: []}} = Drive.diff(run_id)
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{status: :failed}} = Drive.decide(run_id, :reject, reason: "no")
+      assert {:ok, %{branch_kept: false}} = Drive.release(run_id)
+      refute File.exists?(workspace.path)
+    end
+  end
+
   test "blocked_on/2 maps every waiting reason to the closed set" do
     values = Drive.blocked_on_values()
 
@@ -472,6 +706,28 @@ defmodule Harness.DriveTest do
     end
 
     dir
+  end
+
+  defp data_task(digest, extra \\ "") do
+    """
+    ---
+    title: Model the slice
+    kind: ontology
+    test: test -f lib/model.txt
+    scope:
+      - lib/**
+    data:
+      path: data/dev
+      digest: #{digest}
+    #{extra}
+    ---
+    Model the slice in data/dev.
+    """
+  end
+
+  defp nothing_left!(repo, worktrees) do
+    assert not File.dir?(worktrees) or File.ls!(worktrees) == []
+    assert git!(repo, ["branch", "--list", "harness/*"]) == ""
   end
 
   defp git!(dir, args) do

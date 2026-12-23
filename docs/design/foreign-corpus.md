@@ -7,7 +7,7 @@ project, Ash resources, `mix test`. Nothing has exercised the harness on another
 build tool or another test runner, so the bench cannot say whether the harness works outside the
 distribution it was tuned on.
 
-The foreign corpus (`harness/priv/bench/foreign/`) is eight small tasks in other repositories:
+The foreign corpus (`harness/priv/bench/foreign/`) is nine small tasks in other repositories:
 Python, Node, Go and POSIX shell with make. Each is a plain bug report or small feature request of
 the kind a person hands the harness through `bin/harness submit` (`docs/design/drive.md`), with a
 visible failing test suite, a hidden test suite the run never sees, and a reference fix.
@@ -97,6 +97,8 @@ finding about the harness, not about the model.
 | 2026-12-22 | DeepSeek (cloud flash) | `stop` | 7 of 8 | `harness/priv/bench/results/2026-12-22-foreign-deepseek.tsv` |
 | 2026-12-22 | DeepSeek (cloud flash), second draw | `stop` | 8 of 8 | `harness/priv/bench/results/2026-12-22-foreign-deepseek-draw2.tsv` |
 | 2026-12-22 | cloud Qwen3.8 27B (`qwen38-27b`, `openrouter`) | `stop` | 9 of 9 (the nine tasks, `py-template` included) | `harness/priv/bench/results/2026-12-22-foreign-qwen38-27b.tsv` |
+
+The two DeepSeek rows are over the eight tasks other than `py-template`, which was run on its own (below).
 
 Every run finished inside its envelope (15 to 29 tool calls; the most tokens, 392k of 3M). The
 dead-end rule stopped none of them. The one failure, `py-slugify`, fixed the code and passed its
