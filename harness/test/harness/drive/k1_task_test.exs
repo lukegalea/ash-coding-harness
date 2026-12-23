@@ -9,7 +9,7 @@ defmodule Harness.Drive.K1TaskTest do
 
   use ExUnit.Case, async: true
 
-  @template_path "missions/k1-ontology/builder-task.md"
+  @template_path "priv/bench/ontology/mission/builder-task.md"
 
   test "the shipped template parses without edits" do
     assert {:ok, task} = @template_path |> File.read!() |> Harness.Drive.Task.parse()
@@ -23,10 +23,12 @@ defmodule Harness.Drive.K1TaskTest do
     assert task.setup.command =~ "bin/p2p import priv/k1/slice"
     assert length(Regex.scan(~r/bin\/p2p import/, task.setup.command)) == 2
     assert task.test == "bash priv/k1/check/port-contract.sh shape"
-    assert task.goal =~ "wording table"
-    assert task.goal =~ "ask-address-rules.json"
+    assert task.goal =~ "ask-config.json"
+    assert task.goal =~ "one file at the repository root"
     assert task.goal =~ "bench grader"
     refute task.goal =~ ~r/keys\//
+    refute task.goal =~ "ask-wording.json"
+    refute task.goal =~ "ask-address-rules.json"
   end
 
   test "the data path is outside every scope glob" do
@@ -53,7 +55,7 @@ defmodule Harness.Drive.K1TaskTest do
   end
 
   test "the check script grades shape only and never reads expected answers" do
-    path = "missions/k1-ontology/check/port-contract.sh"
+    path = "priv/bench/ontology/mission/check/port-contract.sh"
     script = File.read!(path)
 
     assert script =~ "port-contract.sh shape"

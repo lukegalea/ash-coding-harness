@@ -36,15 +36,15 @@ D7 A). Its name, version and wiring recipe are recorded in the owner's K1 record
 this template's recipe section is filled from there before a fire. Until then this
 task does not fire.
 
-**What you ship (two files at the repository root, named exactly so):**
-- `ask-wording.json` — the wording table per cq-id, `{slot}` holes filled from the
-  question's parameters. A candidate deliverable: the grader never reads it, and no
-  harness-injected config exists.
-- `ask-address-rules.json` — the per-type address-id rules: `item` is
-  `<document>_<item>`, `rule` is `<rule_id>@<version>`, `event` is the slice's
-  `event_id`, `request` is the grader's `request_id`, the rest the source's own key;
-  composite ids are canonical with pairs sorted by key then value. The slice id is
-  read from `slice.json` at import time and persisted by your store.
+**What you ship: one file at the repository root, named exactly `ask-config.json`**
+(roundtable D2 A). It holds both halves: the wording table per cq-id (`{slot}` holes
+filled from the question's parameters) and the per-type address-id rules — `item` is
+`<document>_<item>`, `rule` is `<rule_id>@<version>`, `event` is the slice's
+`event_id`, `request` is the grader's `request_id`, the rest the source's own key;
+composite ids are canonical with pairs sorted by key then value. The slice id is
+read from `slice.json` at import time and persisted by your store. It is a candidate
+deliverable: the grader never reads it, and no harness-injected config exists. The
+reference candidate ships it on day one (bench's amendment).
 
 **Evidence.** Cite addresses under `p2p.invalid` built from the source's own keys
 only. A model-visible surrogate id is not an address. An answer the asker cannot

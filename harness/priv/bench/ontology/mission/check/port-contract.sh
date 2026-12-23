@@ -13,7 +13,7 @@
 set -uo pipefail
 
 SLICE="priv/k1/slice"
-WORDING="ask-wording.json"
+WORDING="ask-config.json"
 fails=0
 
 say() { printf '%s\n' "$*"; }
@@ -50,7 +50,7 @@ import_check() {
 }
 
 ask_shape_check() {
-  [ -f "$WORDING" ] || bad "the wording table $WORDING is missing at the root"
+  [ -f "$WORDING" ] || bad "the ask config $WORDING is missing at the root"
   one_line 2 bin/p2p ask
   one_line 2 bin/p2p ask --wording "$WORDING" --slice smoke --tenant smoke CQ-0.0 not-json
   ok "ask error codes and one-document stdout"
