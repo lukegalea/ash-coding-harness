@@ -33,6 +33,8 @@ defmodule Harness.Drive.CLI do
     accept <run> --digest <digest> [--note <text>]
     reject <run> --reason <text>
     repair <run> --note <text>
+    resume <run> [--note <text>]
+    continue <run> --note <text>
     cancel <run>
     release <run>
   """
@@ -86,6 +88,14 @@ defmodule Harness.Drive.CLI do
   defp dispatch(["repair", run | rest], _opts) do
     with {:ok, flags} <- flags_or_usage(rest),
          do: Drive.decide(run, :repair, note: flags["note"])
+  end
+
+  defp dispatch(["resume", run | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest), do: Drive.resume(run, note: flags["note"])
+  end
+
+  defp dispatch(["continue", run | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest), do: Drive.continue(run, note: flags["note"])
   end
 
   defp dispatch(_other, _opts), do: :usage

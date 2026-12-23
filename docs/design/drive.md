@@ -9,10 +9,12 @@ orchestrating agent. One module, one function per verb, plain data back.
 | Verb | Input | Returns |
 |---|---|---|
 | `submit` | a task file (below), and a repository (`--repo`, with `--base` and `--data`) or a ready workspace | `run_id`, `mission_id`, `workspace_id`, `branch`; or the list of reasons it was refused |
-| `status` | `run_id` | `status`, `blocked_on`, `reading`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
+| `status` | `run_id` | `status`, `blocked_on`, `reading`, `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `blocked_reason`, `parks`, `model` |
 | `events` | `run_id`, `since` (a cursor) | the run's tool calls after the cursor, oldest first, and the next `cursor` |
 | `diff` | `run_id` | `files`, `patch`, `digest`, `outside_scope` |
 | `verdict` | `run_id` | the run's verdict and each criterion's (`verdict`, `stage`, `reasons`), how the run ended, cost against the envelope |
+| `resume` | `run_id`, optional `note` | the run's status; a parked run goes on, the note is its next turn |
+| `continue` | `run_id`, `note` | the new run's id and the one it continues; a `completed` or `failed` run, once |
 | `decide` | `run_id`, `accept` with `digest` \| `reject` with `reason` \| `repair` with `note` | the run's status after the decision |
 | `cancel` | `run_id` | the run's status |
 | `release` | `run_id` of a finished task | remove its checkout; `branch_kept` says whether its branch stayed |
@@ -26,7 +28,8 @@ A verdict is one of `met`, `not_met`, `insufficient` (the checks could not decid
 `blocked_on` is a closed set: `review` (a person decides the result), `approval` (a person approves a
 tool call), `limit` (an envelope meter is spent), `model_unavailable` (the run failed because the model
 could not be reached), `deadline` (its time ran out), `stuck` (the run met the same failing result or
-write-scope refusal again and again and was stopped, `Harness.Loop.DeadEnd`), `none`. A caller maps
+write-scope refusal again and again and was parked for a person, `Harness.Loop.DeadEnd`; `resume` with a note
+lets it on, `continue` carries on a run that ran out of parks), `none`. A caller maps
 each to one action.
 
 `decide(:accept)` is bound to the digest `diff` returned. If the worktree moved since, it is refused

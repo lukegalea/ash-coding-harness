@@ -47,7 +47,8 @@ defmodule Harness.Drive do
   (a person approves a tool call), `limit` (an envelope meter is spent; a person extends it),
   `model_unavailable` (the run failed because the model could not be reached),
   `deadline` (the run's time ran out), `stuck` (the run met the same failing result or write-scope
-  refusal again and again and was stopped: fix the cause and start a new task in the same workspace)
+  refusal again and again and was parked: fix the cause and `resume/2` it with a note; one that ran
+  out of parks, `failed`, is carried on with `continue/2`)
   and `none` (nothing waits on a person).
   """
   @spec blocked_on_values() :: [String.t()]
@@ -333,6 +334,8 @@ defmodule Harness.Drive do
          repairs: run.repair_count,
          deadline_at: run.deadline_at,
          error_code: run.error_code,
+         blocked_reason: run.blocked_reason,
+         parks: run.park_count,
          model: Registry.active()
        }}
     end
@@ -346,6 +349,7 @@ defmodule Harness.Drive do
     do: "limit"
 
   def blocked_on(%{status: :waiting, blocked_on: :human}, _reading), do: "approval"
+  def blocked_on(%{status: :waiting, blocked_on: :needs_person}, _reading), do: "stuck"
 
   def blocked_on(%{status: :waiting}, %{reasons: reasons}) do
     if Enum.any?(reasons, &(&1[:code] == :needs_approval)), do: "approval", else: "none"
@@ -353,7 +357,7 @@ defmodule Harness.Drive do
 
   def blocked_on(%{status: :failed, error_code: code}, _reading) when is_binary(code) do
     cond do
-      code == "dead_end" ->
+      code in ["dead_end", "park_limit", "park_in_child"] ->
         "stuck"
 
       code =~ ~r/deadline/ ->
@@ -561,6 +565,53 @@ defmodule Harness.Drive do
       {:error, error} -> {:error, {:not_decidable, format(error)}}
     end
   end
+
+  @doc """
+  Let a parked run (`blocked_on: "stuck"`, `waiting`) go on, with the `note:` that says what the
+  person changed; the note is the run's next user turn. A run that comes back to the same place
+  parks again, and one that has been parked `max_parks` times fails as `park_limit`.
+  """
+  @spec resume(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def resume(run_id, opts \\ []) do
+    with {:ok, run} <- fetch(run_id),
+         :ok <- optional_text(opts[:note]) do
+      run
+      |> Ash.Changeset.for_update(:resume, %{note: opts[:note]}, actor: Identity.owner_actor())
+      |> Ash.update()
+      |> case do
+        {:ok, run} -> {:ok, %{run_id: run.id, status: run.status}}
+        {:error, error} -> {:error, {:not_resumable, format(error)}}
+      end
+    end
+  end
+
+  @doc """
+  Carry on from a run that `completed` or `failed`, with the `note:` as the next turn, in a new
+  run that starts from the ended run's conversation, in the same workspace and under the same
+  mission. The ended run stays as it was. A run is continued once: continue its latest
+  continuation to carry on again.
+  `{:ok, %{run_id:, continued_from:, status:}}` where `run_id` is the new run.
+  """
+  @spec continue(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def continue(run_id, opts) do
+    with {:ok, run} <- fetch(run_id),
+         :ok <- require_text(opts[:note], :note_required) do
+      Run
+      |> Ash.Changeset.for_create(
+        :continue,
+        %{run_id: run.id, run_key: "continue-" <> Ecto.UUID.generate(), note: opts[:note]},
+        actor: Identity.owner_actor()
+      )
+      |> Ash.create()
+      |> case do
+        {:ok, new} -> {:ok, %{run_id: new.id, continued_from: run.id, status: new.status}}
+        {:error, error} -> {:error, {:not_continuable, format(error)}}
+      end
+    end
+  end
+
+  defp optional_text(nil), do: :ok
+  defp optional_text(text), do: require_text(text, :note_required)
 
   @doc "Cancel a run that has not finished."
   @spec cancel(String.t()) :: {:ok, map()} | {:error, term()}

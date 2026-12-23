@@ -267,7 +267,8 @@ defmodule Harness.AgentRuntime do
   def supervision, do: Application.get_env(:harness, :supervision, :observe)
 
   # A run that keeps meeting the same failing result, or the same write-scope refusal. The reading is
-  # always taken (telemetry); the strategy says what is done with it.
+  # always taken (telemetry); the strategy says what is done with it: `:stop` parks the run for a person
+  # before the model call, with the reading's reason as `blocked_reason`.
   defp apply_dead_end({:ok, prepared}, messages) do
     strategy = supervision()
 
@@ -289,7 +290,7 @@ defmodule Harness.AgentRuntime do
 
     case verdict do
       %{stop: {code, reason}} ->
-        {:fail, :permanent, code, reason}
+        {:park, :needs_person, code <> ": " <> reason}
 
       %{notes: []} ->
         {:ok, prepared}

@@ -157,13 +157,15 @@ verify the claim in the code before you pass it on.
 | Verb | What it does |
 |---|---|
 | `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>) [--agent <key>]` | prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused. `--repo` is the repository's top level (a subdirectory is refused). A flag `submit` does not know (`--model x`) is ignored without a word, so do not rely on one. Keep the `run_id`: no verb lists runs |
-| `harness status <run>` | `status` (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`), `blocked_on`, `reading` (the harness's own reading of the run: `moving`, `thinking`, `waiting_on_person`, `stalled`, `paused`, `not_known`, or the end state), `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `model` |
+| `harness status <run>` | `status` (`queued`, `running`, `waiting`, `completed`, `failed`, `cancelled`), `blocked_on`, `reading` (the harness's own reading of the run: `moving`, `thinking`, `waiting_on_person`, `stalled`, `paused`, `not_known`, or the end state), `step`, `tool_calls`, `repairs`, `deadline_at`, `error_code`, `blocked_reason` (why a parked run waits), `parks`, `model` |
 | `harness events <run> [--since <cursor>]` | the run's tool calls (`seq`, `tool`, `status` (`ok`, `refused`, `error`), `exit_code`, `at`) after the cursor, oldest first, and the next `cursor`. A call's result text, a refusal's reason included, is not in it |
 | `harness diff <run>` | `files`, `patch`, `digest`, `outside_scope` |
 | `harness verdict <run>` | `verdict`, each criterion (`id`, `verdict`, `stage`, `reasons`), `decision`, the run's final `answer`, `ended` (`status`, `error_code`, `repairs`), `cost` (`tool_calls` against `tool_calls_limit`, `tokens` against `tokens_limit`) |
 | `harness accept <run> --digest <digest> [--note ..]` | accept the diff you read; commits it to the task's branch `harness/<key>`. Accepting again is harmless (`commit: null`) |
 | `harness reject <run> --reason ..` | reject a run waiting in `review`, with the reason. On any other run it is an error (below) |
 | `harness repair <run> --note ..` | queue a run waiting in `review` again with your note as a repair turn. On any other run it is an error |
+| `harness resume <run> [--note ..]` | let a `stuck` run (parked, `waiting`) go on; the note is its next turn and should say what you changed. A run that comes back to the same place parks again, and fails as `park_limit` after three parks. On any other run it is an error |
+| `harness continue <run> --note ..` | carry on from a run that `completed` or `failed`, in a new run (its `run_id` is returned) that starts from the ended run's conversation, in the same workspace. A run is continued once: continue the latest continuation. The ended run is not changed |
 | `harness cancel <run>` | stop a run that has not ended, one parked on a limit included. On an ended run it is an error |
 | `harness release <run>` | remove an ended run's checkout, once; the branch stays if it holds a commit past the base. A second `release` is an error. The checkout of a `failed` or `cancelled` run stays until you release it |
 
@@ -196,7 +198,7 @@ submit  ->  poll with backoff  ->  diff + verdict  ->  accept | reject --reason 
    | `limit` | the run used up its model calls (`error_code: max_steps`, after 100) or its tool calls (`max_tool_calls`) and is parked, `waiting`. No `harness` verb raises the limit and `verdict` is null: tell the owner and `cancel` it. Do not resubmit in a loop |
    | `model_unavailable` | the run failed and recorded a model transport error as its `error_code` (one that begins `timeout`, `provider`, `connect`, `ttfb`, `rate_limit`, `overloaded` or `unavailable`): tell the owner, do not resubmit in a loop. A model server that is down did not show up this way when tried (below) |
    | `deadline` | the run failed for running out of time (`error_code: deadline_passed`; the deadline is 45 minutes after submit): read what it did, decide whether to resubmit smaller. A dead model server ends here too, after the wait described below |
-   | `stuck` | the run kept meeting the same failing result (six times), or was refused for writing outside its scope (three times), and was stopped (the runtime from `bin/harness serve` does this unless the owner set `HARNESS_SUPERVISION` to something else): `failed`, `error_code: dead_end`, `verdict` null. `events` shows which, only by shape: three `refused` calls are the scope, one tool called again and again is the result; neither shows its text. Fix the cause (the test command, the write scope, a `.gitignore`) and submit a new task in the same workspace. Do not resubmit unchanged |
+   | `stuck` | the run kept meeting the same failing result (six times), or was refused for writing outside its scope (three times), and was parked for a person (the runtime from `bin/harness serve` does this unless the owner set `HARNESS_SUPERVISION` to something else): `waiting`, `blocked_reason` says which, `verdict` null. `events` shows it only by shape: three `refused` calls are the scope, one tool called again and again is the result; neither shows its text. Fix the cause (the test command, the write scope, a `.gitignore`) and `harness resume <run> --note "<what you changed>"`. A parked run keeps no deadline and holds no model call, so waiting costs nothing. `failed` with `park_limit` is the same cause three times over: fix it and `harness continue`. Do not resume unchanged |
 
    Any other failure, including a guard stopping the run (`loop_repeat`, `no_progress_reading`) or
    criteria that stayed unmet after the repairs (`criteria_not_met`), reads `blocked_on: none` with
@@ -213,7 +215,7 @@ submit  ->  poll with backoff  ->  diff + verdict  ->  accept | reject --reason 
 
 4. When the status is terminal (`completed`, `failed`, `cancelled`), read `verdict`. A run that failed
    with `criteria_not_met` lists each criterion and the one it missed. A run a guard stopped
-   (`loop_repeat`, `no_progress_reading`, `dead_end`), a cancelled run and one parked on a limit has
+   (`loop_repeat`, `no_progress_reading`), a cancelled run and one parked on a limit has
    `verdict: null` and no criteria: there is no per-criterion answer, so read `events` and `diff`.
 5. `harness cancel <run>` only when the run is clearly off track (the events show it looping or
    editing the wrong area) or the owner asks. Say why.
