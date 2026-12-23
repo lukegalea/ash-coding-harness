@@ -73,7 +73,7 @@ defmodule CqGrader.Key do
             "population must be a non-negative integer",
           not (is_nil(key["slot_values_exist"]) or is_boolean(key["slot_values_exist"])) &&
             "slot_values_exist must be a boolean"
-        ] ++ gap_problems(key) ++ evidence_problems
+        ] ++ gap_problems(key) ++ evidence_problems ++ [empty_rows_problem(key, evidence)]
 
     case Enum.filter(problems, &is_binary/1) do
       [] -> {:ok, Map.put(key, "evidence", evidence)}
@@ -95,7 +95,10 @@ defmodule CqGrader.Key do
     evidence = key["evidence"]
 
     foreign =
-      for k <- evidence_keys(evidence), Ref.stream(k) not in streams, uniq: true, do: Ref.stream(k)
+      for k <- evidence_keys(evidence),
+          Ref.stream(k) not in streams,
+          uniq: true,
+          do: Ref.stream(k)
 
     [
       key["cq"] != template["id"] && "the key is for #{key["cq"]}, not #{template["id"]}",
@@ -105,7 +108,7 @@ defmodule CqGrader.Key do
         "the key's evidence basis #{evidence["basis"]} is not the template's #{min["basis"]}",
       foreign != [] &&
         "the key cites streams the template does not name: #{Enum.join(foreign, ", ")}",
-      template["answer_type"] == "gap" and key["gap"] != template["expected_gap"] &&
+      (template["answer_type"] == "gap" and key["gap"] != template["expected_gap"]) &&
         "the key's gap #{inspect(key["gap"])} is not the template's #{inspect(template["expected_gap"])}"
     ]
     |> Enum.filter(&is_binary/1)
@@ -116,11 +119,29 @@ defmodule CqGrader.Key do
   def evidence_keys(%{"keys" => keys}) when is_list(keys), do: keys
   def evidence_keys(_), do: []
 
+  # An oracle that collected no evidence must not write a key every citation (none
+  # included) satisfies: a `rows` basis lists its keys unless the answer is empty.
+  # A count is not held to as many keys as it counts, since one counted row can be
+  # backed by rows of several streams.
+  defp empty_rows_problem(key, %{"basis" => "rows", "keys" => []}) do
+    not empty_answer?(key["answer_type"], key["answer"]) &&
+      "evidence: a rows basis lists the qualifying keys of a non-empty answer"
+  end
+
+  defp empty_rows_problem(_key, _evidence), do: false
+
+  defp empty_answer?("count", 0), do: true
+  defp empty_answer?(type, []) when type in ~w(set ranked), do: true
+  defp empty_answer?("table", %{"rows" => []}), do: true
+  defp empty_answer?(_type, _answer), do: false
+
   defp gap_problems(%{"answer_type" => "gap"} = key) do
     [
-      key["gap"] not in @gap_kinds && "a gap key names its gap kind (#{Enum.join(@gap_kinds, ", ")})",
+      key["gap"] not in @gap_kinds &&
+        "a gap key names its gap kind (#{Enum.join(@gap_kinds, ", ")})",
       not is_nil(key["answer"]) && "a gap key has no answer",
-      match?(%{"basis" => b} when b != "none", key["evidence"]) && "a gap key's evidence basis is none"
+      match?(%{"basis" => b} when b != "none", key["evidence"]) &&
+        "a gap key's evidence basis is none"
     ]
   end
 
@@ -135,8 +156,13 @@ defmodule CqGrader.Key do
   end
 
   defp shape_problem("count", n) when is_integer(n) and n >= 0, do: false
-  defp shape_problem("set", list) when is_list(list), do: not Enum.all?(list, &scalar?/1) && "a set key lists identifiers"
-  defp shape_problem("ranked", list) when is_list(list), do: not Enum.all?(list, &rank_item?/1) && "a ranked key lists identifiers or tie groups"
+
+  defp shape_problem("set", list) when is_list(list),
+    do: not Enum.all?(list, &scalar?/1) && "a set key lists identifiers"
+
+  defp shape_problem("ranked", list) when is_list(list),
+    do: not Enum.all?(list, &rank_item?/1) && "a ranked key lists identifiers or tie groups"
+
   defp shape_problem(t, n) when t in ~w(ratio duration) and is_number(n), do: false
   defp shape_problem("label", s) when is_binary(s) and s != "", do: false
 
@@ -176,9 +202,9 @@ defmodule CqGrader.Key do
           "evidence: an aggregate gives the sha256 digest of its qualifying set",
         not (is_integer(e["count"]) and e["count"] >= 0) &&
           "evidence: an aggregate gives the count of its qualifying set",
-        is_list(keys) and key_problems == [] and Ref.digest(keys) != e["sha256"] &&
+        (is_list(keys) and key_problems == [] and Ref.digest(keys) != e["sha256"]) &&
           "evidence: the listed keys do not hash to the stated sha256",
-        is_list(keys) and key_problems == [] and length(Enum.uniq(keys)) != e["count"] &&
+        (is_list(keys) and key_problems == [] and length(Enum.uniq(keys)) != e["count"]) &&
           "evidence: the listed keys are not the stated count"
       ]
 
@@ -187,7 +213,9 @@ defmodule CqGrader.Key do
   end
 
   defp evidence(other),
-    do: {%{}, ["evidence must be an object with basis rows, aggregate or none (got #{inspect(other)})"]}
+    do:
+      {%{},
+       ["evidence must be an object with basis rows, aggregate or none (got #{inspect(other)})"]}
 
   defp canonical_keys(keys) when is_list(keys) do
     {ok, bad} =

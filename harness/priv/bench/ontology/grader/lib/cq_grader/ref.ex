@@ -12,9 +12,17 @@ defmodule CqGrader.Ref do
     * an `AshProvenance.Address` IRI, `<base>/<type>/<key>[?as_of=...][#attribute]`.
 
   The address type is not read: whatever token an app binds its landed rows to, the
-  identity is the evidence. Keys and values are percent-decoded, as
-  `AshProvenance.Address` encodes a composite id. A reference whose id is not exactly
-  those four keys, each once and non-empty, is not a source key.
+  identity is the evidence. A reference whose id is not exactly those four keys, each
+  once and non-empty, is not a source key.
+
+  **One encoding per form.** The bare key is raw: the fixture and the oracle write it by
+  interpolating the four values, so it is never percent-decoded, and `external_id=a%2Fb`
+  and `external_id=a/b` are two different rows. A trace reference and an address carry
+  an `AshProvenance.Address` id, which is percent-encoded, in one of its two shapes:
+
+    * a composite id (`k=v;k=v`, each key and value encoded): each pair is decoded;
+    * a binary id (the whole bare key encoded as one string, so it holds no raw `=`):
+      it is decoded once, and the bare key it gives is read raw.
   """
 
   @keys ~w(source stream external_id region)
@@ -26,8 +34,8 @@ defmodule CqGrader.Ref do
   @doc "The canonical source key `ref` names, or why it names none."
   @spec source_key(term()) :: {:ok, key()} | {:error, String.t()}
   def source_key(ref) when is_binary(ref) do
-    with {:ok, composite} <- composite(ref),
-         {:ok, pairs} <- pairs(composite) do
+    with {:ok, form, id} <- composite(ref),
+         {:ok, pairs} <- id_pairs(form, id) do
       canonical(pairs)
     end
   end
@@ -37,7 +45,7 @@ defmodule CqGrader.Ref do
   @doc "The stream of a canonical source key."
   @spec stream(key()) :: String.t()
   def stream(key) do
-    {:ok, pairs} = pairs(key)
+    {:ok, pairs} = raw_pairs(key)
     pairs |> Map.new() |> Map.fetch!("stream")
   end
 
@@ -55,15 +63,15 @@ defmodule CqGrader.Ref do
     |> Base.encode16(case: :lower)
   end
 
-  defp composite("source=" <> _ = bare), do: {:ok, bare}
+  defp composite("source=" <> _ = bare), do: {:ok, :raw, bare}
 
-  defp composite("http://" <> _ = iri), do: last_segment(iri)
-  defp composite("https://" <> _ = iri), do: last_segment(iri)
+  defp composite("http://" <> _ = iri), do: address_id(last_segment(iri))
+  defp composite("https://" <> _ = iri), do: address_id(last_segment(iri))
 
   defp composite(ref) do
     if Regex.match?(@type_prefix, ref) do
       [_type, rest] = String.split(ref, ":", parts: 2)
-      {:ok, rest}
+      address_id({:ok, rest})
     else
       {:error, "#{ref} is not a source key, a trace reference or an address"}
     end
@@ -80,13 +88,33 @@ defmodule CqGrader.Ref do
     end
   end
 
-  defp pairs(composite) do
+  # An address id with a raw `=` is composite; without one it is a binary id, the whole
+  # bare key encoded as one string.
+  defp address_id({:ok, id}) do
+    if String.contains?(id, "=") do
+      {:ok, :encoded, id}
+    else
+      case decode(id) do
+        {:ok, bare} -> {:ok, :raw, bare}
+        :error -> {:error, "#{id}: the address id is not percent-encoded"}
+      end
+    end
+  end
+
+  defp address_id(error), do: error
+
+  defp id_pairs(:raw, id), do: raw_pairs(id)
+  defp id_pairs(:encoded, id), do: pairs(id, &decode/1)
+
+  defp raw_pairs(id), do: pairs(id, &{:ok, &1})
+
+  defp pairs(composite, decode) do
     composite
     |> String.split(";")
     |> Enum.reduce_while({:ok, []}, fn part, {:ok, acc} ->
       case String.split(part, "=", parts: 2) do
         [k, v] ->
-          case {decode(k), decode(v)} do
+          case {decode.(k), decode.(v)} do
             {{:ok, k}, {:ok, v}} -> {:cont, {:ok, [{k, v} | acc]}}
             _ -> {:halt, {:error, "#{composite}: a key or value is not percent-encoded"}}
           end

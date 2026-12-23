@@ -1,10 +1,11 @@
 defmodule CqGrader.MixProject do
   @moduledoc """
-  The competency-question grader for the ontology benchmark: it reads what an asker
-  run wrote (`AshAcceptance.AgentRun` JSON), the key files an oracle wrote and the
-  run records pinned at draw time, and writes one row per question. It is its own Mix
-  project, built apart from the harness and from the app under test, and it never
-  loads, imports or names a module of that app.
+  The competency-question grader for the ontology benchmark: it grades what an asker
+  run wrote (`AshAcceptance.AgentRun` JSON) against the key file an oracle wrote for the
+  draw, under the CQ template, and gives one row per draw (`CqGrader.grade/4`). It is
+  its own Mix project, built apart from the harness and from the app under test, and it
+  never loads, imports or names a module of that app: it refuses to grade when one is
+  loaded (`CqGrader.Isolation`).
   """
   use Mix.Project
 
