@@ -167,6 +167,18 @@ gate        = "mix precommit && mix test"
    a canonical WorkItem and back out, with the echo recognised. Runs against recorded fixtures
    first, so it spends nothing; real sandboxes come after the fit is known. Decides whether
    `ash_mdm` fits or a thinner core is needed.
+   **Ran and passed (2026-12-23, 11 probes, throwaway project, no network):** two fixture payload
+   shapes (Plane-style and Linear-style) map onto one canonical attribute set; two systems
+   disagreeing on a field keep both assertions with the declared standing rule deciding
+   (`most_recent`, `source_rank`, and a person's edit beating any import, retracted cleanly); the
+   echo converges — a decision written to both systems, repeated back by both webhooks, changes
+   nothing and triggers no second write, while a real later change in one system wins and reaches
+   only the other; the fold is order-independent, so a replayed webhook cannot flip a value;
+   reference matching separates the same work in two systems from unrelated work. The one refusal
+   worth recording: a list-valued source field (`assignees[].email`) is refused as `:ambiguous_list`
+   rather than silently taking the first element — multi-valued fields need an explicit declared op
+   in the mapping, the same refuse-don't-guess posture as the rest. Verdict: `ash_mdm` fits; no
+   thinner core needed.
 2. **`ash_repo`:** environment contract and provision gate, then `integration.land`, then
    `pin.move`.
 3. **`ash_work`:** two-way for the first two providers, then Jira transitions.
@@ -176,8 +188,9 @@ gate        = "mix precommit && mix test"
 
 ## Not verified
 
-- Whether `ash_mdm`'s golden-record model fits work items (the spike's question). Its sources were
-  skimmed, not read.
+- Whether `ash_mdm`'s golden-record model fits work items: answered by the spike above. Its
+  sources were read at the mapping/assertion/survivorship/match surface the spike exercises, not
+  in full.
 - A downloadable Plane specification to pin.
 - Cache-warm worktree build times.
 - Dataverse and the Common Data Model were read at the entity headers only. The model borrows
