@@ -41,15 +41,10 @@ defmodule Fixture.Ask.Spend do
   """
   @spec guard((String.t() -> String.t() | nil)) :: :ok | {:error, String.t()}
   def guard(getenv \\ &System.get_env/1) do
-    approved =
-      (getenv.(@approval_env) || "")
-      |> String.split(",", trim: true)
-      |> Enum.map(&String.trim/1)
-
     key_env = Keyword.fetch!(config(), :api_key_env)
 
     cond do
-      @provider not in approved ->
+      not approved?(getenv) ->
         {:error,
          "refused: a live run calls #{@provider}, which needs the owner's approval " <>
            "(#{@approval_env}=#{@provider}); nothing was called"}
@@ -60,6 +55,15 @@ defmodule Fixture.Ask.Spend do
       true ->
         :ok
     end
+  end
+
+  @doc "Whether the owner's approval names the provider. Reads only `getenv`."
+  @spec approved?((String.t() -> String.t() | nil)) :: boolean()
+  def approved?(getenv \\ &System.get_env/1) do
+    (getenv.(@approval_env) || "")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.member?(@provider)
   end
 
   @doc """

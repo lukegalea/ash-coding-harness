@@ -17,13 +17,17 @@ defmodule Fixture.Ask do
        version. The task takes each step itself (`AshAgent.Run.Stepper.step/3`) until the
        run is completed, failed, cancelled or waiting; a run that waits is not answered.
     4. **Evidence.** Each read the run made that succeeded is run again as the asker
-       (`Fixture.Ask.Evidence`), and the source keys of the rows it returns are the run's
-       `refs`.
+       (`Fixture.Ask.Evidence`), and the source keys of the rows it returned are the
+       run's `refs`: a row read gives the page the model was shown, a count or an
+       aggregate the rows it was computed over.
     5. **Record.** One `AshAcceptance.AgentRun` per question (`record/4`).
 
-  An answer that rests on no read the run made is not passed on as an answer: the record
-  holds a `failed` gap in its place, and a failing `answer_grounded` check that keeps
-  what the model said. Every run's rows are the grading step's machinery and are written
+  An answer is not passed on when nothing the run read could back it: no read at all, or
+  only reads that returned no row for an answer that is not empty, or a gap the run
+  never tried to read for (no call to an offered tool). The record then holds a `failed`
+  gap in its place, and a failing `read_backed` check that keeps what the model said.
+  `read_backed` passing says only that the answer could rest on the run's reads, never
+  that it is right: that is the grader's, against the key. Every run's rows are the grading step's machinery and are written
   with `authorize?: false`.
   """
 
@@ -198,15 +202,16 @@ defmodule Fixture.Ask do
 
   @doc """
   The `AshAcceptance.AgentRun` of a finished `run`: its answer, every tool call the model
-  made, the source keys its successful reads return when run again, and two probe
-  checks, `answer_grounded` and `evidence`.
+  made, the source keys its successful reads returned (run again: `Fixture.Ask.Evidence`),
+  and two probe checks, `read_backed` and `evidence`. The record's `refs` are what an
+  answer may cite, not what it cites: the citations are the answer's own `refs`.
   """
   @spec record(Ash.Resource.record(), map(), pos_integer()) :: AshAcceptance.AgentRun.t()
   def record(run, setup, cap \\ Evidence.cap()) do
     calls = calls(run, setup)
     evidence = Evidence.collect(calls, setup.toolset, setup.context, cap)
     said = said(run)
-    {answer, grounded} = grounded(said, evidence)
+    {answer, grounded} = grounded(said, evidence, calls)
 
     AshAcceptance.AgentRun.new!(%{
       "id" => run.id,
@@ -227,26 +232,51 @@ defmodule Fixture.Ask do
   defp said(%{status: :completed, output: %{"value" => value}}) when is_map(value), do: value
   defp said(_run), do: nil
 
-  defp grounded(nil, _evidence),
-    do: {nil, check("answer_grounded", 1, %{"reason" => "the run gave no answer"})}
+  # `read_backed` is a precondition, not a verdict: it says the answer could rest on what
+  # the run read, never that it is right. Correctness is the grader's, against the key.
+  defp grounded(nil, _evidence, _calls),
+    do: {nil, check("read_backed", 1, %{"reason" => "the run gave no answer"})}
 
-  defp grounded(%{"answer" => nil} = gap, _evidence),
-    do: {gap, check("answer_grounded", 0, %{"reason" => "a gap rests on no row"})}
+  defp grounded(%{"answer" => nil} = gap, evidence, calls) do
+    case offered_calls(calls) do
+      0 ->
+        failed(gap, "a gap the run never tried to read for", evidence)
 
-  defp grounded(said, %{reads: 0}) do
+      tried ->
+        {gap, check("read_backed", 0, %{"reads" => evidence.reads, "tried" => tried})}
+    end
+  end
+
+  defp grounded(said, %{reads: 0} = evidence, _calls),
+    do: failed(said, "the answer rests on no read the run made", evidence)
+
+  defp grounded(said, evidence, _calls) do
+    if evidence.rows > 0 or empty?(said["answer"]) do
+      {said, check("read_backed", 0, %{"reads" => evidence.reads, "rows" => evidence.rows})}
+    else
+      failed(said, "the answer rests on reads that returned no row", evidence)
+    end
+  end
+
+  defp failed(said, reason, evidence) do
     {%{"answer" => nil, "refs" => [], "gap" => "failed"},
-     check("answer_grounded", 1, %{
-       "reason" => "the answer rests on no read the run made",
+     check("read_backed", 1, %{
+       "reason" => reason,
+       "reads" => evidence.reads,
+       "rows" => evidence.rows,
        "said" => said
      })}
   end
 
-  defp grounded(said, evidence),
-    do: {said, check("answer_grounded", 0, %{"reads" => evidence.reads})}
+  # Calls the model made to a tool the version offers, whatever their result: a gap is
+  # backed by having tried, a failed or empty read included.
+  defp offered_calls(calls), do: Enum.count(calls, &(&1["target"] != nil))
+
+  defp empty?(value), do: value in [0, [], "", %{}]
 
   defp evidence_check(answer, evidence) do
     cited = (answer && answer["refs"]) || []
-    unconfirmed = cited -- evidence.keys
+    unconfirmed = Enum.uniq(cited) -- evidence.keys
 
     exit =
       if unconfirmed == [] and evidence.errors == [] and not evidence.capped, do: 0, else: 1

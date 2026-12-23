@@ -67,13 +67,19 @@ and the harness reads only the files it writes.
    itself. The machinery's rows (versions, runs, steps, invocations) live in
    `Fixture.Execution`, which no question is about and no person holds a grant on.
 4. It runs again, as the asker, every read the run made that succeeded
-   (`Fixture.Ask.Evidence`, through `AshAgent.Run.Toolset.run_read/3`), as a row query
-   page by page up to 10,000 rows, and keeps the source keys of the rows it returns.
+   (`Fixture.Ask.Evidence`, through `AshAgent.Run.Toolset.run_read/3`), and keeps the
+   source keys of the rows it returned: a row read with its own limit, offset and
+   cursor, so the keys are the page the model was shown; a count or an aggregate as a
+   row query, page by page up to 10,000 rows, so the keys are the rows it counted.
 5. It writes one `AshAcceptance.AgentRun` JSON per question: the answer, every tool
-   call, the run's `refs` (the source keys above), and two probe checks.
-   `answer_grounded` fails when the answer rests on no read the run made; the answer is
-   then recorded as a `failed` gap, never passed on. `evidence` fails when the answer
-   cites a key the reads do not return, a re-run fails, or the cap is reached.
+   call, the run's `refs` (the source keys above: what the answer may cite, not what it
+   cites; its citations are the answer's own `refs`), and two probe checks.
+   `read_backed` fails when nothing the run read could back the answer: no read, only
+   reads that returned no row for an answer that is not empty, or a gap given without
+   any call to an offered tool. The answer is then recorded as a `failed` gap, never
+   passed on. Passing it says only that the answer could rest on the reads, not that it
+   is right. `evidence` fails when the answer cites a key the reads did not return, a
+   re-run fails, or the cap is reached.
 
 ```sh
 mix fixture.ask --questions QUESTIONS.jsonl --out DIR [--seed N | --tenant ID] [--max-cost-usd 1.00]

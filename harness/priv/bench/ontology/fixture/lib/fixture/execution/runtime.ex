@@ -52,11 +52,10 @@ defmodule Fixture.Execution.Runtime do
 
   defp client_opts(_stand_in, _config, caller), do: {:ok, [caller: caller]}
 
+  # The approval and the key are checked one at a time, so a refusal says which is
+  # missing; `Fixture.Ask.Spend.guard/0` checks both in the same order.
   defp approved do
-    case Fixture.Ask.Spend.guard() do
-      :ok -> :ok
-      {:error, _message} -> {:error, :not_approved}
-    end
+    if Fixture.Ask.Spend.approved?(), do: :ok, else: {:error, :not_approved}
   end
 
   defp fetch(config, key, error) do

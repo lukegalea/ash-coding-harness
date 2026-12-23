@@ -101,7 +101,7 @@ defmodule Fixture.AskTest do
       assert [%{"name" => "loan_read", "ok" => true, "target" => "Fixture.Library.Loan.read"}] =
                out.tool_calls
 
-      assert check(out, "answer_grounded")["exit"] == 0
+      assert check(out, "read_backed")["exit"] == 0
       assert %{"exit" => 0, "output" => %{"reads" => 1, "rows" => 20}} = check(out, "evidence")
 
       # A set: every cited source key is one the reads return.
@@ -122,7 +122,7 @@ defmodule Fixture.AskTest do
       shelf = records["shelf-of-tool"]
       assert shelf.answer == %{"answer" => nil, "refs" => [], "gap" => "not_recorded"}
       assert [%{"name" => "tool_read", "ok" => true}] = shelf.tool_calls
-      assert check(shelf, "answer_grounded")["exit"] == 0
+      assert check(shelf, "read_backed")["exit"] == 0
 
       # Each record is an AgentRun as the grader reads it, and reads back the same.
       for {_id, record} <- records do
@@ -148,7 +148,7 @@ defmodule Fixture.AskTest do
       assert record.refs == []
 
       assert %{"exit" => 1, "output" => %{"said" => %{"answer" => 7}}} =
-               check(record, "answer_grounded")
+               check(record, "read_backed")
     end
 
     test "a tool outside the ontology set is refused, never run, and the record says so", %{
@@ -172,10 +172,115 @@ defmodule Fixture.AskTest do
 
       assert [%{"name" => ^landing_tool, "ok" => false, "target" => nil}] = record.tool_calls
       assert record.refs == []
-      assert record.answer["gap"] == "unreadable"
       refute landing_tool in hd(ScriptedModel.requests()).tools
 
+      # A refused tool is not a read of the ontology, so the gap it gave is not passed on.
+      assert record.answer["gap"] == "failed"
+
+      assert %{"exit" => 1, "output" => %{"said" => %{"gap" => "unreadable"}}} =
+               check(record, "read_backed")
+
       assert %{"exit" => 0, "output" => %{"reads" => 0}} = check(record, "evidence")
+    end
+
+    test "a gap given without any read is recorded as failed, not as a grounded gap", %{
+      place: place
+    } do
+      ScriptedModel.script!([{:text, ~s({"answer": null, "refs": [], "gap": "not_recorded"})}])
+      setup = prepared(place)
+
+      {record, _run} =
+        Ask.ask(setup, %{"id" => "lazy-gap", "text" => "On which shelf is tool T0001 kept?"})
+
+      assert record.tool_calls == []
+      assert record.answer == %{"answer" => nil, "refs" => [], "gap" => "failed"}
+
+      assert %{"exit" => 1, "output" => %{"said" => %{"gap" => "not_recorded"}}} =
+               check(record, "read_backed")
+    end
+
+    test "a gap after a read of an offered tool is passed on", %{place: place} do
+      ScriptedModel.script!([
+        {:tools,
+         [{"call-1", "tool_read", %{"input" => %{}, "filter" => %{"code" => %{"eq" => "T0001"}}}}]},
+        {:text, ~s({"answer": null, "refs": [], "gap": "not_recorded"})}
+      ])
+
+      setup = prepared(place)
+      {record, _run} = Ask.ask(setup, %{"id" => "gap", "text" => "On which shelf is T0001?"})
+
+      assert record.answer == %{"answer" => nil, "refs" => [], "gap" => "not_recorded"}
+      assert %{"exit" => 0, "output" => %{"tried" => 1}} = check(record, "read_backed")
+    end
+
+    test "an answer resting only on reads that returned no row is not passed on", %{
+      place: place
+    } do
+      ScriptedModel.script!([
+        {:tools,
+         [
+           {"call-1", "loan_read",
+            %{"input" => %{}, "filter" => %{"loan_ref" => %{"eq" => "no-such-loan"}}}}
+         ]},
+        {:text, ~s({"answer": 42, "refs": [], "gap": null})}
+      ])
+
+      setup = prepared(place)
+      {record, _run} = Ask.ask(setup, %{"id" => "empty", "text" => "How many loans?"})
+
+      assert [%{"name" => "loan_read", "ok" => true}] = record.tool_calls
+      assert record.answer == %{"answer" => nil, "refs" => [], "gap" => "failed"}
+
+      assert %{"exit" => 1, "output" => %{"rows" => 0, "said" => %{"answer" => 42}}} =
+               check(record, "read_backed")
+    end
+
+    test "an empty answer may rest on a read that returned no row", %{place: place} do
+      ScriptedModel.script!([
+        {:tools,
+         [
+           {"call-1", "loan_read",
+            %{"input" => %{}, "filter" => %{"loan_ref" => %{"eq" => "no-such-loan"}}}}
+         ]},
+        {:text, ~s({"answer": 0, "refs": [], "gap": null})}
+      ])
+
+      setup = prepared(place)
+      {record, _run} = Ask.ask(setup, %{"id" => "zero", "text" => "How many such loans?"})
+
+      assert record.answer == %{"answer" => 0, "refs" => [], "gap" => nil}
+      assert check(record, "read_backed")["exit"] == 0
+    end
+
+    test "a row read's refs are the page the model was shown, not every matching row", %{
+      place: place
+    } do
+      ScriptedModel.script!([
+        {:tools, [{"call-1", "loan_read", %{"input" => %{}, "limit" => 1}}]},
+        {:text, ~s({"answer": 1, "refs": [], "gap": null})}
+      ])
+
+      setup = prepared(place)
+      {record, _run} = Ask.ask(setup, %{"id" => "one-row", "text" => "Show me one loan."})
+
+      assert [_one] = record.refs
+      assert %{"exit" => 0, "output" => %{"reads" => 1, "rows" => 1}} = check(record, "evidence")
+    end
+
+    test "a key cited twice that the reads return is confirmed", %{place: place} do
+      key = "source=toollib;stream=tools;external_id=T0001;region=main"
+
+      ScriptedModel.script!([
+        {:tools,
+         [{"call-1", "tool_read", %{"input" => %{}, "filter" => %{"code" => %{"eq" => "T0001"}}}}]},
+        {:text, Jason.encode!(%{"answer" => ["T0001"], "refs" => [key, key], "gap" => nil})}
+      ])
+
+      setup = prepared(place)
+      {record, _run} = Ask.ask(setup, %{"id" => "twice", "text" => "Which tool is T0001?"})
+
+      assert record.refs == [key]
+      assert %{"exit" => 0, "output" => %{"unconfirmed" => []}} = check(record, "evidence")
     end
 
     test "a cited key the reads do not return fails the evidence check", %{place: place} do
@@ -349,6 +454,32 @@ defmodule Fixture.AskTest do
       assert Spend.guard() != :ok
 
       assert {:error, :not_approved} =
+               Fixture.Execution.Runtime.loop_options(%{model_profile: "asker"}, nil, "run:x:1")
+    end
+
+    test "the real client is refused without the key, even with approval" do
+      config = Application.fetch_env!(:fixture, Fixture.Execution.Runtime)
+      key_env = config[:api_key_env]
+      approval = Spend.approval_env()
+      saved = for name <- [key_env, approval], into: %{}, do: {name, System.get_env(name)}
+
+      Application.put_env(
+        :fixture,
+        Fixture.Execution.Runtime,
+        Keyword.put(config, :req_llm, ReqLLM)
+      )
+
+      System.put_env(approval, Spend.provider())
+      System.delete_env(key_env)
+
+      on_exit(fn ->
+        Application.put_env(:fixture, Fixture.Execution.Runtime, config)
+
+        for {name, value} <- saved,
+            do: if(value, do: System.put_env(name, value), else: System.delete_env(name))
+      end)
+
+      assert {:error, :api_key_missing} =
                Fixture.Execution.Runtime.loop_options(%{model_profile: "asker"}, nil, "run:x:1")
     end
   end

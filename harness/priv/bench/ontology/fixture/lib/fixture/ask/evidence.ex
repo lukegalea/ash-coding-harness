@@ -4,12 +4,18 @@ defmodule Fixture.Ask.Evidence do
   the run, as the asker, through `AshAgent.Run.Toolset.run_read/3`, and the source keys
   of every row it returns.
 
-  A read is re-run as a row query whatever result it asked for, so a count or an
-  aggregate is backed by the rows it counted: its filter and input are kept, its result
-  type, limit, offset and cursor are dropped, and it is read page by page (250 rows a
-  page, the base's largest) up to a cap on the rows read for one answer (10,000 by
-  default). A read that reaches the cap says so (`capped`), and the keys past it are not
-  read. A re-run that fails is listed with its text, never taken as an empty result.
+  The keys are what the run's reads returned, never more:
+
+    * a row read (`run_query`, the default) is re-run with its own arguments, limit,
+      offset and cursor included, so its keys are the rows the model was shown;
+    * a count, an exists or an aggregate is backed by the rows it was computed over: it
+      is re-run as a row query with its filter and input kept and its result type,
+      limit, offset and cursor dropped (the tool ignores limit and offset for these
+      too), read page by page (250 rows a page, the base's largest).
+
+  The rows read for one answer stop at a cap (10,000 by default). A read that reaches it
+  says so (`capped`), and the keys past it are not read. A re-run that fails is listed
+  with its text, never taken as an empty result.
   """
 
   alias AshAgent.Run.Toolset
@@ -61,15 +67,18 @@ defmodule Fixture.Ask.Evidence do
   defp rerun(_tool, _call, _context, left, acc) when left <= 0, do: %{acc | capped: true}
 
   defp rerun(tool, call, context, left, acc) do
-    arguments =
-      (call["args"] || %{})
-      |> Map.drop(@dropped)
-      |> Map.put("limit", @page)
+    args = call["args"] || %{}
+    acc = %{acc | reads: acc.reads + 1}
 
-    pages(tool, arguments, context, left, %{acc | reads: acc.reads + 1}, call["name"])
+    if (args["result_type"] || "run_query") == "run_query" do
+      pages(tool, Map.delete(args, "result_type"), context, left, acc, call["name"], :one)
+    else
+      arguments = args |> Map.drop(@dropped) |> Map.put("limit", @page)
+      pages(tool, arguments, context, left, acc, call["name"], :all)
+    end
   end
 
-  defp pages(tool, arguments, context, left, acc, name) do
+  defp pages(tool, arguments, context, left, acc, name, which) do
     text = Toolset.run_read(tool, %{arguments: arguments}, context)
 
     case Jason.decode(text) do
@@ -80,13 +89,19 @@ defmodule Fixture.Ask.Evidence do
         left = left - length(taken)
 
         cond do
-          more_here? or (page["has_more"] and left <= 0) ->
+          more_here? ->
+            %{acc | capped: true}
+
+          which == :one ->
+            acc
+
+          page["has_more"] and left <= 0 ->
             %{acc | capped: true}
 
           page["has_more"] ->
             case next(arguments, page) do
               {:ok, arguments} ->
-                pages(tool, arguments, context, left, acc, name)
+                pages(tool, arguments, context, left, acc, name, which)
 
               :error ->
                 error = %{
