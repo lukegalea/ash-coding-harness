@@ -100,7 +100,19 @@ defmodule Harness.Drive.Checkout do
   end
 
   @doc """
-  Remove the checkout at `path`. Its branch is deleted unless it holds a commit past `base` (an
+  `git status --porcelain` of the checkout at `path`, limited to `pathspec` when one is given:
+  `{:ok, ""}` when git sees nothing changed or untracked there.
+  """
+  @spec status(String.t(), String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
+  def status(path, pathspec) do
+    args = ["status", "--porcelain", "--untracked-files=all"]
+    args = if pathspec, do: args ++ ["--", pathspec], else: args
+
+    with {:ok, out} <- git(path, args), do: {:ok, String.trim(out)}
+  end
+
+  @doc """
+  Remove the checkout at `path`, staged data included. Its branch is deleted unless it holds a commit past `base` (an
   accepted task's work), which is kept for the person to merge. `{:ok, :kept | :deleted}`.
   """
   @spec release(String.t(), String.t(), String.t()) ::
@@ -109,6 +121,8 @@ defmodule Harness.Drive.Checkout do
     with {:ok, common} <- git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
          repo = common |> String.trim() |> Path.dirname(),
          {:ok, ahead} <- git(repo, ["rev-list", "--count", base <> ".." <> branch]),
+         # A task's staged data is read-only (`Harness.Drive.Data`); git cannot remove it so.
+         :ok <- Harness.Drive.Data.writable!(path),
          {:ok, _} <- git(repo, ["worktree", "remove", "--force", path]) do
       if String.trim(ahead) == "0" do
         git(repo, ["branch", "-D", branch])
