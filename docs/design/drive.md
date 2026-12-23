@@ -38,6 +38,22 @@ with the new digest, so a diff nobody read is never accepted. A run the checks f
 already; a run that waits for review is completed by the acceptance. Either way the accepted diff is
 the person's act, and in a task's own checkout it is then committed to the task's branch.
 
+## The port
+
+A foreign task's candidate may speak the port contract (`docs/design/p2p-port-contract.md`): one
+executable `bin/p2p` at the workspace root, one verb, its positional arguments, the JSON parameters
+as the last argument, exactly one JSON document on stdout, and the contract's exit codes (3 refused
+by policy, 4 not found). `Harness.Drive.Port` is the client — `port?/1` says whether a workspace
+carries the port, `call/5` makes one call and maps the outcomes (`{:ok, decoded}`, `{:refused, ..}`,
+`{:not_found, ..}`, `{:port_error, ..}`, `{:error, _}` for what could not be measured). A check
+verifying port behaviour calls it; an unmeasured port is never a value.
+
+The catalog carries the same calls as verbs: `port.read` (`ask`, `audit`, `explain`, `show`) and
+`port.act` (`setup`, `import`, `request`, `approve`), at the workspace root — the verb, the
+positional tokens, the serialised JSON object last. The act verbs change the candidate's own state,
+not workspace files, so the mission's write scope does not gate them; the approved mission's digest
+covers them like any verb.
+
 ## A repository of its own
 
 `submit --repo <path>` gives the task its own git worktree of that repository on a new branch
