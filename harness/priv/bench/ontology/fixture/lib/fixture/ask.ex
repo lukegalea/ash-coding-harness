@@ -51,7 +51,10 @@ defmodule Fixture.Ask do
     "max_steps" => 8,
     "max_tool_calls" => 16,
     "deadline" => 600,
-    "token_budget" => 60_000,
+    # A set answer over about a hundred open loans needs several 50-row pages, each re-sent
+    # with the history on every step: the 60,000 the first live check allowed ran out
+    # mid-answer. The bound the task prints is still every budgeted token at the output price.
+    "token_budget" => 150_000,
     "max_repairs" => 2
   }
   # Steps the task drives for one run at most. The version's limits end a run long

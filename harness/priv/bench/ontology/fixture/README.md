@@ -127,7 +127,7 @@ The model is `deepseek/deepseek-v4.1-flash-1214` through OpenRouter, set in this
 project's `config/config.exs`; the key is read from `OPENROUTER_API_KEY` when a call is
 made. Before it starts anything the task prints the price ($0.15 per million input
 tokens, $0.60 per million output tokens), the bound on what the questions can cost
-(every question's whole token budget, 60,000 tokens, at the output price) and the cap,
+(every question's whole token budget, 150,000 tokens, at the output price) and the cap,
 then refuses unless the bound is within the cap, `HARNESS_CLOUD_APPROVED` names
 `openrouter`, and the key is set. The cap is checked again before every step against
 what the runs have spent; one call can overshoot it by what that call uses. The runtime
@@ -153,6 +153,11 @@ The fixture depends on the harness's vendored `ash_agent` checkout
 (`vendor/ash_agent`, at the SHA in `vendor/PINS.md`), so `bin/setup-vendors.sh` must have
 run first. `ash_ai` brings `ash_json_api`, which brings Phoenix as a library; the fixture
 starts no endpoint.
+
+`ash_provenance` is pinned here with `override: true` because `ash_strangler`, which
+comes in through `ash_agent`, names it as an optional dependency with no ref. The
+override settles one pin, the one the harness and the grader use, so the asker writes
+the address text the grader reads.
 
 Set `FIXTURE_PROBE_LOG=<file>` and the read-path tests append what they observed to that
 file, one JSON line per observation.
