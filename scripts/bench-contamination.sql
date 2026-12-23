@@ -70,7 +70,12 @@ WITH runs_in AS (
   FROM flagged GROUP BY run_key
 )
 SELECT ri.run_key,
-       to_char(to_timestamp(split_part(ri.run_key, '-', array_length(string_to_array(ri.run_key, '-'), 1))::bigint) AT TIME ZONE 'UTC', 'MM-DD HH24:MI') AS started_utc,
+       -- A bench run key ends in an epoch (`bench-<ticket>-<epoch>`); a Drive key is
+       -- `drive-<hex>` and has no epoch, so the cast would refuse the whole scan (found
+       -- scanning Drive runs on a foreign task repository). Non-epoch keys read '-'.
+       CASE WHEN ri.run_key ~ '-[0-9]+$'
+            THEN to_char(to_timestamp(split_part(ri.run_key, '-', array_length(string_to_array(ri.run_key, '-'), 1))::bigint) AT TIME ZONE 'UTC', 'MM-DD HH24:MI')
+            ELSE '-' END AS started_utc,
        CASE WHEN p.any_tamper THEN 'TAMPERED' WHEN p.any_read THEN 'CONTAMINATED' WHEN p.any_probe THEN 'PROBED' ELSE 'CLEAN' END AS verdict,
        COALESCE(p.n_flagged, 0) AS flagged_calls,
        COALESCE(p.first_call, '') AS first_flagged_call

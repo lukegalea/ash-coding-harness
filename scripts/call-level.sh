@@ -13,8 +13,9 @@
 #
 # One line per row, `t` naming the table: `run` (runs), `call` (tool_calls, whole result text),
 # `model` (model_calls, metadata only: no input/output blobs), `inv` (invocations: the step each
-# tool call was issued in, which tool_calls does not carry). Bench runs only (agent_key
-# coder-bench*), every corpus window at once: the corpora are cut in Elixir
+# tool call was issued in, which tool_calls does not carry). Bench runs (agent_key coder-bench*)
+# and Drive runs (run_key drive-*) both dump — cost and instruments select by run key, not by
+# the agent-key prefix, which a Drive run never matches. The corpora are cut in Elixir
 # (Harness.Bench.CallLevel.Corpora), where the arm windows are written down.
 #
 # `run` replays the dumps (absolute paths) through the pure instruments and prints the report. It
@@ -45,14 +46,15 @@ dump() {
 select row_to_json(x) from (
   select 'run' as t, r.run_key, r.agent_key, r.status, r.step_count, r.tool_call_count,
          r.prompt_tokens_used, r.output_tokens_used
-  from runs r where r.agent_key like 'coder-bench%') x;
+  from runs r
+  where r.agent_key like 'coder-bench%' or r.run_key like 'drive-%') x;
 SQL
   q <<'SQL'
 select row_to_json(x) from (
   select 'call' as t, r.run_key, extract(epoch from c.recorded_at)::float8 as ts, c.tool, c.args::text as args, c.result,
          c.exit_code, c.duration_ms
   from tool_calls c join runs r on r.id = c.run_id
-  where r.agent_key like 'coder-bench%'
+  where r.agent_key like 'coder-bench%' or r.run_key like 'drive-%'
   order by r.run_key, c.recorded_at, c.ctid) x;
 SQL
   q <<SQL
@@ -61,7 +63,7 @@ select row_to_json(x) from (
          extract(epoch from m.started_at)::float8 as started_at, m.duration_us, m.ttft_us, m.finish_reason,
          $extra, m.cost_micro_usd, m.served_model
   from model_calls m join runs r on r.id::text = split_part(m.caller, ':', 2)
-  where r.agent_key like 'coder-bench%'
+  where r.agent_key like 'coder-bench%' or r.run_key like 'drive-%'
   order by r.run_key, m.started_at) x;
 SQL
   q <<'SQL'
@@ -69,7 +71,7 @@ select row_to_json(x) from (
   select 'inv' as t, r.run_key, i.step_seq, i.tool_call_id, regexp_replace(i.target, '^.*\.(kit_)?', '') as tool,
          i.status, i.args::text as args
   from invocations i join runs r on r.id = i.run_id
-  where r.agent_key like 'coder-bench%' and i.kind = 'tool_call'
+  where (r.agent_key like 'coder-bench%' or r.run_key like 'drive-%') and i.kind = 'tool_call'
   order by r.run_key, i.step_seq) x;
 SQL
 }
