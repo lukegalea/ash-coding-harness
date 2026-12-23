@@ -23,8 +23,13 @@ defmodule CqGrader do
   are scored (`CqGrader.Evidence`). The draw is `in` only when both are `in`, and `out`
   when either is `out`.
 
-  The evidence thresholds default to 1.0 for recall and for precision. They are a
-  parameter (`:min_recall`, `:min_precision`) until they are calibrated.
+  Citations are addresses (`CqGrader.Address`), and each must resolve in the slice the
+  key was computed over: `:slice` is that slice's record addresses, which the key pins
+  by digest (`CqGrader.Slice`). Without it, evidence that is cited is `unknown`.
+
+  A template's `min_evidence.over_cite` caps over-citing. Without one there is no cap,
+  and the evidence thresholds apply: they default to 1.0 for recall and for precision,
+  and are a parameter (`:min_recall`, `:min_precision`) until they are calibrated.
   """
 
   alias AshAcceptance.AgentRun
@@ -36,7 +41,8 @@ defmodule CqGrader do
   @doc """
   Grades `run` (an `AgentRun` or its decoded JSON, or `nil`) against `key` (`{bytes,
   sha256}`: the key file's bytes and the hash the run record pinned, or `nil`) under
-  `template` (a `cq.schema.json` record).
+  `template` (a `cq.schema.json` record). Options: `:slice` (the slice's record
+  addresses), `:min_recall` and `:min_precision`.
 
   Returns `{:ok, row}`, where `row` holds `cq`, `verdict`, `reasons` and each layer
   (`presuppositions`, `answer`, `evidence`), or `{:error, {:isolation, modules}}`.
@@ -56,12 +62,14 @@ defmodule CqGrader do
       precision: Keyword.get(opts, :min_precision, 1.0)
     }
 
+    slice = Keyword.get(opts, :slice)
+
     base = %{"cq" => template["id"], "presuppositions" => nil, "answer" => nil, "evidence" => nil}
 
     with {:ok, key} <- key(key, template),
          :ok <- presuppositions(template, key),
          {:ok, run, answer} <- run(run) do
-      graded(base, template, key, run, answer, thresholds)
+      graded(base, template, key, run, answer, thresholds, slice)
     else
       {:unknown, layer, reasons} ->
         base
@@ -70,9 +78,11 @@ defmodule CqGrader do
     end
   end
 
-  defp graded(base, template, key, run, answer, thresholds) do
+  defp graded(base, template, key, run, answer, thresholds, slice) do
     {answer_verdict, answer_detail} = Compare.verdict(template, answer, key)
-    {evidence_verdict, evidence_detail} = Evidence.score(answer, run, key, thresholds)
+
+    {evidence_verdict, evidence_detail} =
+      Evidence.score(answer, run, key, template, slice, thresholds)
 
     verdict =
       cond do

@@ -1,97 +1,194 @@
 defmodule CqGrader.Evidence do
   @moduledoc """
-  The evidence an answer cites, scored at source keys against the key's qualifying set
-  (`CqGrader.Ref`, `CqGrader.Key`).
+  The evidence an answer cites, scored at addresses (`CqGrader.Address`) against the
+  key's qualifying set, the minimal support (`CqGrader.Key`).
 
-  What counts as cited is the answer's own `refs`, reduced to source keys, and only
-  those the run's reads returned (the run record's `refs`). A citation the reads did not
-  return, or one that names no source key, counts against precision and never for
-  recall. The run record's `refs` are what an answer may cite, never what it cites, so
-  they are not scored themselves.
+  What counts as cited is the answer's own `refs`, each read as the record it names, so
+  two citations of one record (at two instants, or of two attributes) are one. Three
+  rules hold whatever the thresholds:
 
-    * `rows`, or `aggregate` with the qualifying keys listed: recall is the share of
-      qualifying keys cited, precision the share of citations that qualify. With no
-      qualifying key, recall is 1; with no citation, precision is 1 (recall carries it).
+    * **every address resolves in the slice** (`CqGrader.Slice`): a citation that is not
+      an address, is outside the slice, or names no record the slice holds (a surrogate
+      id the app under test made up is one) makes the evidence `out`;
+    * **with `over_cite`** (`min_evidence.over_cite` in the template), the evidence holds
+      at most `max(floor, factor × |minimal support|)` addresses, and it contains the
+      minimal support: over the cap, or short of the support, is `out`. The cap is the
+      rule for over-citing then, so `:min_precision` is not applied;
+    * **without `over_cite`** there is no cap: recall and precision are held to
+      `:min_recall` and `:min_precision`.
+
+  A citation the run's reads did not return (the run record's `refs`, read as records
+  too) counts against precision and never for recall. The run record's `refs` are what
+  an answer may cite, never what it cites, so they are not scored themselves.
+
+    * `rows`, or `aggregate` with the qualifying addresses listed: recall is the share of
+      qualifying records cited, precision the share of citations that qualify. With no
+      qualifying record, recall is 1; with no citation, precision is 1 (recall carries
+      it).
     * `aggregate` with only a digest: the cited set either hashes to it (recall and
-      precision 1) or it does not, which is `out` only when both thresholds are 1 and
-      `unknown` otherwise, since a digest says nothing about how near a set is.
+      precision 1) or it does not, which is `out` when the support must be contained
+      (`over_cite`, or both thresholds 1) and `unknown` otherwise, since a digest says
+      nothing about how near a set is.
     * `none`: nothing to cite, so `in`.
 
   The verdict is `unknown`, never `in`, when what it needs was not measured: the run
-  recorded no `refs`, or its own evidence re-read (the `evidence` probe check) was
-  capped or failed, so `refs` may be short.
+  recorded no `refs`, its own evidence re-read (the `evidence` probe check) was capped
+  or failed, so `refs` may be short, or the slice's addresses were not given or are not
+  the ones the key pinned, so resolution cannot be checked.
   """
 
-  alias CqGrader.Ref
+  alias CqGrader.{Address, Key, Slice}
+
+  @shown 3
 
   @doc """
   `{verdict, detail}` for the answer's citations, where `detail` holds `basis`,
-  `recall`, `precision`, `cited`, `unbacked` and `qualifying` (counts) as they apply.
+  `recall`, `precision`, `cited`, `unbacked`, `unresolved`, `qualifying` and `cap` as
+  they apply. `slice` is the slice's record addresses (see `CqGrader.Slice.new/2`), and
   `thresholds` is `%{recall: r, precision: p}`.
   """
-  @spec score(map(), AshAcceptance.AgentRun.t(), map(), map()) ::
+  @spec score(map(), AshAcceptance.AgentRun.t(), map(), map(), [String.t()] | nil, map()) ::
           {:in | :out | :unknown, map()}
-  def score(answer, run, key, thresholds) do
+  def score(answer, run, key, template, slice, thresholds) do
     evidence = key["evidence"]
+    basis = evidence["basis"]
 
     cond do
-      evidence["basis"] == "none" ->
+      basis == "none" ->
         {:in, %{"basis" => "none"}}
 
       is_nil(run.refs) ->
-        {:unknown, %{"basis" => evidence["basis"], "why" => "the run recorded no refs"}}
+        {:unknown, %{"basis" => basis, "why" => "the run recorded no refs"}}
 
       reason = short_reread(run) ->
-        {:unknown, %{"basis" => evidence["basis"], "why" => reason}}
+        {:unknown, %{"basis" => basis, "why" => reason}}
 
       true ->
-        measured(evidence, cited(answer, run), thresholds)
+        case Slice.new(slice, key["slice"]) do
+          {:ok, slice} ->
+            over_cite = get_in(template, ["min_evidence", "over_cite"])
+            cap = Key.cap(over_cite, Key.support_size(evidence))
+            measured(evidence, cited(answer, run, slice), cap, thresholds)
+
+          {:error, why} ->
+            {:unknown,
+             %{"basis" => basis, "why" => "#{why}, so whether the citations resolve is unknown"}}
+        end
     end
   end
 
-  defp cited(answer, run) do
-    returned = run.refs |> Enum.flat_map(&ok_key/1) |> MapSet.new()
-    refs = if is_list(answer["refs"]), do: answer["refs"], else: []
-    keys = refs |> Enum.map(&Ref.source_key/1) |> Enum.uniq()
-    named = for {:ok, k} <- keys, uniq: true, do: k
-    unnamed = Enum.count(keys, &match?({:error, _}, &1))
-    backed = Enum.filter(named, &MapSet.member?(returned, &1))
+  defp cited(answer, run, slice) do
+    returned = run.refs |> Enum.flat_map(&record/1) |> MapSet.new()
+    refs = if is_list(answer["refs"]), do: Enum.uniq(answer["refs"]), else: []
 
-    %{backed: backed, total: length(named) + unnamed, unbacked: length(named) - length(backed)}
+    {resolved, unresolved} =
+      Enum.reduce(refs, {[], []}, fn ref, {resolved, unresolved} ->
+        case Address.record(ref) do
+          {:ok, record} ->
+            if Slice.resolves?(slice, record),
+              do: {[record | resolved], unresolved},
+              else: {resolved, [unresolved_reason(ref, slice) | unresolved]}
+
+          {:error, why} ->
+            {resolved, [why | unresolved]}
+        end
+      end)
+
+    resolved = resolved |> Enum.reverse() |> Enum.uniq()
+    backed = Enum.filter(resolved, &MapSet.member?(returned, &1))
+
+    %{
+      backed: backed,
+      total: length(resolved) + length(unresolved),
+      unbacked: length(resolved) - length(backed),
+      unresolved: Enum.reverse(unresolved)
+    }
   end
 
-  defp measured(%{"basis" => basis, "keys" => keys} = _evidence, cited, t) when is_list(keys) do
-    qualifying = MapSet.new(keys)
+  defp unresolved_reason(ref, slice) do
+    cond do
+      not String.starts_with?(ref, slice.base <> "/") ->
+        "#{ref} is outside the slice #{slice.base}"
+
+      Address.surrogate_shaped?(ref) ->
+        "#{ref} names no record in the slice (its id looks like a surrogate, not a source key)"
+
+      true ->
+        "#{ref} names no record in the slice"
+    end
+  end
+
+  defp measured(evidence, cited, cap, t) do
+    detail =
+      %{
+        "basis" => evidence["basis"],
+        "cited" => cited.total,
+        "unbacked" => cited.unbacked,
+        "unresolved" => length(cited.unresolved)
+      }
+      |> put_cap(cap)
+
+    cond do
+      cited.unresolved != [] ->
+        {:out, Map.put(detail, "why", unresolved_why(cited.unresolved))}
+
+      cap != nil and cited.total > cap ->
+        {:out, Map.put(detail, "why", "#{cited.total} addresses cited, over the cap of #{cap}")}
+
+      true ->
+        support(evidence, cited, cap, t, detail)
+    end
+  end
+
+  defp support(%{"addresses" => qualifying}, cited, cap, t, detail) when is_list(qualifying) do
+    qualifying = MapSet.new(qualifying)
     hits = Enum.count(cited.backed, &MapSet.member?(qualifying, &1))
     recall = ratio(hits, MapSet.size(qualifying))
     precision = ratio(hits, cited.total)
 
-    verdict = if recall >= t.recall and precision >= t.precision, do: :in, else: :out
-
-    {verdict,
-     %{
-       "basis" => basis,
-       "recall" => recall,
-       "precision" => precision,
-       "qualifying" => MapSet.size(qualifying),
-       "cited" => cited.total,
-       "unbacked" => cited.unbacked
-     }}
-  end
-
-  defp measured(%{"basis" => "aggregate", "sha256" => sha}, cited, t) do
-    detail = %{"basis" => "aggregate", "cited" => cited.total, "unbacked" => cited.unbacked}
+    detail =
+      Map.merge(detail, %{
+        "recall" => recall,
+        "precision" => precision,
+        "qualifying" => MapSet.size(qualifying)
+      })
 
     cond do
-      cited.total == length(cited.backed) and Ref.digest(cited.backed) == sha ->
+      cap != nil and recall < 1.0 ->
+        {:out, Map.put(detail, "why", "the evidence does not contain the minimal support")}
+
+      cap != nil ->
+        {:in, detail}
+
+      recall >= t.recall and precision >= t.precision ->
+        {:in, detail}
+
+      true ->
+        {:out, detail}
+    end
+  end
+
+  defp support(%{"basis" => "aggregate", "sha256" => sha}, cited, cap, t, detail) do
+    cond do
+      cited.total == length(cited.backed) and Address.digest(cited.backed) == sha ->
         {:in, Map.merge(detail, %{"recall" => 1.0, "precision" => 1.0})}
 
-      t.recall >= 1.0 and t.precision >= 1.0 ->
+      cap != nil or (t.recall >= 1.0 and t.precision >= 1.0) ->
         {:out, Map.put(detail, "why", "the cited set does not hash to the key's digest")}
 
       true ->
         {:unknown, Map.put(detail, "why", "only the digest is known; nearness is not measured")}
     end
+  end
+
+  defp put_cap(detail, nil), do: detail
+  defp put_cap(detail, cap), do: Map.put(detail, "cap", cap)
+
+  defp unresolved_why(unresolved) do
+    shown = unresolved |> Enum.take(@shown) |> Enum.join("; ")
+    more = length(unresolved) - @shown
+    suffix = if more > 0, do: "; and #{more} more", else: ""
+    "#{length(unresolved)} citations do not resolve in the slice: #{shown}#{suffix}"
   end
 
   # The fixture's asker records its re-read as a probe check `evidence` whose output
@@ -109,9 +206,9 @@ defmodule CqGrader.Evidence do
     end
   end
 
-  defp ok_key(ref) do
-    case Ref.source_key(ref) do
-      {:ok, key} -> [key]
+  defp record(ref) do
+    case Address.record(ref) do
+      {:ok, record} -> [record]
       {:error, _} -> []
     end
   end

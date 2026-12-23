@@ -24,13 +24,47 @@ grade time from a seed, so the realised question differs per run. Fields:
 `table`, `ratio`, `duration`, `label`, `gap`), `normalise`, `tolerance`
 (required for `ratio` and `duration`, absent for `count`, `set` and `label`),
 `rule` (how the key is computed, in words a reviewer can check),
-`min_evidence`, `presuppositions` (checks a draw's key must pass first), and
+`min_evidence` (see Evidence below), `presuppositions` (checks a draw's key must pass first), and
 `expected_gap` (for a question designed to be unanswerable: the gap kind a
 correct answer names, from `ash_provenance`'s `unreadable`, `failed`, `erased`,
 `not_recorded`, `archived`). An optional `retired` says why it no longer counts.
 The schema is closed: a field it does not know is refused.
 
 The expected answer is never in a template. It is in a key file per draw.
+
+## Evidence
+
+Evidence is cited as addresses, in answers and in keys alike: one
+`AshProvenance.Address` in text form per cited item,
+
+```
+https://<authority>/<slice_id>/<type>/<id>[?as_of=<ISO 8601>][#<attribute>]
+```
+
+The `<id>` is built from the source's own keys (for example `<document>_<item>`
+for an item), never from a surrogate id the app under test made up and showed
+the model: a surrogate is not an address. A `set` or `ranked` answer whose
+members are records lists their addresses, so set comparison and evidence use
+one form. Overlay refs, resource names and module names are never evidence, so
+a candidate built on any stack is graded the same way.
+
+`min_evidence` says what an answer must cite:
+
+```json
+"min_evidence": {"basis": "rows", "types": ["item", "event"], "over_cite": {"factor": 3, "floor": 3}}
+```
+
+* `basis`: `rows` (every qualifying record, the minimal support), `aggregate`
+  (the qualifying set, of which the key may give only a digest) or `none` (a
+  gap: nothing to cite).
+* `types`: the address types that count as support. At least one unless the
+  basis is `none`. It replaced `streams`, which named the fixture's own landing
+  streams; there is no alias.
+* `over_cite` (optional): `factor` and `floor`, both required and positive
+  integers. Evidence may hold at most `max(floor, factor × |minimal support|)`
+  addresses, must contain the minimal support, and every address must resolve
+  in the slice. Absent means no cap. The rule sits in the template so a
+  reviewer can see it; the grader (`../grader`) applies it.
 
 ## Acceptance roots
 
@@ -59,6 +93,11 @@ wording. The rules are `AshAcceptance.Lock`'s: an edit at the same version is
 refused, a lower version is refused, a deleted template must be retired first,
 and a retired id is never reused. Retiring needs no new version.
 
+So any change to a locked template, `min_evidence` included, bumps its
+`version`, and the lock is rewritten with `cq.exs lock` in the same change. A
+schema change that every template must follow (as `types` replacing `streams`
+did) bumps every template it touches.
+
 `mix ash_acceptance.lock` reads spec modules only, so CQ sets are locked with
 `cq.exs lock`.
 
@@ -86,4 +125,6 @@ mix run --no-start priv/bench/ontology/cq/cq.exs lock priv/bench/ontology/cq/smo
 mix run --no-start priv/bench/ontology/cq/cq.exs admit --key-root KEYS --root priv/bench/ontology/cq/smoke RECORDS.jsonl
 ```
 
-Each exits non-zero on any problem. The tests are in `test/harness/bench/cq/`.
+Each exits non-zero on any problem. The tests are in `test/harness/bench/cq/`;
+the grader's own tests (`../grader/test/cq_grader/template_test.exs`) also
+validate every shipped template against the schema and check its lock.

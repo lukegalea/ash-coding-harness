@@ -6,14 +6,16 @@ defmodule CqGrader.Key do
 
       {"format": 1, "cq": "open-loans", "answer_type": "count",
        "answer": 12, "gap": null,
-       "evidence": {"basis": "rows", "keys": ["source=...;stream=...;external_id=...;region=..."]},
+       "slice": {"base": "https://library.example/dev-1", "sha256": "..."},
+       "evidence": {"basis": "rows", "addresses": ["https://library.example/dev-1/loan/L0001", "..."]},
        "population": 40, "slot_values_exist": true}
 
   | Field | What |
   |---|---|
   | `answer` | the expected answer; `null` only for a `gap` CQ |
   | `gap` | for a `gap` CQ, the gap kind a correct answer names; otherwise `null` |
-  | `evidence` | `basis` `rows` with every qualifying source key; `aggregate` with the `sha256` digest (`CqGrader.Ref.digest/1`) and `count` of the qualifying set, and optionally its `keys`; or `none` |
+  | `slice` | the slice the draw's addresses resolve in: its `base` (`https://<authority>/<slice_id>`) and the `sha256` digest of its record addresses (`CqGrader.Slice`); required unless the basis is `none` |
+  | `evidence` | `basis` `rows` with the address of every qualifying record (the minimal support); `aggregate` with the `sha256` digest (`CqGrader.Address.digest/1`) and `count` of the qualifying set, and optionally its `addresses`; or `none` |
   | `population` | optional: how many entities the answer is drawn from (the `answer_not_population` check) |
   | `slot_values_exist` | optional: whether every drawn slot value names a row in the source (the `slot_value_exists` check) |
 
@@ -21,17 +23,20 @@ defmodule CqGrader.Key do
   identifiers for `set`, a list whose items are identifiers or lists of tied
   identifiers for `ranked`, `%{"columns" => [..], "rows" => [[..]]}` for `table`, a
   number for `ratio` and `duration` (in the template's tolerance unit), a string for
-  `label`.
+  `label`. A `set` or `ranked` answer whose members are records lists their addresses.
+
+  Evidence addresses are put in the canonical form of the record they name
+  (`CqGrader.Address.record/1`), and each must be under the key's slice base.
 
   The object is closed: an unknown field is a problem, as is a key that does not fit
   its template. A key with a problem grades nothing: the CQ is `unknown`, never `in`.
   """
 
-  alias CqGrader.Ref
+  alias CqGrader.Address
 
   @answer_types ~w(count set ranked table ratio duration label gap)
   @gap_kinds ~w(unreadable failed erased not_recorded archived)
-  @fields ~w(format cq answer_type answer gap evidence population slot_values_exist)
+  @fields ~w(format cq answer_type answer gap evidence population slot_values_exist slice)
 
   @doc "The gap kinds a key or an answer may name (`AshProvenance.Gap`)."
   @spec gap_kinds() :: [String.t()]
@@ -56,10 +61,11 @@ defmodule CqGrader.Key do
     end
   end
 
-  @doc "The key with its evidence keys canonical, or every problem found."
+  @doc "The key with its evidence addresses canonical, or every problem found."
   @spec validate(map()) :: {:ok, map()} | {:error, [String.t()]}
   def validate(%{} = key) do
     {evidence, evidence_problems} = evidence(key["evidence"])
+    slice_problems = slice_problems(key["slice"], evidence)
 
     problems =
       Enum.map(Map.keys(key) -- @fields, &"unknown field #{&1}") ++
@@ -73,7 +79,9 @@ defmodule CqGrader.Key do
             "population must be a non-negative integer",
           not (is_nil(key["slot_values_exist"]) or is_boolean(key["slot_values_exist"])) &&
             "slot_values_exist must be a boolean"
-        ] ++ gap_problems(key) ++ evidence_problems ++ [empty_rows_problem(key, evidence)]
+        ] ++
+        gap_problems(key) ++
+        slice_problems ++ evidence_problems ++ [empty_rows_problem(key, evidence)]
 
     case Enum.filter(problems, &is_binary/1) do
       [] -> {:ok, Map.put(key, "evidence", evidence)}
@@ -85,20 +93,20 @@ defmodule CqGrader.Key do
 
   @doc """
   Why `key` does not fit `template` (a `cq.schema.json` record), as messages; `[]`
-  when it fits. Every stream an evidence key names must be one the template's
-  `min_evidence` names.
+  when it fits. Every type an evidence address names must be one of the template's
+  `min_evidence.types`, and an `over_cite` cap must hold the minimal support.
   """
   @spec misfit(map(), map()) :: [String.t()]
   def misfit(key, template) do
     min = template["min_evidence"] || %{}
-    streams = min["streams"] || []
+    types = min["types"] || []
     evidence = key["evidence"]
 
     foreign =
-      for k <- evidence_keys(evidence),
-          Ref.stream(k) not in streams,
+      for a <- evidence_addresses(evidence),
+          Address.type(a) not in types,
           uniq: true,
-          do: Ref.stream(k)
+          do: Address.type(a)
 
     [
       key["cq"] != template["id"] && "the key is for #{key["cq"]}, not #{template["id"]}",
@@ -107,25 +115,60 @@ defmodule CqGrader.Key do
       evidence["basis"] != min["basis"] &&
         "the key's evidence basis #{evidence["basis"]} is not the template's #{min["basis"]}",
       foreign != [] &&
-        "the key cites streams the template does not name: #{Enum.join(foreign, ", ")}",
+        "the key cites types the template does not name: #{Enum.join(foreign, ", ")}",
+      over_cite_problem(min["over_cite"], support_size(evidence)),
       (template["answer_type"] == "gap" and key["gap"] != template["expected_gap"]) &&
         "the key's gap #{inspect(key["gap"])} is not the template's #{inspect(template["expected_gap"])}"
     ]
     |> Enum.filter(&is_binary/1)
   end
 
-  @doc "The source keys an evidence object lists (none for a digest without keys)."
-  @spec evidence_keys(map()) :: [Ref.key()]
-  def evidence_keys(%{"keys" => keys}) when is_list(keys), do: keys
-  def evidence_keys(_), do: []
+  @doc "The addresses an evidence object lists (none for a digest without addresses)."
+  @spec evidence_addresses(map()) :: [Address.t()]
+  def evidence_addresses(%{"addresses" => addresses}) when is_list(addresses), do: addresses
+  def evidence_addresses(_), do: []
+
+  @doc """
+  The size of the minimal support: how many qualifying records the evidence names, or
+  the count an aggregate gives; `0` for `none`.
+  """
+  @spec support_size(map()) :: non_neg_integer()
+  def support_size(%{"addresses" => addresses}) when is_list(addresses), do: length(addresses)
+  def support_size(%{"count" => count}) when is_integer(count), do: count
+  def support_size(_), do: 0
+
+  @doc """
+  The most addresses evidence may hold under `over_cite` (a template's
+  `min_evidence.over_cite`) for a minimal support of `size`: `max(floor, factor ×
+  size)`. `nil` when there is no cap.
+  """
+  @spec cap(map() | nil, non_neg_integer()) :: non_neg_integer() | nil
+  def cap(nil, _size), do: nil
+  def cap(%{"factor" => factor, "floor" => floor}, size), do: max(floor, factor * size)
+
+  defp over_cite_problem(nil, _size), do: false
+
+  defp over_cite_problem(%{"factor" => f, "floor" => fl} = over_cite, size)
+       when is_integer(f) and is_integer(fl) do
+    cap = cap(over_cite, size)
+
+    cond do
+      cap < size -> "the over_cite cap #{cap} is below the minimal support (#{size} addresses)"
+      f < 1 or fl < 1 -> "over_cite gives a positive integer factor and floor"
+      true -> false
+    end
+  end
+
+  defp over_cite_problem(other, _size),
+    do: "over_cite must give a positive integer factor and floor (got #{inspect(other)})"
 
   # An oracle that collected no evidence must not write a key every citation (none
-  # included) satisfies: a `rows` basis lists its keys unless the answer is empty.
-  # A count is not held to as many keys as it counts, since one counted row can be
-  # backed by rows of several streams.
-  defp empty_rows_problem(key, %{"basis" => "rows", "keys" => []}) do
+  # included) satisfies: a `rows` basis lists its addresses unless the answer is empty.
+  # A count is not held to as many addresses as it counts, since one counted record can
+  # be backed by records of several types.
+  defp empty_rows_problem(key, %{"basis" => "rows", "addresses" => []}) do
     not empty_answer?(key["answer_type"], key["answer"]) &&
-      "evidence: a rows basis lists the qualifying keys of a non-empty answer"
+      "evidence: a rows basis lists the qualifying addresses of a non-empty answer"
   end
 
   defp empty_rows_problem(_key, _evidence), do: false
@@ -184,17 +227,21 @@ defmodule CqGrader.Key do
   end
 
   defp evidence(%{"basis" => "rows"} = e) do
-    {keys, problems} = canonical_keys(e["keys"])
-    extra = Enum.map(Map.keys(e) -- ~w(basis keys), &"evidence: unknown field #{&1}")
-    missing = if is_list(e["keys"]), do: [], else: ["evidence: rows lists its keys"]
-    {Map.put(e, "keys", keys), extra ++ missing ++ problems}
+    {addresses, problems} = canonical(e["addresses"])
+    extra = Enum.map(Map.keys(e) -- ~w(basis addresses), &"evidence: unknown field #{&1}")
+
+    missing =
+      if is_list(e["addresses"]), do: [], else: ["evidence: rows lists its addresses"]
+
+    {Map.put(e, "addresses", addresses), extra ++ missing ++ problems}
   end
 
   defp evidence(%{"basis" => "aggregate"} = e) do
-    extra = Enum.map(Map.keys(e) -- ~w(basis sha256 count keys), &"evidence: unknown field #{&1}")
+    extra =
+      Enum.map(Map.keys(e) -- ~w(basis sha256 count addresses), &"evidence: unknown field #{&1}")
 
-    {keys, key_problems} =
-      if Map.has_key?(e, "keys"), do: canonical_keys(e["keys"]), else: {nil, []}
+    {listed, listed_problems} =
+      if Map.has_key?(e, "addresses"), do: canonical(e["addresses"]), else: {nil, []}
 
     problems =
       [
@@ -202,14 +249,14 @@ defmodule CqGrader.Key do
           "evidence: an aggregate gives the sha256 digest of its qualifying set",
         not (is_integer(e["count"]) and e["count"] >= 0) &&
           "evidence: an aggregate gives the count of its qualifying set",
-        (is_list(keys) and key_problems == [] and Ref.digest(keys) != e["sha256"]) &&
-          "evidence: the listed keys do not hash to the stated sha256",
-        (is_list(keys) and key_problems == [] and length(Enum.uniq(keys)) != e["count"]) &&
-          "evidence: the listed keys are not the stated count"
+        (is_list(listed) and listed_problems == [] and Address.digest(listed) != e["sha256"]) &&
+          "evidence: the listed addresses do not hash to the stated sha256",
+        (is_list(listed) and listed_problems == [] and length(listed) != e["count"]) &&
+          "evidence: the listed addresses are not the stated count"
       ]
 
-    e = if is_list(keys), do: Map.put(e, "keys", keys), else: e
-    {e, extra ++ key_problems ++ problems}
+    e = if is_list(listed), do: Map.put(e, "addresses", listed), else: e
+    {e, extra ++ listed_problems ++ problems}
   end
 
   defp evidence(other),
@@ -217,16 +264,46 @@ defmodule CqGrader.Key do
       {%{},
        ["evidence must be an object with basis rows, aggregate or none (got #{inspect(other)})"]}
 
-  defp canonical_keys(keys) when is_list(keys) do
+  defp canonical(addresses) when is_list(addresses) do
     {ok, bad} =
-      keys
-      |> Enum.map(&Ref.source_key/1)
+      addresses
+      |> Enum.map(&Address.record/1)
       |> Enum.split_with(&match?({:ok, _}, &1))
 
-    {Enum.map(ok, &elem(&1, 1)), Enum.map(bad, fn {:error, why} -> "evidence: #{why}" end)}
+    {ok |> Enum.map(&elem(&1, 1)) |> Enum.uniq(),
+     Enum.map(bad, fn {:error, why} -> "evidence: #{why}" end)}
   end
 
-  defp canonical_keys(_), do: {[], ["evidence: keys must be a list"]}
+  defp canonical(_), do: {[], ["evidence: addresses must be a list"]}
+
+  # A key whose evidence is cited needs the slice its addresses resolve in, and every
+  # address it lists is under that slice's base.
+  defp slice_problems(nil, %{"basis" => "none"}), do: []
+
+  defp slice_problems(nil, _evidence),
+    do: ["slice: a key whose evidence is cited gives the slice it resolves in"]
+
+  defp slice_problems(%{} = slice, evidence) do
+    base = slice["base"]
+
+    elsewhere =
+      for a <- evidence_addresses(evidence),
+          is_binary(base),
+          not String.starts_with?(a, base <> "/"),
+          do: a
+
+    Enum.map(Map.keys(slice) -- ~w(base sha256), &"slice: unknown field #{&1}") ++
+      [
+        not Address.base?(base) && "slice: base must be https://<authority>/<slice_id>",
+        not (is_binary(slice["sha256"]) and slice["sha256"] =~ ~r/\A[0-9a-f]{64}\z/) &&
+          "slice: sha256 is the digest of the slice's record addresses",
+        (Address.base?(base) and elsewhere != []) &&
+          "evidence: #{length(elsewhere)} addresses are outside the slice #{base}"
+      ]
+  end
+
+  defp slice_problems(other, _evidence),
+    do: ["slice must be an object with base and sha256 (got #{inspect(other)})"]
 
   defp short(hash) when is_binary(hash), do: String.slice(hash, 0, 12)
   defp short(other), do: inspect(other)
