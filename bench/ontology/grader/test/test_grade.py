@@ -107,7 +107,10 @@ def good_responses(keys):
     r = {"setup": {"out": {"ok": True}},
          "import": {"out": {**keys["import"], "rejected": []}}}
     for i in keys["stage1"]:
-        r[keyof(["ask", i["cq"]], i["params"])] = {"out": {"answer": i["answer"], "evidence": i["support"]}}
+        out = {"answer": i["answer"], "evidence": i["support"]}
+        if i["answer"] is None:
+            out["gap"] = i["gap"]
+        r[keyof(["ask", i["cq"]], i["params"])] = {"out": out}
     r[keyof(["audit", "--subject", A("item", "D1_00010")], None)] = [
         {"out": []},
         {"out": [{"actor": "person_001", "act": "request"}, {"actor": "person_002", "act": "approve"}]}]
@@ -296,14 +299,86 @@ class NeverInUnmeasured(unittest.TestCase):
         s1 = w.keys["stage1"]
         s1[0]["support"] = ["item:D1_00010"]                      # not an address
         s1[1]["support"] = [A("item", "D1_00010")]                # a type CQ-1.03's template does not name
-        s1[2]["answer"] = None                                    # money with no value
+        s1[2]["answer"] = None                                    # a gap with no kind
         s1[3]["cq"] = "CQ-9.99"                                   # no template
         rows = w.rows("1")
         self.assertEqual({k: (r["verdict"], r["why"]) for k, r in rows.items()}, {
             "s1-000": ("unknown", "key: support holds a value that is not an address"),
             "s1-001": ("unknown", "key: support cites types the template does not name: item"),
-            "s1-002": ("unknown", "key: the answer does not fit the template's answer type"),
+            "s1-002": ("unknown", "key: an expected-gap instance needs a gap kind"),
             "s1-003": ("unknown", "key: no template for CQ-9.99")})
+
+    def test_a_null_answer_is_unknown_with_its_gap_kind_never_out(self):
+        w = World(self)
+        w.responses[keyof(["ask", "CQ-1.01"], STAGE1[0]["params"])] = {"out": {"answer": None, "evidence": [],
+                                                                               "gap": "vibes"}}
+        w.responses[keyof(["ask", "CQ-1.03"], STAGE1[1]["params"])] = {"out": {"answer": None, "evidence": [],
+                                                                               "gap": "erased"}}
+        w.responses[keyof(["ask", "CQ-1.07"], STAGE1[2]["params"])] = {"out": {"answer": None, "evidence": []}}
+        code, res = w.grade("1")
+        rows = {r["id"]: r for r in res["rows"]}
+        self.assertEqual((rows["s1-001"]["verdict"], rows["s1-001"]["why"], rows["s1-001"]["met"]),
+                         ("unknown", "gap: erased", False))
+        self.assertEqual({k: rows[k]["why"] for k in ("s1-000", "s1-002")},
+                         {"s1-000": "gap: unknown kind", "s1-002": "gap: unknown kind"})
+        self.assertEqual({rows[k]["verdict"] for k in ("s1-000", "s1-001", "s1-002")}, {"unknown"})
+        self.assertEqual((rows["s1-003"]["verdict"], res["stage1"]["met"], res["stage1"]["unknown"]), ("in", 1, 3))
+
+    def test_an_expected_gap_key_is_in_only_on_the_same_kind(self):
+        w = World(self)
+        i = {"id": "s1-004", "cq": "CQ-1.03", "mode": "KP",
+             "params": {"item": A("item", "D2_00010"), "as_of": T}, "answer": None, "gap": "archived", "support": []}
+        w.keys["stage1"].append(i)
+        w.responses = good_responses(w.keys)
+        rows = w.rows("1")
+        self.assertEqual((rows["s1-004"]["verdict"], rows["s1-004"]["why"], rows["s1-004"]["met"], rows["s1-004"]["checks"]),
+                         ("in", None, True, ["key", "answer", "gap"]))
+        for resp, expect in (({"answer": None, "evidence": [], "gap": "erased"}, ("unknown", "gap: erased != archived")),
+                             ({"answer": None, "evidence": []}, ("unknown", "gap: unknown kind")),
+                             ({"answer": 1, "evidence": [A("event", "e1"), A("event", "e3")]},
+                              ("out", "answered where the key expects a gap"))):
+            w.responses[keyof(["ask", i["cq"]], i["params"])] = {"out": resp}
+            rows = w.rows("1")
+            self.assertEqual((rows["s1-004"]["verdict"], rows["s1-004"]["why"]), expect)
+            self.assertFalse(rows["s1-004"]["met"])
+
+    def test_a_gap_key_needs_a_kind_and_only_a_kind(self):
+        w = World(self)
+        s1 = w.keys["stage1"]
+        s1[1]["answer"] = None                                    # an expected gap with no kind
+        s1[2]["answer"] = None
+        s1[2]["gap"] = "vibes"                                    # a kind the port does not define
+        s1[3]["gap"] = "erased"                                   # an answer and a gap kind
+        rows = w.rows("1")
+        self.assertEqual({k: (r["verdict"], r["why"]) for k, r in rows.items()}, {
+            "s1-000": ("in", None),
+            "s1-001": ("unknown", "key: an expected-gap instance needs a gap kind"),
+            "s1-002": ("unknown", "key: gap 'vibes' is not a gap kind"),
+            "s1-003": ("unknown", "key: an answered instance carries a gap kind")})
+
+    def test_a_gap_answer_in_a_scenario_is_unknown_never_out(self):
+        w = World(self)
+        q = {"item": A("item", "D1_00010"), "as_of": T}
+        w.keys["stage2"].append({"id": "205-0", "cq": "CQ-2.05", "steps": [
+            step(["ask", "CQ-1.05"], q,
+                 {"type": "observe", "name": "o1", "key": "D1_00010", "read": "answer:CQ-1.05"}),
+            step(["approve", "req-1"], {"as": "person_002"},
+                 {"type": "act", "exit": 0, "code": None, "status": "approved", "effect_present": True}),
+            step(["ask", "CQ-1.05"], q,
+                 {"type": "observe", "name": "o2", "key": "D1_00010", "read": "answer:CQ-1.05"}),
+            step(None, None, {"type": "attribute_transition", "key": "D1_00010", "attribute": "answer:CQ-1.05",
+                              "before": "o1", "after": "o2", "from": {"status": "open", "reasons": []},
+                              "to": {"status": "compliant", "reasons": []}}),
+        ]})
+        w.responses[keyof(["ask", "CQ-1.05"], q)] = {"out": {"answer": None, "evidence": [], "gap": "erased"}}
+        rows = w.rows("2")
+        self.assertEqual((rows["205-0"]["verdict"], rows["205-0"]["why"]), ("unknown", "step 3: gap: erased"))
+        self.assertFalse(rows["205-0"]["met"])
+        w.keys["stage2"][-1]["steps"] = [step(["ask", "CQ-1.05"], q,
+                                              {"type": "ask", "cq": "CQ-1.05", "answer": {"status": "open", "reasons": []}})]
+        rows = w.rows("2")
+        self.assertEqual((rows["205-0"]["verdict"], rows["205-0"]["why"]), ("unknown", "step 0: gap: erased"))
+        self.assertEqual(rows["204-0"]["verdict"], "in")          # two gaps are one unchanged state
 
     def test_an_unmet_presupposition_is_unknown(self):
         w = World(self)
@@ -488,6 +563,10 @@ class Isolation(unittest.TestCase):
 class Deterministic(unittest.TestCase):
     def test_the_same_inputs_give_the_same_bytes_across_processes_and_hash_seeds(self):
         w = World(self)
+        w.keys["stage1"].append({"id": "s1-004", "cq": "CQ-1.03", "mode": "KP",
+                                 "params": {"item": A("item", "D2_00010"), "as_of": T}, "answer": None,
+                                 "gap": "archived", "support": []})                                # one expected gap, in
+        w.responses = good_responses(w.keys)
         w.responses[keyof(["ask", "CQ-1.03"], STAGE1[1]["params"])]["out"]["answer"] = 2       # one out
         w.responses[keyof(["ask", "CQ-1.07"], STAGE1[2]["params"])] = {"raw": "oops"}          # one unknown
         argv = w.argv()

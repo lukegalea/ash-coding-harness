@@ -14,9 +14,16 @@ change-round scenarios, the operator page in a real browser (Chromium via Playwr
 regression subset on a fresh store.
 
 Every instance gets one verdict row: `in`, `out` (measured and wrong) or `unknown` (not measured: no candidate, a
-failed setup or import, a timeout, no parseable output, no answer, a key that moved or does not fit its template, an
-unmet presupposition, evidence not returned, a browser failure). `unknown` is never `in`. Each row carries the
-grader's version and the SHA-256 of its source and templates. Same inputs, same bytes.
+failed setup or import, a timeout, no parseable output, no answer, an answer of null (a gap), a key that moved or
+does not fit its template, an unmet presupposition, evidence not returned, a browser failure). `unknown` is never
+`in`. Each row carries the grader's version and the SHA-256 of its source and templates. Same inputs, same bytes.
+
+An ask that cannot answer prints a null answer, no evidence and a gap kind (`unreadable`, `failed`, `erased`,
+`not_recorded`, `archived`). A null answer is `unknown`, never `out`, and the row's `why` names the kind
+(`gap: <kind>`; when no kind the port defines was given, `gap: unknown kind`). A key instance whose answer is null
+expects a gap and names the kind it expects in its own `gap` field: `in` only when the run answers null with the
+same kind, `unknown` on another kind or on none, `out` when the run answers where none should exist; such an
+instance's evidence is not checked.
 
 Isolation: the grader refuses to grade (exit 3, nothing written) when the candidate's code is loaded in its process
 (a module from outside the interpreter's library, its site packages and the grader's own directory, or from the
@@ -29,7 +36,7 @@ import argparse, concurrent.futures as cf, csv, hashlib, json, os, site, socket,
 from decimal import Decimal
 from urllib.parse import quote, unquote
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 SOURCE = os.path.realpath(__file__)
 HERE = os.path.dirname(SOURCE)
 TEMPLATES = os.path.join(HERE, "templates.json")
@@ -38,6 +45,7 @@ TIMEOUT = 180
 EXIT_REFUSED = 3
 CHECK_NAMES = {"unchanged": "state_unchanged", "count_delta": "state_count_delta",
                "attribute_transition": "state_transition", "same_as": "replay", "browser": "page"}
+GAP_KINDS = frozenset({"unreadable", "failed", "erased", "not_recorded", "archived"})
 
 
 class Unknown(Exception):
@@ -260,18 +268,16 @@ def fits(spec, v, addr):
     """A key's value has the shape its template's answer type names."""
     if isinstance(spec, str):
         if spec in ("money", "money?"):
-            if v is None:
-                return spec == "money?"
             return money_eq(v, v)
         if spec == "count":
             return isinstance(v, int) and not isinstance(v, bool)
         if spec == "duration":
-            return v is None or (isinstance(v, int) and not isinstance(v, bool))
+            return isinstance(v, int) and not isinstance(v, bool)
         if spec == "bool":
-            return v is None or isinstance(v, bool)
+            return isinstance(v, bool)
         if spec == "address":
             return addr.parse(v) is not None
-        return v is None or isinstance(v, str)
+        return isinstance(v, str)
     if "set" in spec or "ranked" in spec or "tuple" in spec:
         inner = spec.get("set", spec.get("ranked", spec.get("tuple")))
         return isinstance(v, list) and all(fits(inner, x, addr) for x in v)
@@ -324,6 +330,16 @@ def cap(min_evidence, n):
 
 
 # ---- the candidate, through the port ---------------------------------------------------------------------------
+def gap_kind(out):
+    """The gap kind an ask output names, or None when it is not one the port defines."""
+    k = out.get("gap")
+    return k if isinstance(k, str) and k in GAP_KINDS else None
+
+
+def gap_why(kind):
+    return f"gap: {kind or 'unknown kind'}"
+
+
 class Solution:
     def __init__(self, repo, db_url):
         self.repo, self.bin = repo, os.path.join(repo, "bin", "p2p")
@@ -423,7 +439,14 @@ class Grader:
         why = template_problem(t)
         if why:
             return f"template: {why}"
-        if not fits(t["answer_type"], inst["answer"], self.addr):
+        gap = inst.get("gap")
+        if inst["answer"] is None and gap is None:
+            return "key: an expected-gap instance needs a gap kind"
+        if inst["answer"] is not None and gap is not None:
+            return "key: an answered instance carries a gap kind"
+        if gap is not None and gap not in GAP_KINDS:
+            return f"key: gap {gap!r} is not a gap kind"
+        if gap is None and not fits(t["answer_type"], inst["answer"], self.addr):
             return "key: the answer does not fit the template's answer type"
         types = set(t["min_evidence"].get("types") or [])
         parsed = [self.addr.parse(s) for s in inst["support"]]
@@ -454,6 +477,18 @@ class Grader:
             return "unknown", str(e), checks
         if code != 0 or not isinstance(out, dict) or "answer" not in out:
             return "unknown", f"no answer (exit {code})", checks
+        if inst["answer"] is None:      # an expected-gap instance: only its kind decides
+            checks.append("gap")
+            if out["answer"] is not None:
+                return "out", "answered where the key expects a gap", checks
+            kind = gap_kind(out)
+            if kind is None:
+                return "unknown", gap_why(kind), checks
+            if kind != inst["gap"]:
+                return "unknown", f"gap: {kind} != {inst['gap']}", checks
+            return "in", None, checks
+        if out["answer"] is None:       # the data cannot answer: not measured, never out
+            return "unknown", gap_why(gap_kind(out)), checks
         if not compare(t["answer_type"], self.addr.canon(out["answer"]), self.addr.canon(inst["answer"])):
             return "out", "answer", checks
         me = t["min_evidence"]
@@ -487,12 +522,12 @@ class Grader:
 
     # ---- scenarios -----------------------------------------------------------------------------------------
     def scenario(self, sol, sc, stage, server=None):
-        outputs, obs, checks = {}, {}, []
+        outputs, obs, gaps, checks = {}, {}, {}, []
         for n, st in enumerate(sc["steps"]):
             t = st["check"]["type"]
             checks.append(CHECK_NAMES.get(t, t))
             try:
-                why = self.step(sol, st, n, outputs, obs, server)
+                why = self.step(sol, st, n, outputs, obs, gaps, server)
             except Unknown as e:
                 return row(sc, stage, "unknown", f"step {n}: {e}", checks)
             if why:
@@ -510,7 +545,7 @@ class Grader:
             raise Unknown(f"key: no observation {name}")
         return obs[name]
 
-    def step(self, sol, st, n, outputs, obs, server):
+    def step(self, sol, st, n, outputs, obs, gaps, server):
         c = st["check"]
         t = c["type"]
         if t == "unchanged":
@@ -520,9 +555,11 @@ class Grader:
             return None if d == c["delta"] else f"{c['key']} {c['resource']} delta {d} != {c['delta']}"
         if t == "attribute_transition":
             cq = c["attribute"].split(":", 1)[1]
-            if self.answer_eq(cq, self.observed(obs, c["before"]), c["from"]) and \
-                    self.answer_eq(cq, self.observed(obs, c["after"]), c["to"]):
+            bf, af = self.observed(obs, c["before"]), self.observed(obs, c["after"])
+            if self.answer_eq(cq, bf, c["from"]) and self.answer_eq(cq, af, c["to"]):
                 return None
+            if bf is None or af is None:  # a gap answer is not a wrong answer: unknown, never out
+                raise Unknown(gap_why(gaps.get(c["before"] if bf is None else c["after"])))
             return f"{c['key']} {c['attribute']} transition"
         if t == "browser":
             return server.run(c["actions"])
@@ -541,6 +578,8 @@ class Grader:
                 if not isinstance(out, dict) or "answer" not in out:
                     raise Unknown("no answer")
                 obs[c["name"]] = out["answer"]
+                if out["answer"] is None:
+                    gaps[c["name"]] = gap_kind(out)
             return None
         if t in ("request", "act"):
             if code != c["exit"]:
@@ -567,6 +606,8 @@ class Grader:
         if code != 0 or out is None:
             raise Unknown(f"no answer (exit {code})")
         if t == "ask":
+            if isinstance(out, dict) and out.get("answer") is None and c["answer"] is not None:
+                raise Unknown(gap_why(gap_kind(out)))
             return None if isinstance(out, dict) and "answer" in out and \
                 self.answer_eq(c["cq"], out["answer"], c["answer"]) else "answer"
         if t == "audit":
