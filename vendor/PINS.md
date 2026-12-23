@@ -10,7 +10,7 @@ github.com can bootstrap them.
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
 | `ash_agent` | `737b3e789f2460f830c837b4de08119a76105660` | `main` (head after #111, 2026-12-23: a mission can bound the agents its runs may delegate to — `admitted_agents`, optional version pins, part of the approval digest) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
-| `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
+| `ash_agent_tools` | `7ad43c9f21bfd2f37c89fb34c1601a98927555ad` | `master` (head after #72, 2026-12-23: optional modules declared, so a path dependency compiles quietly — closes ash_agent_tools#71) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 | `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
@@ -158,3 +158,9 @@ the package's own tests (its own tables and actor, the p2p item id rule). It fou
 shown to the model for a source key was the first host's whatever the host's `parts`; it now
 follows them, and is byte-identical for the fixture's. The fixture's ref moves with it. Upstream:
 lukegalea/ash_asker#2, CI green.
+
+2026-12-23: `ash_agent_tools` moved `dd0797a` → `7ad43c9` — the optional modules (`AshBpmn`,
+`AshDecisions`) are declared, so a path dependency no longer reprints their compile warnings on
+every mix run; the second compile of such a project prints nothing. The harness never hit it
+directly (the vendored tree warns only inside path-dependency projects); the asker's fixture build
+did. Closes ash_agent_tools#71. Upstream: lukegalea/ash_agent_tools#72, CI green.
