@@ -13,6 +13,7 @@ github.com can bootstrap them.
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_asker` | `3072dc89801850f01bdf409bf7c93b2e730f43cf` | `main` (first cut, 2026-12-23: Address with the per-type id rules, Answer, Spend and Port.Ask moved up from the fixture; 26 tests; host one proven by the fixture worktree swap) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
 
@@ -24,6 +25,11 @@ checks) green on the new pin. A pin is never moved to a branch head that is not 
 
 ## Pin log
 
+2026-12-23: `ash_asker` added at `3072dc8` — a new upstream package (roundtable D7 A): the shared
+ontology asker, extracted from the fixture's first cut (Address with the per-type id rules,
+Answer, Spend, Port.Ask). Host one is the fixture; the run machinery and the `AshAsker.Host`
+behaviour follow in phase 1b/2. Nothing in the harness imports it yet; the pin enables the
+fixture swap and the D7 extraction. Made public by the owner the same day.
 2026-12-23: ash_agent `bd1631c` → `737b3e7` — a mission can bound the agents its runs may delegate
 to (`admitted_agents`: keys with optional version pins; `nil` keeps today's behaviour and the old
 digest, `[]` admits none; part of the approval digest, set at define only; delegate refuses an
