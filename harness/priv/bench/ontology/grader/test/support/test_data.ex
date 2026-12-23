@@ -12,14 +12,46 @@ defmodule CqGrader.TestData do
     |> Enum.find(&(&1["id"] == id)) || raise "no smoke template #{id}"
   end
 
-  @doc "A source key of `stream` for `id`."
-  @spec sk(String.t(), String.t()) :: String.t()
-  def sk(stream, id), do: "source=lib;stream=#{stream};external_id=#{id};region=main"
+  @base "https://library.example/smoke-1"
 
-  @doc "A key file's bytes and their SHA-256, for `fields` over a format-1 key."
+  @doc "The base of the tests' slice."
+  @spec base() :: String.t()
+  def base, do: @base
+
+  @doc "The address of the record of `type` whose source key is `id`, in the tests' slice."
+  @spec addr(String.t(), String.t()) :: String.t()
+  def addr(type, id), do: "#{@base}/#{type}/#{id}"
+
+  @doc "Every record address of the tests' slice."
+  @spec slice() :: [String.t()]
+  def slice do
+    for {type, prefix, n} <- [
+          {"member", "M", 9},
+          {"loan", "L", 9},
+          {"notice", "N", 9},
+          {"branch", "B", 3},
+          {"item", "I", 9}
+        ],
+        i <- 1..n,
+        do: addr(type, "#{prefix}#{i}")
+  end
+
+  @doc "A key's `slice` field pinning `addresses` (the tests' slice by default)."
+  @spec pin([String.t()]) :: map()
+  def pin(addresses \\ slice()),
+    do: %{"base" => @base, "sha256" => CqGrader.Address.digest(addresses)}
+
+  @doc """
+  A key file's bytes and their SHA-256, for `fields` over a format-1 key that pins the
+  tests' slice.
+  """
   @spec key(map()) :: {binary(), String.t()}
   def key(fields) do
-    bytes = %{"format" => 1, "gap" => nil} |> Map.merge(fields) |> Jason.encode!()
+    bytes =
+      %{"format" => 1, "gap" => nil, "slice" => pin()}
+      |> Map.merge(fields)
+      |> Jason.encode!()
+
     {bytes, :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)}
   end
 

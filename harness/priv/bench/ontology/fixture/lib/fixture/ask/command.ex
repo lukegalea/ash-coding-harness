@@ -11,6 +11,10 @@ defmodule Fixture.Ask.Command do
   the text already realised (a line whose text still holds a `{slot}` is refused). Other
   fields of a line are ignored, so a CQ set's draws can be passed as they are.
 
+  Every address a record cites is under the slice's base, `https://<authority>/<slice>`
+  (`Fixture.Ask.Address`): `--slice`, or `seed-<N>` for the sample data of `--seed N`.
+  A `--tenant` holds data the task did not load, so it needs `--slice`.
+
   Output, in the `--out` directory: `<question id>.json`, one `AshAcceptance.AgentRun`
   each; `overlay.json`, the regenerated overlay the asker was built from; and
   `ask.json`, the summary (version, overlay digest, each question's run and record
@@ -25,6 +29,7 @@ defmodule Fixture.Ask.Command do
     out: :string,
     tenant: :string,
     seed: :integer,
+    slice: :string,
     max_cost_usd: :float
   ]
   @default_cap 1.0
@@ -57,12 +62,19 @@ defmodule Fixture.Ask.Command do
           is_nil(opts[:questions]) -> {:error, "--questions FILE is required"}
           is_nil(opts[:out]) -> {:error, "--out DIR is required"}
           opts[:tenant] && opts[:seed] -> {:error, "give --tenant or --seed, not both"}
-          true -> {:ok, Map.new(opts) |> Map.put(:cap, opts[:max_cost_usd] || @default_cap)}
+          opts[:tenant] && is_nil(opts[:slice]) -> {:error, "--tenant needs --slice SLICE_ID"}
+          true -> {:ok, opts |> Map.new() |> defaults()}
         end
 
       {_opts, rest, invalid} ->
         {:error, "unknown arguments: #{inspect(rest ++ Enum.map(invalid, &elem(&1, 0)))}"}
     end
+  end
+
+  defp defaults(args) do
+    args
+    |> Map.put(:cap, args[:max_cost_usd] || @default_cap)
+    |> Map.put_new_lazy(:slice, fn -> Fixture.Ask.Address.seed_slice(args[:seed] || 1) end)
   end
 
   @doc "The questions of a JSON Lines file, or what is wrong with it."
@@ -142,7 +154,7 @@ defmodule Fixture.Ask.Command do
   defp ask_in(place, args, questions, shell) do
     document = Overlay.regenerate()
 
-    case Ask.prepare(place, document) do
+    case Ask.prepare(place, document, slice: args.slice) do
       {:ok, setup} ->
         File.mkdir_p!(args.out)
         File.write!(Path.join(args.out, "overlay.json"), Overlay.encode(document))
@@ -204,6 +216,7 @@ defmodule Fixture.Ask.Command do
       "overlay_digest" => setup.document["digest"],
       "model" => Spend.model(),
       "tenant" => place.organization_id,
+      "address_base" => setup.base,
       "questions" => asked,
       "tokens" => %{"input" => spent.input, "output" => spent.output},
       "usd" => Spend.usd(spent.input, spent.output),

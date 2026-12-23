@@ -66,7 +66,14 @@ defmodule Harness.Drive.Task do
         }
 
   @keys ~w(title test scope read_only model kind data setup envelope base)
-  @envelope [max_prompt_tokens: 3_000_000, max_tool_calls: 120, deadline: 2_700]
+  # The prompt cap counts provider-reported input tokens, cached ones included
+  # (`AshAgent.Run.Budget` settles what the provider reports). A long round that the window
+  # guard keeps at a steady ~100–140k context re-reads that context every call from the
+  # provider's cache, so the cached sum reaches the cap after only 30–50 calls — the bench
+  # lane's stage-1 calibration parked all three foreign-task rounds there (96% cached).
+  # 10M covers ~100 such calls; at the provider's cached-token price it stays near what a
+  # 1M uncached budget costs. A task narrows or widens its own envelope over this.
+  @envelope [max_prompt_tokens: 10_000_000, max_tool_calls: 120, deadline: 2_700]
   # The limits a mission takes (`AshAgent.Mission`), in the order an item carries them.
   @envelope_keys ~w(max_prompt_tokens max_output_tokens max_tool_calls deadline)
   @envelope_atoms %{

@@ -42,7 +42,28 @@ defmodule Harness.Action.Run do
   alias Harness.Intent.Record
   alias Harness.Tools.ShellGuard
 
+  # The workspace's Mix app, for every verb that composes into it (mix.* here,
+  # `diagnostics` and `rewrite` in `Harness.Tools.Kit`): a foreign task repository is one
+  # Mix project at the root, the harness's own checkout keeps its app in `harness/`. Found
+  # by the bench lane's foreign-task calibration: the `run` catalog refused every mix verb
+  # on any other repository ("not a directory here").
   @app_dir "harness"
+
+  @spec app_dir(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def app_dir(root) do
+    cond do
+      File.regular?(Path.join(root, "mix.exs")) ->
+        {:ok, "."}
+
+      File.dir?(Path.join(root, @app_dir)) ->
+        {:ok, @app_dir}
+
+      true ->
+        {:error,
+         "the mix verbs compose into the workspace's #{@app_dir}/ app — this workspace has none. " <>
+           "Declare the paths the way the workspace is laid out, or use the shell fallback."}
+    end
+  end
 
   # The kit shell's output discipline, kept identical: head/tail cap with
   # the full output as an `art:` handle, the line clip, the timeout ceiling.
@@ -133,21 +154,9 @@ defmodule Harness.Action.Run do
   end
 
   defp pin_cwd(root, :app) do
-    case Kit.resolve(root, @app_dir) do
-      {:ok, abs, rel} when is_binary(abs) ->
-        if File.dir?(abs) do
-          write_cwd(root, rel)
-        else
-          {:error,
-           {:run_contract,
-            "the mix verbs compose into the workspace's #{@app_dir}/ app, but it is not a directory here"}}
-        end
-
-      _ ->
-        {:error,
-         {:run_contract,
-          "the mix verbs compose into the workspace's #{@app_dir}/ app — this workspace has none. " <>
-            "Declare the paths the way the workspace is laid out, or use the shell fallback."}}
+    case app_dir(root) do
+      {:ok, rel} -> write_cwd(root, rel)
+      {:error, message} -> {:error, {:run_contract, message}}
     end
   end
 

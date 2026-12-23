@@ -1,54 +1,54 @@
 {
   "criteria": {
     "cq/smoke/branch-most-lost-loans": {
-      "hash": "3aa30992a18120dc94588d110f19e052a426b21d3eda31523b5f5490a1e5fc6e",
+      "hash": "9fb53f3b6fb35ea9e3d4436d685736aa64d8e6bbfe711fbe7cf8b2f4e6c3a2d0",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/first-shelf-of-item": {
-      "hash": "a592c99bea03932bff007de76f234dbd5362d96648a4a52fd8ec3664458c05f8",
+      "hash": "c9fe198d2645707932681941d1cd1816a0c5e676f561e4db231826cdf8698ce4",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/items-lent-twice-at-once": {
-      "hash": "646f089d816db32fdfda342e1a594204a450f7631aa35986a835296d23a8eb7e",
+      "hash": "06c6797dc77a56237d8a4ec2069517b694d4d1e15b29469b98e6bce2dd4ba423",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/loans-with-repeat-notices": {
-      "hash": "38d8b6dc49694a840a7cd46a320506a880c4952d6742a151c859c022058e7808",
+      "hash": "0cad2af7c01e651f7c3bd0550ae637b41b10ed504258f0d80a6fb3e96e2189ea",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/loans-without-notices": {
-      "hash": "09160e7ed2f2a473bc16b34b309a0b197256bda4db72d12cb89912d4eca05c97",
+      "hash": "ae4418d5369d968fa631ecb05e2687e16cd07fb07aa45c64cf3744daafddf4ae",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/lost-then-borrowed-next-day": {
-      "hash": "b767b53d36330c187650982fd1e21cf5323322dbaa42238b32b3f33c1d4e95a2",
+      "hash": "d2758ae54d1443929123c332ab29fec68abe27e9da2fec7acd786785fa6a4c68",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/members-with-overdue-notices": {
-      "hash": "f883c81ca3aa0f7bbe9b10b25c8892db75f1ea9204f58c1ab66ee8122f16e9b7",
+      "hash": "95c8b376eb4c76cde01ca1c624764baf17b8efa7c737050d75742c1997923ffb",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/open-notices-as-of": {
-      "hash": "c03ccada3ce9f41f0b0e3f926185f0b1f55ed9fbba2f8f307d9da48bf4b0dd5a",
+      "hash": "fbc27916d16b8049a93a1d6ba84f017f0d7eb5c25b651f520f9a0749aa3889a6",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/open-notices-if-resolved": {
-      "hash": "0557ec5d3f1b004f5db47c5d12dfd630d11fe9695cc9924a68a9fd9cd959c205",
+      "hash": "48e362742543d64e2fdce5c092dd2206fcea6f2e188d4a0fe8fee655ee0e2b45",
       "status": "active",
-      "version": 1
+      "version": 2
     },
     "cq/smoke/resolve-hours-by-kind": {
-      "hash": "cb50d1335414605bb1d0c8f10335092baa296a5ab4b24b635969b036c1fa8b63",
+      "hash": "779b166620643cd21ece0c385ca91f1597439020db0c655dcf8682131127482e",
       "status": "active",
-      "version": 1
+      "version": 2
     }
   },
   "format": 1

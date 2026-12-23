@@ -9,6 +9,8 @@ defmodule CqGrader do
 
   **What it cannot measure is `unknown`, never `in`:**
 
+    * a template that does not validate against `cq.schema.json` (an old form included),
+      checked here rather than trusted to the caller;
     * no run, a run that does not read as an `AshAcceptance.AgentRun`, a run that did
       not complete, or a completed run with no answer;
     * no key, a key whose bytes moved since the draw pinned them, a malformed key, or a
@@ -19,16 +21,27 @@ defmodule CqGrader do
       `slot_value_exists`), or a key that does not say;
     * evidence that was not measured (`CqGrader.Evidence`).
 
+  One run that did not complete is graded all the same: a `failed` run whose answer is
+  not a gap, is not empty and cites nothing, when its own `evidence` check says so
+  (`"uncited": true`, the fixture's asker). Every CQ with an answer needs evidence, so
+  that answer is compared with the key and its evidence is `out`: a missing citation
+  fails on `min_evidence`, never drops out of the tally as an unmeasured draw.
+
   Otherwise the answer is compared with the key (`CqGrader.Compare`) and its citations
   are scored (`CqGrader.Evidence`). The draw is `in` only when both are `in`, and `out`
   when either is `out`.
 
-  The evidence thresholds default to 1.0 for recall and for precision. They are a
-  parameter (`:min_recall`, `:min_precision`) until they are calibrated.
+  Citations are addresses (`CqGrader.Address`), and each must resolve in the slice the
+  key was computed over: `:slice` is that slice's record addresses, which the key pins
+  by digest (`CqGrader.Slice`). Without it, evidence that is cited is `unknown`.
+
+  A template's `min_evidence.over_cite` caps over-citing. Without one there is no cap,
+  and the evidence thresholds apply: they default to 1.0 for recall and for precision,
+  and are a parameter (`:min_recall`, `:min_precision`) until they are calibrated.
   """
 
   alias AshAcceptance.AgentRun
-  alias CqGrader.{Compare, Evidence, Isolation, Key}
+  alias CqGrader.{Compare, CqLib, Evidence, Isolation, Key}
 
   @typedoc "One graded draw, as JSON-ready data."
   @type row :: %{required(String.t()) => term()}
@@ -36,7 +49,8 @@ defmodule CqGrader do
   @doc """
   Grades `run` (an `AgentRun` or its decoded JSON, or `nil`) against `key` (`{bytes,
   sha256}`: the key file's bytes and the hash the run record pinned, or `nil`) under
-  `template` (a `cq.schema.json` record).
+  `template` (a `cq.schema.json` record). Options: `:slice` (the slice's record
+  addresses), `:min_recall` and `:min_precision`.
 
   Returns `{:ok, row}`, where `row` holds `cq`, `verdict`, `reasons` and each layer
   (`presuppositions`, `answer`, `evidence`), or `{:error, {:isolation, modules}}`.
@@ -56,12 +70,15 @@ defmodule CqGrader do
       precision: Keyword.get(opts, :min_precision, 1.0)
     }
 
+    slice = Keyword.get(opts, :slice)
+
     base = %{"cq" => template["id"], "presuppositions" => nil, "answer" => nil, "evidence" => nil}
 
-    with {:ok, key} <- key(key, template),
+    with :ok <- template(template),
+         {:ok, key} <- key(key, template),
          :ok <- presuppositions(template, key),
-         {:ok, run, answer} <- run(run) do
-      graded(base, template, key, run, answer, thresholds)
+         {:ok, run, answer, ended} <- run(run, key) do
+      graded(base, template, key, {run, answer, ended}, thresholds, slice)
     else
       {:unknown, layer, reasons} ->
         base
@@ -70,9 +87,23 @@ defmodule CqGrader do
     end
   end
 
-  defp graded(base, template, key, run, answer, thresholds) do
+  defp graded(base, template, key, {run, answer, ended}, thresholds, slice) do
     {answer_verdict, answer_detail} = Compare.verdict(template, answer, key)
-    {evidence_verdict, evidence_detail} = Evidence.score(answer, run, key, thresholds)
+
+    {evidence_verdict, evidence_detail} =
+      case ended do
+        :completed ->
+          Evidence.score(answer, run, key, template, slice, thresholds)
+
+        :uncited ->
+          {:out,
+           %{
+             "basis" => key["evidence"]["basis"],
+             "cited" => 0,
+             "why" =>
+               "the run failed because its answer cites nothing, and every answer to this CQ cites its evidence"
+           }}
+      end
 
     verdict =
       cond do
@@ -96,6 +127,13 @@ defmodule CqGrader do
       "answer" => %{"verdict" => Atom.to_string(answer_verdict), "detail" => answer_detail},
       "evidence" => Map.put(evidence_detail, "verdict", Atom.to_string(evidence_verdict))
     })
+  end
+
+  defp template(template) do
+    case CqLib.template_problems(template) do
+      [] -> :ok
+      problems -> {:unknown, "template", Enum.map(problems, &"the template: #{&1}")}
+    end
   end
 
   defp key(nil, _template), do: {:unknown, "key", ["no key"]}
@@ -153,28 +191,52 @@ defmodule CqGrader do
   defp size(%{"rows" => rows}), do: length(rows)
   defp size(_other), do: nil
 
-  defp run(nil), do: {:unknown, "answer", ["no run"]}
+  defp run(nil, _key), do: {:unknown, "answer", ["no run"]}
 
-  defp run(%AgentRun{} = run), do: completed(run)
+  defp run(%AgentRun{} = run, key), do: completed(run, key)
 
-  defp run(%{} = json) do
+  defp run(%{} = json, key) do
     case AgentRun.new(json) do
       {:ok, run} ->
-        completed(run)
+        completed(run, key)
 
       {:error, problems} ->
         {:unknown, "answer", ["the run does not read: #{Enum.join(problems, "; ")}"]}
     end
   end
 
-  defp run(_other), do: {:unknown, "answer", ["the run is not a run record"]}
+  defp run(_other, _key), do: {:unknown, "answer", ["the run is not a run record"]}
 
-  defp completed(%AgentRun{status: "completed", answer: %{} = answer} = run),
-    do: {:ok, run, answer}
+  defp completed(%AgentRun{status: "completed", answer: %{} = answer} = run, _key),
+    do: {:ok, run, answer, :completed}
 
-  defp completed(%AgentRun{status: "completed"}),
+  defp completed(%AgentRun{status: "completed"}, _key),
     do: {:unknown, "answer", ["the run completed with no {answer, refs, gap} object"]}
 
-  defp completed(%AgentRun{status: status}),
+  defp completed(%AgentRun{status: "failed", answer: %{} = answer} = run, key) do
+    if uncited?(answer, key) and says_uncited?(run),
+      do: {:ok, run, answer, :uncited},
+      else: {:unknown, "answer", ["the run did not complete (failed)"]}
+  end
+
+  defp completed(%AgentRun{status: status}, _key),
     do: {:unknown, "answer", ["the run did not complete (#{status})"]}
+
+  # An answer that is not a gap, is not empty, and cites nothing, to a CQ whose evidence
+  # is cited: what the grader checks itself, beside what the run's check says.
+  defp uncited?(answer, key) do
+    key["evidence"]["basis"] != "none" and is_nil(answer["gap"]) and
+      not empty?(answer["answer"]) and answer["refs"] in [nil, []]
+  end
+
+  # The fixture's asker records why the run failed as its probe check `evidence`, whose
+  # output says `uncited` when the last answer cited nothing.
+  defp says_uncited?(run) do
+    with %{} = check <- Enum.find(run.checks || [], &(&1["id"] == "evidence")),
+         {:ok, %{"uncited" => true}} <- Jason.decode(check["output"] || "") do
+      true
+    else
+      _ -> false
+    end
+  end
 end

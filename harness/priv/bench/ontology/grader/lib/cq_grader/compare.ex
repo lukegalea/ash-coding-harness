@@ -14,13 +14,18 @@ defmodule CqGrader.Compare do
   | `gap` | no answer, and the gap kind the key names |
 
   `identifier` normalises strings (`exact`, `trim`, `case_fold`), and integers are read
-  as their decimal string where an identifier is expected. `decimal_scale` rounds every
+  as their decimal string where an identifier is expected. A member that is a record (a
+  `set` or `ranked` answer over records lists addresses) is compared as the record its
+  address names (`CqGrader.Address.record/1`), whatever `identifier` says: an address
+  is never trimmed or case-folded. `decimal_scale` rounds every
   number before it is compared. A tolerance holds when every bound it gives (`abs`,
   `rel` of the key's value) holds.
 
   A non-gap key answered with a gap, or an answer of the wrong shape, is `out`: the
   asker answered, and the answer is wrong.
   """
+
+  alias CqGrader.Address
 
   @doc """
   `{:in | :out, detail}` for `answer` (the asker's `%{"answer", "refs", "gap"}`) against
@@ -181,15 +186,24 @@ defmodule CqGrader.Compare do
 
   defp ident(v, o) when is_integer(v), do: ident(Integer.to_string(v), o)
 
-  defp ident(v, o) when is_binary(v) do
+  defp ident("https://" <> _ = v, o) do
+    case Address.record(v) do
+      {:ok, record} -> {:record, record}
+      {:error, _} -> plain(v, o)
+    end
+  end
+
+  defp ident(v, o) when is_binary(v), do: plain(v, o)
+
+  defp ident(v, _o), do: {:not_an_identifier, v}
+
+  defp plain(v, o) do
     case o.identifier do
       "exact" -> v
       "trim" -> String.trim(v)
       "case_fold" -> v |> String.trim() |> String.downcase()
     end
   end
-
-  defp ident(v, _o), do: {:not_an_identifier, v}
 
   defp scalar?(v), do: is_binary(v) or is_integer(v)
   defp rank_item?([_ | _] = group), do: Enum.all?(group, &scalar?/1)

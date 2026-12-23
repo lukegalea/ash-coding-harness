@@ -17,10 +17,18 @@ defmodule Fixture.Ask do
        version. The task takes each step itself (`AshAgent.Run.Stepper.step/3`) until the
        run is completed, failed, cancelled or waiting; a run that waits is not answered.
     4. **Evidence.** Each read the run made that succeeded is run again as the asker
-       (`Fixture.Ask.Evidence`), and the source keys of the rows it returned are the
-       run's `refs`: a row read gives the page the model was shown, a count or an
-       aggregate the rows it was computed over.
-    5. **Record.** One `AshAcceptance.AgentRun` per question (`record/4`).
+       (`Fixture.Ask.Evidence`), and the addresses of the landed rows behind what it
+       returned are the run's `refs`: a row read gives the page the model was shown, a
+       count or an aggregate the rows it was computed over.
+    5. **Record.** One `AshAcceptance.AgentRun` per question (`record/3`). Evidence is
+       address text (`Fixture.Ask.Address`): the record's `refs`, the answer's own `refs`,
+       and any source key the answer's value names (a set of records lists them).
+
+  **An answer cites.** The answer type (`Fixture.Ask.Answer`) refuses an answer that is
+  not a gap or empty and cites nothing, so the model gets a repair turn that says what to
+  cite. A model that still does not cite leaves a run that failed with
+  `output_uncastable`; its last answer is then recorded as it was given, with no gap, and
+  a failing `evidence` check (`uncited`), never passed on and never turned into a gap.
 
   An answer is not passed on when nothing the run read could back it: no read at all, or
   only reads that returned no row for an answer that is not empty, or a gap the run
@@ -32,7 +40,7 @@ defmodule Fixture.Ask do
   """
 
   alias AshAgent.Run.{Journal, Stepper, Toolset}
-  alias Fixture.Ask.{Evidence, Overlay}
+  alias Fixture.Ask.{Address, Answer, Evidence, Overlay}
   alias Fixture.Execution.{AgentVersion, Invocation, Run, Runtime}
 
   require Ash.Query
@@ -43,7 +51,10 @@ defmodule Fixture.Ask do
     "max_steps" => 8,
     "max_tool_calls" => 16,
     "deadline" => 600,
-    "token_budget" => 60_000,
+    # A set answer over about a hundred open loans needs several 50-row pages, each re-sent
+    # with the history on every step: the 60,000 the first live check allowed ran out
+    # mid-answer. The bound the task prints is still every budgeted token at the output price.
+    "token_budget" => 150_000,
     "max_repairs" => 2
   }
   # Steps the task drives for one run at most. The version's limits end a run long
@@ -107,12 +118,17 @@ defmodule Fixture.Ask do
   (`%{organization_id, business_unit_id}`): the overlay, the published version, the asker
   with its grant, its toolset and its tool context.
 
-  `{:error, findings}` when the lint fails (`Fixture.Asker.lint/4`), or the overlay
-  names a module this VM has not loaded.
+  `{:error, findings}` when the lint fails (`Fixture.Asker.lint/4`), the overlay names a
+  module this VM has not loaded, or the slice id makes no address base.
+
+  `opts`: `:slice`, the id of the data slice the tenant holds, which every address the
+  records cite is under (default `Fixture.Ask.Address.seed_slice(1)`, the sample data of
+  seed 1).
   """
-  @spec prepare(map(), map()) :: {:ok, map()} | {:error, term()}
-  def prepare(%{organization_id: tenant} = place, document \\ Overlay.regenerate()) do
-    with {:ok, types} <- Overlay.question_types(document) do
+  @spec prepare(map(), map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def prepare(%{organization_id: tenant} = place, document \\ Overlay.regenerate(), opts \\ []) do
+    with {:ok, types} <- Overlay.question_types(document),
+         {:ok, base} <- Address.base(Keyword.get(opts, :slice, Address.seed_slice(1))) do
       Fixture.Grants.provision_asker(tenant)
       asker = Fixture.Grants.asker(place)
       version = ensure_version!(document)
@@ -127,7 +143,8 @@ defmodule Fixture.Ask do
              asker: asker,
              tenant: tenant,
              toolset: toolset,
-             context: Fixture.Asker.context(asker, tenant)
+             context: Fixture.Asker.context(asker, tenant),
+             base: base
            }}
 
         {:error, findings} ->
@@ -202,16 +219,20 @@ defmodule Fixture.Ask do
 
   @doc """
   The `AshAcceptance.AgentRun` of a finished `run`: its answer, every tool call the model
-  made, the source keys its successful reads returned (run again: `Fixture.Ask.Evidence`),
+  made, the addresses its successful reads returned (run again: `Fixture.Ask.Evidence`),
   and two probe checks, `read_backed` and `evidence`. The record's `refs` are what an
-  answer may cite, not what it cites: the citations are the answer's own `refs`.
+  answer may cite, not what it cites: the citations are the answer's own `refs`. Every
+  source key the answer names, in `refs` or in its value, is written as its address under
+  the setup's base.
   """
   @spec record(Ash.Resource.record(), map(), pos_integer()) :: AshAcceptance.AgentRun.t()
   def record(run, setup, cap \\ Evidence.cap()) do
-    calls = calls(run, setup)
-    evidence = Evidence.collect(calls, setup.toolset, setup.context, cap)
-    said = said(run)
+    {messages, _seqs} = journal = journal(run, setup)
+    calls = calls(journal, setup)
+    evidence = Evidence.collect(calls, setup.toolset, setup.context, setup.base, cap)
+    said = said(run, messages)
     {answer, grounded} = grounded(said, evidence, calls)
+    answer = Address.rewrite(answer, setup.base)
 
     AshAcceptance.AgentRun.new!(%{
       "id" => run.id,
@@ -229,8 +250,31 @@ defmodule Fixture.Ask do
     })
   end
 
-  defp said(%{status: :completed, output: %{"value" => value}}) when is_map(value), do: value
-  defp said(_run), do: nil
+  defp said(%{status: :completed, output: %{"value" => value}}, _messages) when is_map(value),
+    do: value
+
+  # A run whose last answer did not cast: when that answer is well formed but for citing,
+  # it is what the run said, and the evidence check fails it. Anything else is no answer.
+  defp said(%{status: :failed, error_code: "output_uncastable"}, messages) do
+    with %{} = message <- messages |> Enum.filter(&(&1.role == :assistant)) |> List.last(),
+         {:ok, value} <- message |> text() |> unfence() |> Jason.decode(),
+         {:ok, answer} <- Answer.check(value, cites?: false) do
+      answer
+    else
+      _ -> nil
+    end
+  end
+
+  defp said(_run, _messages), do: nil
+
+  defp text(message), do: message.content |> Enum.map_join(&(&1.text || "")) |> String.trim()
+
+  defp unfence(text) do
+    case Regex.run(~r/\A```[a-zA-Z]*\s*\n(.*)\n```\z/s, text) do
+      [_, inner] -> String.trim(inner)
+      nil -> text
+    end
+  end
 
   # `read_backed` is a precondition, not a verdict: it says the answer could rest on what
   # the run read, never that it is right. Correctness is the grader's, against the key.
@@ -272,34 +316,45 @@ defmodule Fixture.Ask do
   # backed by having tried, a failed or empty read included.
   defp offered_calls(calls), do: Enum.count(calls, &(&1["target"] != nil))
 
-  defp empty?(value), do: value in [0, [], "", %{}]
+  defp empty?(value), do: Answer.empty?(value)
 
+  # `uncited`: an answer with a value, not empty, that cites nothing. Every competency
+  # question with an answer needs evidence, so it fails here whatever else held.
   defp evidence_check(answer, evidence) do
     cited = (answer && answer["refs"]) || []
     unconfirmed = Enum.uniq(cited) -- evidence.keys
+    uncited = uncited?(answer, cited)
 
     exit =
-      if unconfirmed == [] and evidence.errors == [] and not evidence.capped, do: 0, else: 1
+      if unconfirmed == [] and not uncited and evidence.errors == [] and not evidence.capped,
+        do: 0,
+        else: 1
 
     check("evidence", exit, %{
       "reads" => evidence.reads,
       "rows" => evidence.rows,
       "capped" => evidence.capped,
       "cited" => length(cited),
+      "uncited" => uncited,
       "unconfirmed" => unconfirmed,
       "errors" => evidence.errors,
       "refs_sha256" => Evidence.digest(evidence.keys)
     })
   end
 
+  defp uncited?(%{"answer" => value}, []) when not is_nil(value), do: not empty?(value)
+  defp uncited?(_answer, _cited), do: false
+
   defp check(id, exit, output),
     do: %{"id" => id, "kind" => "probe", "exit" => exit, "output" => Jason.encode!(output)}
 
-  defp calls(run, setup) do
+  defp journal(run, setup) do
     {:ok, steps} = Journal.steps(run, machinery(setup.tenant))
     {:ok, messages} = Journal.messages(run.input, steps)
-    seqs = Journal.call_seqs(steps)
+    {messages, Journal.call_seqs(steps)}
+  end
 
+  defp calls({messages, seqs}, setup) do
     results =
       for %{role: :tool, tool_call_id: id} = message <- messages,
           into: %{},

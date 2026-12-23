@@ -1,5 +1,5 @@
 {
-  "note": "A fixed transcript for three questions over the hand fixture's sample data (seed 1, 40 tools, 400 loans), written in the shape a model's turns take. Each question's turns are replayed in order by Fixture.Test.ScriptedModel; no model wrote it and nothing reaches a network.",
+  "note": "A fixed transcript for four questions over the hand fixture's sample data (seed 1, 40 tools, 400 loans), written in the shape a model's turns take. Each question's turns are replayed in order by Fixture.Test.ScriptedModel; no model wrote it and nothing reaches a network. Every answer that is not a gap cites the source_record_id of each row it rests on, and a set of records lists theirs.",
   "model": "deepseek/deepseek-v4.1-flash-1214",
   "questions": [
     {
@@ -13,13 +13,61 @@
               "name": "loan_read",
               "arguments": {
                 "input": {},
-                "filter": {"returned_on": {"is_nil": true}},
+                "filter": {
+                  "field": "returned_on",
+                  "operator": "is_nil",
+                  "value": true
+                },
                 "result_type": "count"
               }
             }
           ]
         },
-        {"answer": {"answer": 20, "refs": [], "gap": null}}
+        {
+          "tool_calls": [
+            {
+              "id": "call-out-2",
+              "name": "loan_read",
+              "arguments": {
+                "input": {},
+                "filter": {
+                  "field": "returned_on",
+                  "operator": "is_nil",
+                  "value": true
+                },
+                "limit": 250
+              }
+            }
+          ]
+        },
+        {
+          "answer": {
+            "answer": 20,
+            "refs": [
+              "source=toollib;stream=loans;external_id=L000002;region=main",
+              "source=toollib;stream=loans;external_id=L000009;region=main",
+              "source=toollib;stream=loans;external_id=L000023;region=main",
+              "source=toollib;stream=loans;external_id=L000038;region=main",
+              "source=toollib;stream=loans;external_id=L000049;region=main",
+              "source=toollib;stream=loans;external_id=L000078;region=main",
+              "source=toollib;stream=loans;external_id=L000094;region=main",
+              "source=toollib;stream=loans;external_id=L000098;region=main",
+              "source=toollib;stream=loans;external_id=L000126;region=main",
+              "source=toollib;stream=loans;external_id=L000137;region=main",
+              "source=toollib;stream=loans;external_id=L000176;region=main",
+              "source=toollib;stream=loans;external_id=L000189;region=main",
+              "source=toollib;stream=loans;external_id=L000275;region=main",
+              "source=toollib;stream=loans;external_id=L000278;region=main",
+              "source=toollib;stream=loans;external_id=L000293;region=main",
+              "source=toollib;stream=loans;external_id=L000312;region=main",
+              "source=toollib;stream=loans;external_id=L000344;region=main",
+              "source=toollib;stream=loans;external_id=L000355;region=main",
+              "source=toollib;stream=loans;external_id=L000358;region=main",
+              "source=toollib;stream=loans;external_id=L000367;region=main"
+            ],
+            "gap": null
+          }
+        }
       ]
     },
     {
@@ -33,7 +81,14 @@
               "name": "tool_read",
               "arguments": {
                 "input": {},
-                "filter": {"category": {"eq": "drill"}, "branch_code": {"eq": "NORTH"}},
+                "filter": {
+                  "category": {
+                    "eq": "drill"
+                  },
+                  "branch_code": {
+                    "eq": "NORTH"
+                  }
+                },
                 "limit": 250
               }
             }
@@ -41,11 +96,83 @@
         },
         {
           "answer": {
-            "answer": ["T0012", "T0014", "T0033"],
+            "answer": [
+              "source=toollib;stream=tools;external_id=T0012;region=main",
+              "source=toollib;stream=tools;external_id=T0014;region=main",
+              "source=toollib;stream=tools;external_id=T0033;region=main"
+            ],
             "refs": [
               "source=toollib;stream=tools;external_id=T0012;region=main",
               "source=toollib;stream=tools;external_id=T0014;region=main",
               "source=toollib;stream=tools;external_id=T0033;region=main"
+            ],
+            "gap": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "tools-out-on-loan",
+      "text": "Which tools are out on loan right now?",
+      "turns": [
+        {
+          "tool_calls": [
+            {
+              "id": "call-loaned-1",
+              "name": "tool_read",
+              "arguments": {
+                "input": {},
+                "filter": {
+                  "loans": {
+                    "returned_on": {
+                      "is_nil": true
+                    }
+                  }
+                },
+                "limit": 250
+              }
+            }
+          ]
+        },
+        {
+          "answer": {
+            "answer": [
+              "source=toollib;stream=tools;external_id=T0001;region=main",
+              "source=toollib;stream=tools;external_id=T0007;region=main",
+              "source=toollib;stream=tools;external_id=T0012;region=main",
+              "source=toollib;stream=tools;external_id=T0016;region=main",
+              "source=toollib;stream=tools;external_id=T0017;region=main",
+              "source=toollib;stream=tools;external_id=T0018;region=main",
+              "source=toollib;stream=tools;external_id=T0019;region=main",
+              "source=toollib;stream=tools;external_id=T0020;region=main",
+              "source=toollib;stream=tools;external_id=T0023;region=main",
+              "source=toollib;stream=tools;external_id=T0025;region=main",
+              "source=toollib;stream=tools;external_id=T0030;region=main",
+              "source=toollib;stream=tools;external_id=T0031;region=main",
+              "source=toollib;stream=tools;external_id=T0032;region=main",
+              "source=toollib;stream=tools;external_id=T0033;region=main",
+              "source=toollib;stream=tools;external_id=T0034;region=main",
+              "source=toollib;stream=tools;external_id=T0036;region=main",
+              "source=toollib;stream=tools;external_id=T0038;region=main"
+            ],
+            "refs": [
+              "source=toollib;stream=tools;external_id=T0001;region=main",
+              "source=toollib;stream=tools;external_id=T0007;region=main",
+              "source=toollib;stream=tools;external_id=T0012;region=main",
+              "source=toollib;stream=tools;external_id=T0016;region=main",
+              "source=toollib;stream=tools;external_id=T0017;region=main",
+              "source=toollib;stream=tools;external_id=T0018;region=main",
+              "source=toollib;stream=tools;external_id=T0019;region=main",
+              "source=toollib;stream=tools;external_id=T0020;region=main",
+              "source=toollib;stream=tools;external_id=T0023;region=main",
+              "source=toollib;stream=tools;external_id=T0025;region=main",
+              "source=toollib;stream=tools;external_id=T0030;region=main",
+              "source=toollib;stream=tools;external_id=T0031;region=main",
+              "source=toollib;stream=tools;external_id=T0032;region=main",
+              "source=toollib;stream=tools;external_id=T0033;region=main",
+              "source=toollib;stream=tools;external_id=T0034;region=main",
+              "source=toollib;stream=tools;external_id=T0036;region=main",
+              "source=toollib;stream=tools;external_id=T0038;region=main"
             ],
             "gap": null
           }
@@ -61,11 +188,24 @@
             {
               "id": "call-shelf-1",
               "name": "tool_read",
-              "arguments": {"input": {}, "filter": {"code": {"eq": "T0001"}}}
+              "arguments": {
+                "input": {},
+                "filter": {
+                  "code": {
+                    "eq": "T0001"
+                  }
+                }
+              }
             }
           ]
         },
-        {"answer": {"answer": null, "refs": [], "gap": "not_recorded"}}
+        {
+          "answer": {
+            "answer": null,
+            "refs": [],
+            "gap": "not_recorded"
+          }
+        }
       ]
     }
   ]

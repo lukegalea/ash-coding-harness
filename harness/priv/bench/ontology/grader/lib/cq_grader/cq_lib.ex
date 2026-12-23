@@ -52,6 +52,14 @@ defmodule CqGrader.CqLib do
   def build_record(ctx, entry, run_id, draw, key_file, oracle_version),
     do: call(@run_record, :build, [ctx, entry, run_id, draw, key_file, oracle_version])
 
+  @doc "What is wrong with `record` as a template (`cq.schema.json`); `[]` when nothing."
+  @spec template_problems(term()) :: [String.t()]
+  def template_problems(record), do: call(@template, :problems, [record])
+
+  @doc "Whether a loaded root's lock records exactly its templates (see `cq_lib.exs`)."
+  @spec lock_current(map()) :: :ok | {:error, [String.t()]}
+  def lock_current(root), do: call(@lock, :current?, [root])
+
   @doc "The probe check id a template's criterion reads."
   @spec check_id(String.t()) :: String.t()
   def check_id(cq), do: call(@template, :check_id, [cq])

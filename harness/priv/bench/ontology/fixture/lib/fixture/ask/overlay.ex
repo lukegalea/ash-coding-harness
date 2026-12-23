@@ -83,19 +83,35 @@ defmodule Fixture.Ask.Overlay do
     any row exists, or one aggregate (min, max, sum, avg or count) of one field. A page holds
     at most 250 rows; when a result says there is more, read the next page.
 
+    Filter in the read, not after it: ask for the rows the question is about, never every
+    row to sift yourself. A condition on a field of the type is
+    {"field": "<field>", "operator": "<operator>", "value": <value>}; a field with no value
+    is {"field": "<field>", "operator": "is_nil", "value": true}. A condition on a related
+    type nests under the relationship's name: {"<relationship>": {"<field>": {"<operator>": <value>}}}.
+    Over a relationship that holds many rows it matches a row when any related row matches,
+    so one read of a type, filtered across a relationship, answers "which of these have a
+    related row that ...". Rows are long: when you need only how many, ask for a count.
+
     Every row has `origins`: the landed source rows it was projected from. Each origin's
-    `source_record_id` is that source row's key.
+    `source_record_id` is that source row's key, a string like
+    "source=...;stream=...;external_id=...;region=...". A row's `id` is not a key: never
+    cite it or answer with it.
 
     Rules:
     1. Read before you answer. An answer rests only on what your tools returned in this
        conversation, never on what you expect the data to hold.
-    2. Cite in `refs` the `source_record_id` of every row your answer rests on. An answer
-       read from a count or an aggregate cites `[]`.
-    3. When the tools cannot answer, because no type or field holds what is asked, do not
+    2. Cite every row your answer rests on: put the `source_record_id` of each of its
+       origins in `refs`, copied exactly as the row shows it. An answer that is not a gap
+       must cite, unless it is empty (0, an empty list). A count or an aggregate shows no
+       rows, so there is nothing in it to cite: read the same filter as rows (page if there
+       is more) and cite those rows.
+    3. When the answer is a set of records, its value is the list of their
+       `source_record_id`s, one per record, and `refs` cites the same rows.
+    4. When the tools cannot answer, because no type or field holds what is asked, do not
        guess: answer with a gap naming why. `not_recorded`: the data does not record it.
        `unreadable`: you may not read it. `failed`: your reads failed.
-    4. Reply with one JSON object and nothing else, with exactly the keys "answer", "refs"
-       and "gap". An answer: {"answer": <value>, "refs": [<source_record_id>, ...], "gap": null}.
+    5. Reply with one JSON object and nothing else, with exactly the keys "answer", "refs"
+       and "gap". An answer: {"answer": <value>, "refs": ["<source_record_id>", ...], "gap": null}.
        A gap: {"answer": null, "refs": [], "gap": "<kind>"}. A value is a number, a string,
        a list of strings, or a list of objects for a table.
     """

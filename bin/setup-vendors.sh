@@ -17,6 +17,18 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT/vendor"
 
+# The pin record (vendor/PINS.md) is the single source of truth: the script reads
+# each repo's pinned SHA from its table row, so a pin moves in one place. The row
+# is "| `repo` | `sha` | ... |", the sha is the fourth backtick-delimited field.
+pin() {
+  local repo="$1" row
+  row="$(grep -m1 "^| \`${repo}\` |" "$ROOT/vendor/PINS.md")" || {
+    echo "no pin row for $repo in vendor/PINS.md" >&2
+    return 1
+  }
+  printf '%s' "$(printf '%s' "$row" | cut -d '`' -f4)"
+}
+
 add() {
   local repo="$1" url="$2" sha="$3"
   if [ -d "$repo/.git" ]; then
@@ -39,9 +51,9 @@ add() {
   echo "vendor/$repo @ $sha"
 }
 
-add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "bd1631c2fd920ad36c4f03602da616dd92fae132"
-add ash_agent_tools "https://github.com/lukegalea/ash_agent_tools.git" "dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b"
-add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "a8db513d03b04f6354549fd391bea6725d7063e9"
-add ash_acceptance  "https://github.com/lukegalea/ash_acceptance.git"  "abc4cf22015c5e3f3cdf62f737ece02ee53d4b41"
+add ash_agent       "https://github.com/lukegalea/ash_agent.git"       "$(pin ash_agent)"
+add ash_agent_tools "https://github.com/lukegalea/ash_agent_tools.git" "$(pin ash_agent_tools)"
+add ash_judgments   "https://github.com/lukegalea/ash_judgments.git"   "$(pin ash_judgments)"
+add ash_acceptance  "https://github.com/lukegalea/ash_acceptance.git"  "$(pin ash_acceptance)"
 
 echo "vendors ready: $(ls -d */ | tr '\n' ' ')"

@@ -9,6 +9,14 @@ config :fixture,
   # The domains whose types a question may be about: everything but the grant model.
   question_domains: [Fixture.Landing, Fixture.Library]
 
+# How the asker's records cite a landed row: an `AshProvenance.Address` under
+# https://<authority>/<slice_id>, its type the one named here for the row's stream and its
+# id the row's own key (`Fixture.Ask.Address`). Streams are the source's words, not types
+# of the model.
+config :fixture, :address,
+  authority: "toollib.example",
+  types: %{"tools" => "tool", "loans" => "loan"}
+
 # Codepoints is how SQL counts length, so validation agrees with the data layer.
 config :ash, default_string_length_count: :codepoints
 

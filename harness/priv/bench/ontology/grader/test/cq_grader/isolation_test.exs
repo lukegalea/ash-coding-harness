@@ -29,18 +29,18 @@ defmodule CqGrader.IsolationTest do
         "cq" => template["id"],
         "answer_type" => "count",
         "answer" => 1,
-        "evidence" => %{"basis" => "rows", "keys" => [sk("members", "M1")]},
+        "evidence" => %{"basis" => "rows", "addresses" => [addr("member", "M1")]},
         "population" => 10
       })
 
     {template, key,
-     run(%{"answer" => 1, "refs" => [sk("members", "M1")], "gap" => nil}, [sk("members", "M1")])}
+     run(%{"answer" => 1, "refs" => [addr("member", "M1")], "gap" => nil}, [addr("member", "M1")])}
   end
 
   test "the grader's own VM, with the CQ set library loaded, is clean" do
     assert Isolation.check() == :ok
     {template, key, run} = gradable()
-    assert {:ok, %{"verdict" => "in"}} = CqGrader.grade(template, key, run)
+    assert {:ok, %{"verdict" => "in"}} = CqGrader.grade(template, key, run, slice: slice())
   end
 
   # Compiling a string also leaves Elixir's evaluation module for it (`nofile`), which is
