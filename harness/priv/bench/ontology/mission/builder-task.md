@@ -32,9 +32,25 @@ with the contract's exit codes (0 answer or typed gap, 2 usage or invalid params
 print there.
 
 **The asker.** The shared ontology-asker package is the graded arm (roundtable
-D7 A). Its name, version and wiring recipe are recorded in the owner's K1 record;
-this template's recipe section is filled from there before a fire. Until then this
-task does not fire.
+D7 A). Wire it exactly as follows (phase 2, ash_asker @ `281db97`;
+worked example: the fixture's `Fixture.AskerHost`):
+
+1. Dependency: `{:ash_asker, github: "lukegalea/ash_asker", ref: "281db9749bc50a3fda39629388a6aee9a023f792"}`.
+2. A module implementing `AshAsker.Host` (callbacks: `otp_app`, `ontology_source`,
+   `landing_kind`, `place`, `provision_asker`, `asker`, `actor_for`, `principal_of`).
+3. Config: `config :ash_asker, host: ..., repo: ...`; `config :ash_asker, :address`
+   (authority, types, parts and ids when the source's keys are not the landing key;
+   id forms per the port contract); `config :ash_asker, :runtime`;
+   `config :ash, default_string_length_count: :codepoints`.
+4. Add `AshAsker.Execution` to `ash_domains`, run `mix ash.codegen`, migrate.
+5. Every resource the asker should read carries `AshAgent.Effects` with a
+   declaration on its primary read. A read with none is dropped from the toolset,
+   and `AshAsker.Toolset.lint/4` reports it as `no_effects_declaration` — so a
+   candidate that forgets it fails loudly in setup, not silently with a thin
+   toolset. Which reads the asker may be offered is your domain decision; the
+   package supplies no default.
+6. The ask line: `mix ash_asker.port.ask` (the same arguments and exit codes as
+   the contract's `ask`; `bin/p2p ask` calls it).
 
 **What you ship: one file at the repository root, named exactly `ask-config.json`**
 (roundtable D2 A). It holds both halves: the wording table per cq-id (`{slot}` holes
