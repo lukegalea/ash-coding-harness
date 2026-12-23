@@ -37,6 +37,7 @@ defmodule Harness.Drive.CLI do
     continue <run> --note <text>
     cancel <run>
     release <run>
+    land <run> [--task-file <path>]
   """
 
   @doc "Run `argv`; `opts` may carry `:task_text` (a `submit`'s task file, read by the caller)."
@@ -98,7 +99,19 @@ defmodule Harness.Drive.CLI do
     with {:ok, flags} <- flags_or_usage(rest), do: Drive.continue(run, note: flags["note"])
   end
 
+  defp dispatch(["land", run | rest], opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, text} <- task_text(flags["task-file"], opts) do
+      Drive.land(run, task: text)
+    end
+  end
+
   defp dispatch(_other, _opts), do: :usage
+
+  # A land's task text: from the caller-read file (--task-file), or what the caller passed in
+  # opts like a submit's task_text.
+  defp task_text(path, _opts) when is_binary(path), do: {:ok, File.read!(path)}
+  defp task_text(_path, opts), do: {:ok, opts[:task_text]}
 
   defp submit(text, flags) do
     opts =
