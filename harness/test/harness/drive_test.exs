@@ -775,7 +775,13 @@ defmodule Harness.DriveTest do
       assert workspace.base == base
       staged = Path.join(workspace.path, "data/dev")
       assert File.read!(Path.join(staged, "items.csv")) == "id,qty\n1,2\n"
-      assert {:error, _} = File.write(Path.join(staged, "items.csv"), "x")
+      # Root ignores file modes, so the write probe only holds for a non-root worker.
+      uid = System.cmd("id", ["-u"]) |> elem(0) |> String.trim()
+
+      if uid != "0" do
+        assert {:error, _} = File.write(Path.join(staged, "items.csv"), "x")
+      end
+
       assert File.exists?(Path.join(workspace.path, "_build/landed"))
 
       mission = Ash.get!(Harness.Execution.Mission, mid, actor: @owner)

@@ -207,5 +207,16 @@ defmodule Harness.Loop.DeadEndTest do
       assert {:ok, prepared} = prepare(:steer, for(i <- 1..4, do: test_call(i)))
       assert Enum.any?(prepared, &steering?(&1, "same failing result"))
     end
+
+    test "a package guard kill parks under :stop and keeps its fail elsewhere" do
+      # Five identical failing calls: the package's loop_repeat stop line (the dead-end
+      # reading's own stop is 6, so this kill comes from the package guard, not here).
+      same = for _ <- 1..5, do: {"run", %{"cmd" => "make"}, empty_failure()}
+
+      assert {:park, :needs_person, "loop_repeat: " <> reason} = prepare(:stop, same)
+      assert reason =~ "5 times"
+
+      assert {:fail, :permanent, "loop_repeat", _reason} = prepare(:observe, same)
+    end
   end
 end
