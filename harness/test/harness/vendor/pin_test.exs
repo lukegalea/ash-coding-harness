@@ -128,7 +128,19 @@ defmodule Harness.Vendor.PinTest do
     test "execute requires the issue and the note",
          %{root: root, upstream: upstream, feature_sha: feature_sha} do
       git!(upstream, ["checkout", "-q", "main"])
-      git!(upstream, ["merge", "-q", "--no-ff", "-m", "merge feature", "feature"])
+
+      git!(upstream, [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge feature",
+        "feature"
+      ])
 
       assert {:error, reason} =
                Pin.move("ash_agent", feature_sha,
@@ -144,7 +156,19 @@ defmodule Harness.Vendor.PinTest do
 
   defp merge_feature!(upstream, _feature_sha) do
     git!(upstream, ["checkout", "-q", "main"])
-    git!(upstream, ["merge", "-q", "--no-ff", "-m", "merge feature", "feature"])
+
+    git!(upstream, [
+      "-c",
+      "user.email=t@example.com",
+      "-c",
+      "user.name=t",
+      "merge",
+      "-q",
+      "--no-ff",
+      "-m",
+      "merge feature",
+      "feature"
+    ])
   end
 
   defp base_sha_of_root(root) do
