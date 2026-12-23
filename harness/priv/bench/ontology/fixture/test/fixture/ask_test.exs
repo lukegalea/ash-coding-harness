@@ -554,7 +554,7 @@ defmodule Fixture.AskTest do
       assert message =~ "over the cap"
       assert_received {:printed, printed}
       assert printed =~ "$0.15/M input tokens, $0.6/M output tokens"
-      assert printed =~ "estimated cost, at most: $0.0720"
+      assert printed =~ "estimated cost, at most: $0.1800"
       assert printed =~ "hard cap: $0.0100"
       nothing_happened(out)
     end
