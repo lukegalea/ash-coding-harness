@@ -13,7 +13,7 @@ github.com can bootstrap them.
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
-| `ash_asker` | `3072dc89801850f01bdf409bf7c93b2e730f43cf` | `main` (first cut, 2026-12-23: Address with the per-type id rules, Answer, Spend and Port.Ask moved up from the fixture; 26 tests; host one proven by the fixture worktree swap) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
+| `ash_asker` | `281db9749bc50a3fda39629388a6aee9a023f792` | `main` (head after #1, 2026-12-23: `AshAsker.Host`, the run machinery as a domain, the toolset, the evidence re-run and the two Mix tasks, moved up from the fixture; 34 tests; the fixture runs its whole suite on it) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
 
@@ -147,3 +147,8 @@ realistic injection risk, and the safe decode proved non-deterministic on the
 pinned toolchain. The vendored extensions declare no `:term` storage
 attributes (checked 2026-11-14), so the hazard surface is the harness's own
 types. (The 2026-11-14 incident surfaced on the original development host and
+
+2026-12-23: `ash_asker` moved `3072dc8` → `281db97` — the second cut (roundtable D7 A, phase 2): the
+host behaviour, the run machinery as an Ash domain, the toolset, the evidence re-run and the two
+Mix tasks. The fixture is host one and adopts it in the next change; nothing else imports it.
+Upstream: lukegalea/ash_asker#1, CI green.
