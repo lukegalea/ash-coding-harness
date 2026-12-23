@@ -148,6 +148,30 @@ defmodule Harness.Loop.DeadEndTest do
     assert "stuck" in Harness.Drive.blocked_on_values()
   end
 
+  describe "the window of a reading" do
+    defp note(text), do: %{role: :user, content: [%{text: text}]}
+
+    test "a person's note starts the count again: a resumed run is not parked on what it was parked on" do
+      before_note = history(for i <- 1..6, do: test_call(i))
+      after_note = history(for i <- 7..8, do: test_call(i))
+
+      assert DeadEnd.read(before_note).repeat == 6
+
+      assert DeadEnd.read(before_note ++ [note("the test command was wrong")] ++ after_note).repeat ==
+               2
+
+      # The task is the first user turn and does not cut the run's own calls.
+      assert DeadEnd.read([note("the task")] ++ before_note).repeat == 6
+    end
+
+    test "scope refusals are counted since the note as well" do
+      refused = history(for i <- 1..3, do: refusal(i))
+
+      assert DeadEnd.read(refused).refused == 3
+      assert DeadEnd.read(refused ++ [note("scope widened")]).refused == 0
+    end
+  end
+
   describe "in the run's loop" do
     setup do
       previous = Application.fetch_env(:harness, :supervision)
@@ -170,10 +194,11 @@ defmodule Harness.Loop.DeadEndTest do
       Harness.AgentRuntime.prepare_messages(%{id: Ecto.UUID.generate()}, history(specs))
     end
 
-    test "stop fails the run as a dead end; the default observes and lets it go on" do
+    test "stop parks the run for a person with the reason; the default observes and lets it go on" do
       specs = for i <- 1..6, do: test_call(i)
 
-      assert {:fail, :permanent, "dead_end", _reason} = prepare(:stop, specs)
+      assert {:park, :needs_person, "dead_end: " <> reason} = prepare(:stop, specs)
+      assert reason =~ "came back 6 times"
       assert {:ok, prepared} = prepare(:observe, specs)
       refute Enum.any?(prepared, &steering?(&1, "same failing result"))
     end

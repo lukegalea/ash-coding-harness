@@ -10,7 +10,7 @@ defmodule Harness.DriveTest do
   alias AshAgent.Run.Stepper
   alias Harness.Drive
   alias Harness.Drive.{Diff, Task}
-  alias Harness.Execution.{AgentVersion, Identity, Run}
+  alias Harness.Execution.{AgentVersion, Identity, Invocation, Run}
   alias Harness.Mission.{Checks, Workspace}
   alias Harness.Repo
   alias Harness.TestSupport.ScriptedModel
@@ -251,6 +251,82 @@ defmodule Harness.DriveTest do
       assert {:ok, %{run_id: second}} = Drive.submit(@task, workspace: workspace.id, agent: key)
       assert {:ok, %{status: :cancelled}} = Drive.cancel(second)
       assert {:error, {:not_cancellable, _}} = Drive.cancel(second)
+    end
+
+    test "a run that keeps meeting the same failure parks for a person; resume with a note lets it on",
+         %{workspace: workspace} do
+      previous = Application.fetch_env(:harness, :supervision)
+      Application.put_env(:harness, :supervision, :stop)
+      key = "drive-park-#{System.unique_integer([:positive])}"
+      version = publish!(key, [%{"target" => "Harness.ToolCall.kit_apply_edit"}])
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:harness, :supervision, value)
+          :error -> Application.delete_env(:harness, :supervision)
+        end
+
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+          Ecto.UUID.dump!(version.id)
+        ])
+      end)
+
+      edit = fn i ->
+        {:tools,
+         [
+           {"c#{i}", "apply_edit",
+            %{
+              "input" => %{
+                "path" => "lib/missing#{i}.txt",
+                "digest" => "sha256:" <> String.duplicate("0", 64),
+                "old_text" => "a#{i}",
+                "new_text" => "b#{i}"
+              }
+            }}
+         ]}
+      end
+
+      ScriptedModel.script!(for(i <- 1..8, do: edit.(i)) ++ ["SYNTHETIC: done."])
+
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+
+      parked = step_until(run_id, &(&1.blocked_on == "stuck"), 60)
+      assert %{status: :waiting, blocked_on: "stuck", parks: 1, blocked_reason: reason} = parked
+      assert reason =~ "dead_end: the same failing result came back 6 times"
+
+      # Nothing wakes a parked run: its deadline is a person's pending decision, and it claims no step.
+      assert Harness.Execution.DeadlineReaper.reap(DateTime.add(DateTime.utc_now(), 7200)) == []
+      assert {:ok, %{status: :waiting}} = Drive.status(run_id)
+
+      assert {:error, :note_required} = Drive.resume(run_id, note: " ")
+
+      assert {:ok, %{status: :queued}} =
+               Drive.resume(run_id, note: "The path was wrong: lib/missing does not exist.")
+
+      # The note starts the count again: the run takes its next step instead of parking at once.
+      assert %{status: status, blocked_on: blocked} = step_until(run_id, &(&1.tool_calls > 6), 60)
+      assert status != :waiting or blocked != "stuck"
+      assert {:error, {:not_resumable, _}} = Drive.resume(run_id, note: "again")
+    end
+
+    test "a completed run is carried on with a note, in a new run; once, and only with a note",
+         %{repo: repo, key: key, workspace: workspace} do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done.", "SYNTHETIC: again."])
+      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
+
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+
+      assert {:error, :note_required} = Drive.continue(run_id, note: "")
+
+      assert {:ok, %{run_id: second, continued_from: ^run_id, status: :queued}} =
+               Drive.continue(run_id, note: "The greeting should end with an exclamation mark.")
+
+      assert second != run_id
+      assert {:ok, %{status: :completed}} = Drive.status(run_id)
+      assert {:error, {:not_continuable, _}} = Drive.continue(run_id, note: "a second time")
+      assert {:error, {:not_resumable, _}} = Drive.resume(run_id, note: "not parked")
     end
 
     test "a task is refused for a model the runtime does not run, and for a workspace that is not ready",
@@ -673,7 +749,9 @@ defmodule Harness.DriveTest do
           {%{status: :waiting, blocked_on: :limit}, nil},
           {%{status: :waiting, blocked_on: :budget}, nil},
           {%{status: :waiting, blocked_on: :human}, nil},
+          {%{status: :waiting, blocked_on: :needs_person}, nil},
           {%{status: :waiting, blocked_on: :tools}, nil},
+          {%{status: :failed, error_code: "park_limit"}, nil},
           {%{status: :failed, error_code: "deadline_passed"}, nil},
           {%{status: :failed, error_code: "timeout_connect"}, nil},
           {%{status: :failed, error_code: "other"}, nil},
@@ -688,9 +766,36 @@ defmodule Harness.DriveTest do
              "model_unavailable"
 
     assert Drive.blocked_on(%{status: :waiting, blocked_on: :budget}, nil) == "limit"
+    assert Drive.blocked_on(%{status: :waiting, blocked_on: :needs_person}, nil) == "stuck"
+    assert Drive.blocked_on(%{status: :failed, error_code: "park_limit"}, nil) == "stuck"
+    assert Drive.blocked_on(%{status: :failed, error_code: "dead_end"}, nil) == "stuck"
   end
 
   # -- fixtures --------------------------------------------------------------
+
+  defp step_until(run_id, _done?, 0), do: flunk("never settled: #{inspect(Drive.status(run_id))}")
+
+  defp step_until(run_id, done?, n) do
+    {:ok, status} = Drive.status(run_id)
+
+    if done?.(status) do
+      status
+    else
+      Stepper.step(Run, run_id, actor: @owner)
+      execute_ready(run_id)
+      step_until(run_id, done?, n - 1)
+    end
+  end
+
+  # The tool calls a step queued run here, as the executor would between two steps.
+  defp execute_ready(run_id) do
+    require Ash.Query
+
+    Invocation
+    |> Ash.Query.filter(run_id == ^run_id and status == :ready)
+    |> Ash.read!(actor: @owner)
+    |> Enum.each(&AshAgent.Invocation.Executor.execute(Invocation, &1.id, actor: @owner))
+  end
 
   defp git_repo! do
     dir = Harness.TestTmp.dir("drive-repo")
@@ -769,7 +874,7 @@ defmodule Harness.DriveTest do
     _ -> false
   end
 
-  defp publish!(key) do
+  defp publish!(key, toolset \\ []) do
     {:ok, draft} =
       Ash.create(
         AgentVersion,
@@ -777,7 +882,7 @@ defmodule Harness.DriveTest do
           key: key,
           instructions: "SYNTHETIC: do the task.",
           model_profile: "default",
-          toolset: [],
+          toolset: toolset,
           limits: %{
             max_steps: 20,
             max_tool_calls: 20,
