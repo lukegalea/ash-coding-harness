@@ -124,7 +124,7 @@ A worked example that CI runs: [`harness/test/harness/drive_cli_test.exs`](harne
 - [Layout, tests and CI](docs/development.md): the repository and its two required checks.
 - [Model registry](docs/model-registry.md): the named models and cloud approval.
 - [Domain map](harness/docs/DOMAIN-MAP.md): the harness's bounded contexts.
-- [Designs](docs/design/README.md): design notes.
+- [Designs](docs/design/README.md): design notes. The index says which are built and which are proposals.
 - [Vendor pins](vendor/PINS.md): the pinned commits and why each moved.
 
 ## Licence
