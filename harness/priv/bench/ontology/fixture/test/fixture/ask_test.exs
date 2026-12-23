@@ -187,7 +187,7 @@ defmodule Fixture.AskTest do
         assert record.records == []
 
         for text <- record.refs ++ record.answer["refs"] do
-          assert {:ok, %{id: [{"source", "toollib"}, {"stream", _}, {"external_id", _}, _]}} =
+          assert {:ok, %{id: [{"external_id", _}, {"region", _}, {"source", "toollib"}, _]}} =
                    AshProvenance.Address.parse(text, base: setup.base)
         end
 
@@ -279,7 +279,7 @@ defmodule Fixture.AskTest do
       assert setup.base == "https://toollib.example/seed-7"
 
       assert addr(setup, key("tools", "T0001")) ==
-               "https://toollib.example/seed-7/tool/source=toollib;stream=tools;external_id=T0001;region=main"
+               "https://toollib.example/seed-7/tool/external_id=T0001;region=main;source=toollib;stream=tools"
 
       assert {:error, why} = Ask.prepare(place, Overlay.regenerate(), slice: "a/b")
       assert why =~ "one URI path segment"

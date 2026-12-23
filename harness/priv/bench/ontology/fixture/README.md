@@ -92,10 +92,11 @@ Every citation in a record, the run's `refs` and the answer's own, is an
 grader read it:
 
 ```
-https://<authority>/<slice_id>/<type>/source=<s>;stream=<t>;external_id=<e>;region=<r>
+https://<authority>/<slice_id>/<type>/external_id=<e>;region=<r>;source=<s>;stream=<t>
 ```
 
-The id is the landed row's own key, as composite pairs; the type is the one
+The id is the landed row's own key, as composite pairs sorted by key (the canonical
+text the grader reads, whatever order the key is shown in); the type is the one
 `config :fixture, :address, types:` gives the row's stream (`tools` is `tool`, `loans` is
 `loan`); the authority is that config's (`toollib.example`); the slice id is `--slice`, or
 `seed-<N>` for the sample data of `--seed N`. The model cites the key as the rows show it,

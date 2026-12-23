@@ -3,13 +3,15 @@ defmodule Fixture.Ask.Address do
   The address of a landed source row, the form the asker's records cite evidence in: one
   `AshProvenance.Address` in text form,
 
-      https://<authority>/<slice_id>/<type>/source=<s>;stream=<t>;external_id=<e>;region=<r>
+      https://<authority>/<slice_id>/<type>/external_id=<e>;region=<r>;source=<s>;stream=<t>
 
   `https://<authority>/<slice_id>` is the slice's base (`base/1`); `<type>` is the address
   type of the row's stream (`config :fixture, :address, types: %{stream => type}`); and the
   id is the landed row's own key, `(source, stream, external_id, region)`, as composite
-  pairs in that order. The id is the source's, never a surrogate the model shows (a row's
-  `id`): a citation names the landed row its `origins` name.
+  pairs sorted by key: the canonical text the grader reads (`cq/README.md`), so the
+  record has one text whatever order the key is shown in. The id is the source's, never
+  a surrogate the model shows (a row's `id`): a citation names the landed row its
+  `origins` name.
 
   The model is shown the key as `source_record_id`, in the same `k=v;...` text, and cites
   it as shown. `of_key/2` writes that key as its address; `rewrite/2` does so for every
@@ -65,7 +67,7 @@ defmodule Fixture.Ask.Address do
   def of_key(key, base) do
     with {:ok, pairs} <- pairs(key),
          {:ok, type} <- type(pairs) do
-      case Address.new(base: base, type: type, id: pairs) do
+      case Address.new(base: base, type: type, id: Enum.sort(pairs)) do
         {:ok, address} -> {:ok, Address.to_iri(address)}
         {:error, reason} -> {:error, "#{key} has no address (#{inspect(reason)})"}
       end
