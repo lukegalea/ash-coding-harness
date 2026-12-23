@@ -574,6 +574,148 @@ defmodule Harness.DriveTest do
     end
   end
 
+  describe "the environment contract" do
+    setup do
+      {:ok, _} = Application.ensure_all_started(:harness)
+
+      unless table?("agent_missions"),
+        do: raise("harness test database is not migrated (agent_missions missing)")
+
+      runtime = Application.get_env(:harness, Harness.AgentRuntime, [])
+      done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+      Application.put_env(
+        :harness,
+        Harness.AgentRuntime,
+        runtime
+        |> Keyword.put(:req_llm, ScriptedModel)
+        |> Keyword.put_new(:model, "openai:gpt-4o-mini")
+      )
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs -> [] end
+      )
+
+      repo = git_repo!()
+      worktrees = Harness.TestTmp.dir("drive-contract-worktrees")
+      System.put_env("HARNESS_DRIVE_WORKTREES", worktrees)
+      key = "drive-contract-#{System.unique_integer([:positive])}"
+      version = publish!(key)
+
+      on_exit(fn ->
+        System.delete_env("HARNESS_DRIVE_WORKTREES")
+        Application.put_env(:harness, Harness.AgentRuntime, runtime)
+
+        if done,
+          do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+          else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+
+        cleanup_repo_task(version.id)
+        File.rm_rf!(repo)
+        File.rm_rf!(worktrees)
+      end)
+
+      %{repo: repo, key: key, worktrees: worktrees}
+    end
+
+    test "a repository contract is provisioned before the run and a failing ready check refuses the submit",
+         %{repo: repo, key: key} do
+      File.write!(Path.join(repo, "harness.repo.yml"), "ready: test -f MISSING_ENV_MARKER\n")
+      git!(repo, ["add", "."])
+
+      git!(repo, [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        "contract"
+      ])
+
+      assert {:error, errors} = Drive.submit(@task, repo: repo, agent: key)
+      message = Enum.map_join(List.wrap(errors), " ", &to_string/1)
+      assert message =~ "the ready check failed"
+      assert message =~ "MISSING_ENV_MARKER"
+      assert nothing_left!(repo, Harness.TestTmp.dir("drive-contract-worktrees"))
+    end
+
+    test "a passing contract proceeds to a queued run and the worktree is warm",
+         %{repo: repo, key: key} do
+      File.write!(Path.join(repo, "harness.repo.yml"), "ready: test -f lib/keep.txt\n")
+      git!(repo, ["add", "."])
+
+      git!(repo, [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        "contract"
+      ])
+
+      # The repository's warm build dirs land in the checkout before anything runs.
+      File.mkdir_p!(Path.join(repo, "_build/warm"))
+      File.write!(Path.join(repo, "_build/warm/marker"), "warm\n")
+
+      assert {:ok, %{run_id: _run_id, workspace_id: wid}} =
+               Drive.submit(@task, repo: repo, agent: key)
+
+      workspace = Ash.get!(Workspace, wid, actor: @owner)
+      assert File.read!(Path.join(workspace.path, "_build/warm/marker")) == "warm\n"
+
+      # The repository keeps its own `_build`; the copy never moves it.
+      assert File.dir?(Path.join(repo, "_build"))
+      assert File.read!(Path.join(repo, "_build/warm/marker")) == "warm\n"
+    end
+
+    test "a contract whose prepare changes an unignored file refuses with the change named",
+         %{repo: repo, key: key} do
+      File.write!(Path.join(repo, "harness.repo.yml"), "prepare: touch stray_artifact.txt\n")
+      git!(repo, ["add", "."])
+
+      git!(repo, [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        "contract"
+      ])
+
+      assert {:error, errors} = Drive.submit(@task, repo: repo, agent: key)
+      message = Enum.map_join(List.wrap(errors), " ", &to_string/1)
+      assert message =~ "prepare changed files git does not ignore"
+      assert message =~ "stray_artifact.txt"
+    end
+
+    test "a malformed contract refuses the submit and names the problem",
+         %{repo: repo, key: key} do
+      File.write!(Path.join(repo, "harness.repo.yml"), "timeout: nope\nready: \"true\"\n")
+      git!(repo, ["add", "."])
+
+      git!(repo, [
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "-m",
+        "contract"
+      ])
+
+      assert {:error, errors} = Drive.submit(@task, repo: repo, agent: key)
+      message = Enum.map_join(List.wrap(errors), " ", &to_string/1)
+      assert message =~ "timeout must be a whole number"
+    end
+  end
+
   describe "a task over staged data, with its setup, envelope and base" do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)

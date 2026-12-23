@@ -35,7 +35,7 @@ defmodule Harness.Drive do
 
   require Ash.Query
 
-  alias Harness.Drive.{Checkout, Data, Diff, Setup, Task}
+  alias Harness.Drive.{Checkout, Contract, Data, Diff, Setup, Task}
   alias Harness.Execution.{Identity, Run, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
@@ -173,9 +173,13 @@ defmodule Harness.Drive do
   # (`Harness.Action.Run.app_dir/1`). A checkout that is no Mix project is left alone.
   @default_deps_s 600
 
-  # Stage and check the task's data, then run its setup, in the run's checkout.
+  # Stage and check the task's data, then run its setup, in the run's checkout. A repository
+  # with an environment contract (`Harness.Drive.Contract`) is provisioned first: its `prepare`
+  # and `ready` run in the fresh checkout and a failure refuses the submit with the failing
+  # command named (issue #171) — the agent never bootstraps.
   defp prepare(task, workspace, opts) do
-    with :ok <-
+    with :ok <- contract_gate(workspace, opts),
+         :ok <-
            prepare_data(
              Map.get(task, :data),
              Map.get(task, :scope, []),
@@ -183,6 +187,90 @@ defmodule Harness.Drive do
              opts[:data]
            ) do
       run_setup(Map.get(task, :setup), workspace.path)
+    end
+  end
+
+  # The repository's contract, when it has one, runs in the fresh checkout. The default tier
+  # warms the checkout with the repository's `_build` and `deps` (a fresh worktree shares the
+  # git objects but not the build), so the contract's commands and the run itself start warm.
+  defp contract_gate(workspace, opts) do
+    repo = Keyword.get(opts, :repo)
+
+    if repo do
+      dir = workspace.path
+      warm(dir, repo)
+
+      case Contract.load(repo) do
+        :none -> :ok
+        {:ok, contract} -> Contract.provision(contract, dir)
+        {:error, reasons} -> {:error, Enum.join(reasons, "; ")}
+      end
+    else
+      :ok
+    end
+  end
+
+  # Copy the repository's `_build` and `deps` into the fresh worktree when they exist, so a
+  # contract's prepare (or the default deps setup) does not rebuild from nothing. A failure to
+  # copy is not fatal: the run falls back to a cold build. The copied dirs are hidden from git
+  # through the worktree's own `.git/info/exclude` (worktree-local, never a commit), so the
+  # warm copy does not count as the run's changes.
+  @warm_dirs ~w(_build deps)
+
+  defp warm(dir, repo) do
+    copied =
+      for name <- @warm_dirs,
+          source = Path.join(repo, name),
+          target = Path.join(dir, name),
+          File.dir?(source) and not File.exists?(target),
+          {:ok, _} <- [File.cp_r(source, target)] do
+        "/" <> name
+      end
+
+    case copied do
+      [] ->
+        :ok
+
+      dirs ->
+        entry =
+          dirs
+          |> Enum.map(&(&1 <> "/\n"))
+          |> Enum.uniq()
+          |> Enum.join()
+
+        # A worktree's `.git` is a file pointing at its gitdir, so the exclude lives in that
+        # gitdir, not under the checkout; `--git-path` resolves it either way.
+        case Checkout.git(dir, ["rev-parse", "--git-path", "info/exclude"]) do
+          {:ok, rel} ->
+            path =
+              case String.trim(rel) do
+                "/" <> _ = absolute -> absolute
+                relative -> Path.join(dir, relative)
+              end
+
+            File.mkdir_p!(Path.dirname(path))
+
+            existing = File.read(path)
+
+            File.write(
+              path,
+              entry <>
+                case(existing,
+                  do: (
+                    {:ok, text} -> text
+                    _ -> ""
+                  )
+                ),
+              [:write]
+            )
+
+            :ok
+
+          {:error, _} ->
+            # The exclude could not be written: the run still works cold. The dirs stay
+            # visible to git, so a later clean check would name them instead of hiding them.
+            :ok
+        end
     end
   end
 
@@ -241,14 +329,9 @@ defmodule Harness.Drive do
   end
 
   # No filesystem checkout (a workspace of its own without a path): nothing to fetch into.
-  defp default_setup(nil) do
-    File.write!("/tmp/ach-dsetup.txt", "nil clause")
-    :ok
-  end
+  defp default_setup(nil), do: :ok
 
   defp default_setup(dir) do
-    File.write!("/tmp/ach-dsetup.txt", "generic clause: " <> inspect(dir))
-
     case Harness.Action.Run.app_dir(dir) do
       {:ok, rel} ->
         dir = if rel == ".", do: dir, else: Path.join(dir, rel)
