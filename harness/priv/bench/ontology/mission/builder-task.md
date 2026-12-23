@@ -32,16 +32,23 @@ with the contract's exit codes (0 answer or typed gap, 2 usage or invalid params
 print there.
 
 **The asker.** The shared ontology-asker package is the graded arm (roundtable
-D7 A). Wire it exactly as follows (phase 2, ash_asker @ `281db97`;
-worked example: the fixture's `Fixture.AskerHost`):
+D7 A). Wire it exactly as follows (ash_asker @ `15585e6`; worked examples:
+the fixture's `Fixture.AskerHost`, and the package's own second host, a
+procure-to-pay-shaped application with its own tables and actor, in the package's
+`test/support/shop_host.ex` and `test/second_host_test.exs`):
 
-1. Dependency: `{:ash_asker, github: "lukegalea/ash_asker", ref: "281db9749bc50a3fda39629388a6aee9a023f792"}`.
+1. Dependency: `{:ash_asker, github: "lukegalea/ash_asker", ref: "15585e6d346a56d2d895a4de834d8bb0aeb7feae"}`.
 2. A module implementing `AshAsker.Host` (callbacks: `otp_app`, `ontology_source`,
    `landing_kind`, `place`, `provision_asker`, `asker`, `actor_for`, `principal_of`).
 3. Config: `config :ash_asker, host: ..., repo: ...`; `config :ash_asker, :address`
    (authority, types, parts and ids when the source's keys are not the landing key;
    id forms per the port contract); `config :ash_asker, :runtime`;
    `config :ash, default_string_length_count: :codepoints`.
+   A source key is `name=value` pairs joined by `;`, **in the order `parts` names**
+   (for `parts: ["stream", "document", "item"]`: `stream=items;document=PO7;item=10`).
+   Each row's `origins` entry carries that key as `source_record_id`; the model is
+   told the shape from `parts` and cites keys as it saw them. A key whose pairs are
+   in another order has no address.
 4. Add `AshAsker.Execution` to `ash_domains`, run `mix ash.codegen`, migrate.
 5. Every resource the asker should read carries `AshAgent.Effects` with a
    declaration on its primary read. A read with none is dropped from the toolset,
