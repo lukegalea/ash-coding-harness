@@ -58,7 +58,7 @@ and the harness reads only the files it writes.
 1. It regenerates the overlay (`Fixture.Ask.Overlay`, over `Fixture.OntologySource`)
    and builds the asker's agent version from it alone: the primary read of every type
    whose kind is not `landing`, instructions that describe those types, and an answer
-   type (`Fixture.Ask.Answer`: `answer`, `refs`, `gap`). The same overlay gives the same
+   type (`AshAsker.Answer`: `answer`, `refs`, `gap`). The same overlay gives the same
    published version. The instructions say what to cite (the `source_record_id` of every
    row an answer rests on, copied as shown; never a row's `id`) and how to filter in the
    read: on a field, on a field with no value (`is_nil`), and across a relationship, nested
@@ -88,7 +88,7 @@ and the harness reads only the files it writes.
 ### Evidence is addresses
 
 Every citation in a record, the run's `refs` and the answer's own, is an
-`AshProvenance.Address` in text form (`Fixture.Ask.Address`), as the CQ schema and the
+`AshProvenance.Address` in text form (`AshAsker.Address`), as the CQ schema and the
 grader read it:
 
 ```
@@ -105,7 +105,7 @@ one (a set of records lists its members' keys).
 
 ### An answer cites
 
-`Fixture.Ask.Answer` refuses an answer that is neither a gap nor empty (`0`, `[]`) and
+`AshAsker.Answer` refuses an answer that is neither a gap nor empty (`0`, `[]`) and
 cites nothing: every CQ with an answer has evidence to cite (`min_evidence.basis` is
 `none` only for a gap), so the rule holds for every question. The run's repair turn says
 what to cite and how (a count shows no rows: read the same filter as rows). A model that

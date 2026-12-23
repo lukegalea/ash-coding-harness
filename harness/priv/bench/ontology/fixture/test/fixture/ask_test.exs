@@ -9,7 +9,8 @@ defmodule Fixture.AskTest do
 
   alias AshAcceptance.AgentRun
   alias Fixture.Ask
-  alias Fixture.Ask.{Address, Command, Overlay, Spend}
+  alias AshAsker.{Address, Spend}
+  alias Fixture.Ask.{Command, Overlay}
   alias Fixture.Library
   alias Fixture.Test.ScriptedModel
 
@@ -64,7 +65,7 @@ defmodule Fixture.AskTest do
       for %{"module" => module} <- Overlay.question_entries(document),
           do: assert(content.instructions =~ module)
 
-      assert content.output_type == "Fixture.Ask.Answer"
+      assert content.output_type == "AshAsker.Answer"
       assert content.model_profile == Fixture.Execution.Runtime.profile()
     end
 

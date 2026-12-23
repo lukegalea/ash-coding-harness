@@ -1,4 +1,4 @@
-defmodule Mix.Tasks.Fixture.Port.Ask do
+defmodule Mix.Tasks.AshAsker.Port.Ask do
   @shortdoc "The ask verb of the p2p port, through the ontology-only asker"
 
   @moduledoc """

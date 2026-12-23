@@ -6,7 +6,7 @@ defmodule Fixture.Ask do
     1. **Version.** The asker's agent version is built from the regenerated overlay alone
        (`Fixture.Ask.Overlay`): its toolset is the primary read of every type whose kind
        is not landing, and its instructions describe those types and how to answer
-       (`Fixture.Ask.Answer`). The same overlay gives the same content, so the same
+       (`AshAsker.Answer`). The same overlay gives the same content, so the same
        published version; a different one publishes a new version.
     2. **Asker.** The grading step provisions the asker's read grant in the tenant
        (`Fixture.Grants.provision_asker/1`) and makes a person who holds it. The lint
@@ -21,10 +21,10 @@ defmodule Fixture.Ask do
        returned are the run's `refs`: a row read gives the page the model was shown, a
        count or an aggregate the rows it was computed over.
     5. **Record.** One `AshAcceptance.AgentRun` per question (`record/3`). Evidence is
-       address text (`Fixture.Ask.Address`): the record's `refs`, the answer's own `refs`,
+       address text (`AshAsker.Address`): the record's `refs`, the answer's own `refs`,
        and any source key the answer's value names (a set of records lists them).
 
-  **An answer cites.** The answer type (`Fixture.Ask.Answer`) refuses an answer that is
+  **An answer cites.** The answer type (`AshAsker.Answer`) refuses an answer that is
   not a gap or empty and cites nothing, so the model gets a repair turn that says what to
   cite. A model that still does not cite leaves a run that failed with
   `output_uncastable`; its last answer is then recorded as it was given, with no gap, and
@@ -40,13 +40,14 @@ defmodule Fixture.Ask do
   """
 
   alias AshAgent.Run.{Journal, Stepper, Toolset}
-  alias Fixture.Ask.{Address, Answer, Evidence, Overlay}
+  alias AshAsker.{Address, Answer}
+  alias Fixture.Ask.{Evidence, Overlay}
   alias Fixture.Execution.{AgentVersion, Invocation, Run, Runtime}
 
   require Ash.Query
 
   @agent_key "fixture.asker"
-  @output_type "Fixture.Ask.Answer"
+  @output_type "AshAsker.Answer"
   @limits %{
     "max_steps" => 8,
     "max_tool_calls" => 16,
@@ -122,7 +123,7 @@ defmodule Fixture.Ask do
   module this VM has not loaded, or the slice id makes no address base.
 
   `opts`: `:slice`, the id of the data slice the tenant holds, which every address the
-  records cite is under (default `Fixture.Ask.Address.seed_slice(1)`, the sample data of
+  records cite is under (default `AshAsker.Address.seed_slice(1)`, the sample data of
   seed 1).
   """
   @spec prepare(map(), map(), keyword()) :: {:ok, map()} | {:error, term()}
