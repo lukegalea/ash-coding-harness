@@ -1,0 +1,92 @@
+{
+  "purpose": "An Ash application that runs a coding agent under a person's approval: each task has a budget, a write scope and checks that decide when it is done, and every model call is recorded. It also measures itself against other coding-agent workbenches on the same tickets.",
+  "status": {
+    "stage": "experimental",
+    "note": "An application run from a clone. It has no releases."
+  },
+  "spectrum": {
+    "rung": "open",
+    "note": "A model does the work. Deterministic checks come first, then a judge or a person, to decide whether it is done."
+  },
+  "links": {
+    "domain_map": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/DOMAIN-MAP.md",
+    "spectrum": "https://github.com/lukegalea/ash_enterprise/blob/main/docs/manifesto/08-models-observe-declarations-decide.md#the-spectrum"
+  },
+  "works_with": [
+    {
+      "package": "ash_agent",
+      "enables": "Vendored clone: agent versions, runs, missions and invocations.",
+      "evidence": "harness/lib/harness/execution.ex"
+    },
+    {
+      "package": "ash_agent_tools",
+      "enables": "Vendored clone: code introspection and structured edits for the agent.",
+      "evidence": "harness/lib/harness/edit/markdown.ex"
+    },
+    {
+      "package": "ash_judgments",
+      "enables": "Vendored clone: typed judgments when the facts cannot decide.",
+      "evidence": "harness/lib/harness/mission/judge.ex"
+    },
+    {
+      "package": "ash_acceptance",
+      "enables": "Vendored clone: the acceptance criteria a mission is judged against.",
+      "evidence": "harness/lib/harness/exemplar/criteria.ex"
+    },
+    {
+      "package": "ash_journeys",
+      "enables": "Git pin: journeys a goal names or a change touches are part of done.",
+      "evidence": "harness/lib/harness/mission/journeys.ex"
+    },
+    {
+      "package": "ash_provenance",
+      "enables": "Git pin: explains what a run did and why.",
+      "evidence": "harness/lib/harness/mission/explainer.ex"
+    },
+    {
+      "package": "ash_induction",
+      "enables": "Git pin: seeded search that proposes improvements for a person to adopt.",
+      "evidence": "harness/lib/harness/induction/run.ex"
+    },
+    {
+      "package": "ash_oban",
+      "enables": "Run steps and governed effects execute as jobs.",
+      "evidence": "harness/lib/harness/execution.ex"
+    },
+    {
+      "package": "ash_ai",
+      "enables": "The model tool loop behind each step.",
+      "evidence": "harness/lib/harness/agent/runtime.ex"
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "`bin/harness`",
+      "kind": "command line: submit, review, accept or reject a task",
+      "evidence": "harness/lib/harness/drive/cli.ex"
+    },
+    {
+      "name": "Missions",
+      "kind": "goal, envelope, write scope and a person's approval",
+      "evidence": "harness/lib/harness/mission.ex"
+    },
+    {
+      "name": "Model-call journal",
+      "kind": "a record of every model call",
+      "evidence": "harness/lib/harness/model_call.ex"
+    },
+    {
+      "name": "`scripts/bench-ab.sh`",
+      "kind": "A/B benchmark against other coding-agent workbenches",
+      "evidence": "scripts/bench-ab.sh"
+    }
+  ],
+  "example": "harness/test/harness/drive_cli_test.exs",
+  "limits": [
+    "It is a single-tenant development setup. Stored terms are decoded as trusted data.",
+    "It has no web interface and no HTTP API for driving tasks.",
+    "It needs a model endpoint you supply, and Postgres with pgvector.",
+    "It declares no journeys of its own.",
+    "It depends on `ash_judgments` and `ash_induction`, which are source-available, not open source."
+  ]
+}

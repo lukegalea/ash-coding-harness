@@ -9,7 +9,7 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `4c079592c38c2f1d775424b4c457888f5e7e538c` | `main` (head after #102, 2026-12-21: the run-readings gatherer, the evidence and span fragments, the review-packet rules and the four roles as agents) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `bd1631c2fd920ad36c4f03602da616dd92fae132` | `main` (head after #108, 2026-12-23: a stuck run parks for a person and resumes with a note, and a run that completed or failed continues as a new run) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `dd0797aafc1c3e3160050e8f0bd5ed2969b2ff5b` | `master` (head after #60, 2026-12-11: the law-detector induction Space, which brings `ash_induction`) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
@@ -23,6 +23,13 @@ the upstream issue it closes and shows the harness gate (`mix test`, the lint te
 checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
 
 ## Pin log
+
+2026-12-23: ash_agent `4c07959` → `bd1631c` — a run can park for a person and resume with a note
+(`ash_agent#106`), and a run that completed or failed continues as a new run (`ash_agent#103`). The
+run table gains the columns that record both (two migrations); the harness's `runs` table takes the
+same columns in one migration (`park_and_continue_a_run`, additive, with a unique index that lets a
+run be continued once). The vendor moves `scoped_env` to v0.2.0 in `mix.lock`. This change moves the
+pin only; the harness does not call the new actions yet.
 
 2026-12-21: ash_agent `64a3610` → `4c07959` — the package gathers the facts a run's reading is made from
 (`AshAgent.Run.Readings`), keeps what a done-condition read as a row (`AshAgent.Evidence`) and ships the
