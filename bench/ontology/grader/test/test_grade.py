@@ -342,6 +342,32 @@ class NeverInUnmeasured(unittest.TestCase):
             self.assertEqual((rows["s1-004"]["verdict"], rows["s1-004"]["why"]), expect)
             self.assertFalse(rows["s1-004"]["met"])
 
+    def test_a_nullable_record_member_is_in_on_null_equals_null_and_out_otherwise(self):
+        w = World(self)
+        i = {"id": "s1-004", "cq": "CQ-1.10", "mode": "KP",
+             "params": {"item": A("item", "D2_00010"), "as_of": T},
+             "answer": {"removed": False, "by_kind": "none", "before_clear": None},
+             "support": [A("event", "e1")]}
+        w.keys["stage1"].append(i)
+        w.responses = good_responses(w.keys)
+        rows = w.rows("1")
+        self.assertEqual((rows["s1-004"]["verdict"], rows["s1-004"]["why"], rows["s1-004"]["met"]),
+                         ("in", None, True))
+        for resp in ({"removed": False, "by_kind": "none", "before_clear": False},
+                     {"removed": False, "by_kind": None, "before_clear": None},
+                     {"removed": False, "by_kind": "human", "before_clear": None}):
+            w.responses[keyof(["ask", i["cq"]], i["params"])] = {"out": {"answer": resp, "evidence": i["support"]}}
+            rows = w.rows("1")
+            self.assertEqual((rows["s1-004"]["verdict"], rows["s1-004"]["why"]), ("out", "answer"))
+            self.assertFalse(rows["s1-004"]["met"])
+
+    def test_a_null_member_without_a_nullable_type_is_still_a_key_problem(self):
+        w = World(self)
+        w.keys["stage1"][3]["answer"] = {"status": None, "reasons": []}   # CQ-1.05's status is not nullable
+        rows = w.rows("1")
+        self.assertEqual((rows["s1-003"]["verdict"], rows["s1-003"]["why"]),
+                         ("unknown", "key: the answer does not fit the template's answer type"))
+
     def test_a_gap_key_needs_a_kind_and_only_a_kind(self):
         w = World(self)
         s1 = w.keys["stage1"]

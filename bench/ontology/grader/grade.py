@@ -25,7 +25,13 @@ expects a gap and names the kind it expects in its own `gap` field: `in` only wh
 same kind, `unknown` on another kind or on none, `out` when the run answers where none should exist; such an
 instance's evidence is not checked.
 
-Isolation: the grader refuses to grade (exit 3, nothing written) when the candidate's code is loaded in its process
+ A member type ending in `?` (`label?`, `bool?`, `money?`, ...) is one the mission marks nullable inside an
+ otherwise answered record (CQ-1.10's `before_clear` is null unless both events exist): null equals
+ null, a value compares by the type without the `?`, and a value against null is a measured miss. Two nulls are
+ different things: a null ANSWER is a gap and grades by the key's `gap` field (above); a null MEMBER of a `T?`
+ type is a value of that type and compares equal only to null.
+
+ Isolation: the grader refuses to grade (exit 3, nothing written) when the candidate's code is loaded in its process
 (a module from outside the interpreter's library, its site packages and the grader's own directory, or from the
 candidate's tree, or compiled in memory; the candidate's tree on sys.path), when its own files, keys or slice lie in
 the candidate's tree, or when a process runs from the candidate's tree beside it, other than the calls it makes
@@ -36,7 +42,7 @@ import argparse, concurrent.futures as cf, csv, hashlib, json, os, site, socket,
 from decimal import Decimal
 from urllib.parse import quote, unquote
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 SOURCE = os.path.realpath(__file__)
 HERE = os.path.dirname(SOURCE)
 TEMPLATES = os.path.join(HERE, "templates.json")
@@ -234,10 +240,12 @@ def _member_key(x):
 def compare(spec, got, want):
     """`got` equals `want` under an answer type of templates.json (both already in canonical address form)."""
     if isinstance(spec, str):
+        if spec.endswith("?"):
+            if got is None or want is None:
+                return got is None and want is None
+            return compare(spec[:-1], got, want)
         if spec == "money":
             return money_eq(got, want)
-        if spec == "money?":
-            return (got is None) == (want is None) and (want is None or money_eq(got, want))
         return got == want
     if "set" in spec:
         return isinstance(got, list) and sorted(map(_member_key, got)) == sorted(map(_member_key, want))
@@ -267,6 +275,8 @@ def compare(spec, got, want):
 def fits(spec, v, addr):
     """A key's value has the shape its template's answer type names."""
     if isinstance(spec, str):
+        if spec.endswith("?") and v is None:
+            return True
         if spec in ("money", "money?"):
             return money_eq(v, v)
         if spec == "count":
