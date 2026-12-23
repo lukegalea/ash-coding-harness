@@ -40,11 +40,18 @@ defmodule Harness.Loop.DeadEnd do
   |---|---|---|
   | `:observe` (default) | none | never: telemetry only, so a measurement is not altered |
   | `:steer` | at the steer line | never |
-  | `:stop` | at the steer line | at the stop line, as `dead_end`: `Harness.Drive` reports it as `stuck` |
+  | `:stop` | at the steer line | at the stop line: the run is parked on `:needs_person` (`AshAgent.Run`, "A parked run"); `Harness.Drive` reports it as `stuck` |
 
-  A stopped run is `failed`, not parked: a run cannot pause itself (`pause` is a person's act in
-  the package), so a person who fixes the cause starts a new task in the same workspace. Parking
-  the run itself, waiting and resumable with a note, is a change in `ash_agent`.
+  A parked run holds no lease and claims no step; its deadline does not run while it waits, and the
+  deadline reaper leaves it alone. A person who has fixed the cause lets it go on with `resume`,
+  with a note that says what changed; the note is the run's next user turn. A run that comes back
+  to the same place parks again, and the package fails it as `park_limit` past its `max_parks`
+  (3), and as `park_in_child` when another run started it. A run that failed that way, or
+  completed, is carried on with `continue`, which starts a new run from its conversation.
+
+  The reading counts only what the run has done since the last user turn: the task, or the
+  person's note. Without that a resumed run would meet the same count it was parked on, and park
+  again before it had taken a step.
   """
 
   alias Harness.Loop.ResultShape
@@ -79,7 +86,7 @@ defmodule Harness.Loop.DeadEnd do
   def read(messages, opts \\ []) when is_list(messages) do
     edits = Keyword.get(opts, :edits, [])
     reads = @default_reads ++ Keyword.get(opts, :reads, [])
-    calls = calls(messages)
+    calls = messages |> since_person_turn() |> calls()
 
     {repeat, outcome} = repeat(calls, edits, reads)
 
@@ -148,6 +155,15 @@ defmodule Harness.Loop.DeadEnd do
   defp repeat_note(_reading), do: []
 
   # --- the calls ----------------------------------------------------------------------------
+
+  # The messages after the last user turn. The first user turn is the task, so a run nobody has
+  # spoken to since reads whole; one a person has resumed or repaired starts counting again.
+  defp since_person_turn(messages) do
+    messages
+    |> Enum.reverse()
+    |> Enum.take_while(&(Map.get(&1, :role) != :user))
+    |> Enum.reverse()
+  end
 
   defp calls(messages) do
     results =

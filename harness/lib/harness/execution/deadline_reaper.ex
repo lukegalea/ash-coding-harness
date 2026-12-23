@@ -17,7 +17,8 @@ defmodule Harness.Execution.DeadlineReaper do
   `[:harness, :execution, :deadline_reaper, :tick]` (`reaped:` the count) —
   a dead reaper must be visible, not silent.
 
-  A run parked on `waiting:review` is exempt: its deadline does not fail a
+  A run held for a person is exempt (`AshAgent.Run.person_held/0`: `waiting:review`
+  and a run parked on `:needs_person`): its deadline does not fail a
   person's pending decision. The vendor's `decide` owns that run; reaping it
   failed the work at the deadline because a review took longer than the work
   (`docs/design/direction-v2-remainder.md`, durability question 1).
@@ -54,7 +55,7 @@ defmodule Harness.Execution.DeadlineReaper do
       |> Ash.Query.new()
       |> Ash.Query.filter(
         status == :waiting and deadline_at <= ^now and
-          (is_nil(blocked_on) or blocked_on not in [:review])
+          (is_nil(blocked_on) or blocked_on not in ^AshAgent.Run.person_held())
       )
       |> Ash.Query.limit(50)
 
