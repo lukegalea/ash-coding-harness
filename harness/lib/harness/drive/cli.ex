@@ -47,6 +47,10 @@ defmodule Harness.Drive.CLI do
     read <id>
     mem set <key> <value...>
     mem get <key>
+    templates ls
+    template add <title> --goal-file <path> [--test <cmd>] [--scope <a,b>] [--tool-calls <n>] [--prompt-tokens <n>] [--output-tokens <n>] [--deadline <s>]
+    template render <title> [--params <k=v,k=v>]
+    mission-from <title> [--params <k=v,k=v>]
   """
 
   @doc "Run `argv`; `opts` may carry `:task_text` (a `submit`'s task file, read by the caller)."
@@ -218,7 +222,104 @@ defmodule Harness.Drive.CLI do
     end
   end
 
+  # The template verbs (#180 stage 1): a parameterised task file. `render`
+  # prints the task text; `mission-from` defines and approves the instance.
+  defp dispatch(["templates", "ls"], _opts) do
+    rows = Harness.Mission.Template |> Ash.read!(authorize?: false)
+
+    {:ok,
+     for t <- rows do
+       %{title: t.title, params: t.params, test: t.test, scope: t.scope, envelope: t.envelope}
+     end}
+  end
+
+  defp dispatch(["template", "add", title | rest], opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, goal_path} <- require_flag(flags, "goal-file") do
+      goal_text = Map.get(opts, :task_text) || File.read!(goal_path)
+
+      attrs =
+        %{
+          title: title,
+          goal_text: goal_text,
+          params: Harness.Mission.Template.slots(goal_text),
+          test: flags["test"],
+          scope: split_list(flags["scope"]),
+          envelope: template_envelope(flags)
+        }
+        |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+        |> Map.new()
+
+      Harness.Mission.Template
+      |> Ash.Changeset.for_create(:declare, attrs)
+      |> Ash.create(authorize?: false)
+      |> case do
+        {:ok, t} -> {:ok, %{title: t.title, params: t.params}}
+        e -> e
+      end
+    end
+  end
+
+  defp dispatch(["template", "render", title | rest], opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, text} <-
+           Harness.Mission.Templates.render(title, params_map(flags, opts)) do
+      {:ok, %{task_text: text}}
+    end
+  end
+
+  defp dispatch(["mission-from", title | rest], opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, mission} <-
+           Harness.Mission.Templates.instance(
+             title,
+             params_map(flags, opts),
+             "cli/" <> Integer.to_string(System.unique_integer([:positive]))
+           ) do
+      {:ok, %{mission: mission.id, goal_item: mission.goal_item, agent: mission.agent_key}}
+    end
+  end
+
   defp dispatch(_other, _opts), do: :usage
+
+  # `--params k=v,k=v` (comma-separated pairs; values carry no commas — stage 1).
+  defp params_map(flags, opts) do
+    case flags["params"] || opts[:params] do
+      nil ->
+        %{}
+
+      raw when is_map(raw) ->
+        raw
+
+      raw ->
+        raw
+        |> String.split(",", trim: true)
+        |> Map.new(fn pair ->
+          [k, v] = String.split(pair, "=", parts: 2)
+          {k, v}
+        end)
+    end
+  end
+
+  defp template_envelope(flags) do
+    %{}
+    |> maybe_env("max_tool_calls", flags["tool-calls"])
+    |> maybe_env("max_prompt_tokens", flags["prompt-tokens"])
+    |> maybe_env("max_output_tokens", flags["output-tokens"])
+    |> maybe_env("deadline", flags["deadline"])
+  end
+
+  defp maybe_env(map, _key, nil), do: map
+
+  defp maybe_env(map, key, value) do
+    case Integer.parse(value) do
+      {n, ""} -> Map.put(map, key, n)
+      _ -> map
+    end
+  end
+
+  defp split_list(nil), do: []
+  defp split_list(raw), do: raw |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
 
   defp require_flag(flags, name) do
     case flags[name] do

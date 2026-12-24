@@ -29,5 +29,6 @@ defmodule Harness.Domain do
     resource(Harness.Mesh.Peer)
     resource(Harness.Mesh.Message)
     resource(Harness.Mesh.Memory)
+    resource(Harness.Mission.Template)
   end
 end
