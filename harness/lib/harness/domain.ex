@@ -30,5 +30,7 @@ defmodule Harness.Domain do
     resource(Harness.Mesh.Message)
     resource(Harness.Mesh.Memory)
     resource(Harness.Mission.Template)
+    resource(Harness.Mission.Routine)
+    resource(Harness.Mission.Cycle)
   end
 end

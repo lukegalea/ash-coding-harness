@@ -50,6 +50,9 @@ defmodule Harness.Application do
       # Fails parked runs past their deadline (the vendor enforces the
       # deadline only at claim; a `waiting` run is never claimed).
       Harness.Execution.DeadlineReaper,
+      # The Routine engine (#180 stage 2): starts due cycles through the
+      # normal define-and-approve path; holds itself when a cycle parks.
+      Harness.Mission.Routines,
       # The per-workspace daemon pool (P3): one ash_agent.serve daemon per
       # workspace worktree on a registry port; the durable mirror is
       # Harness.Mission.DaemonRegistry.
