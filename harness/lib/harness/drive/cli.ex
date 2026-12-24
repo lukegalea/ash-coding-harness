@@ -6,6 +6,7 @@ defmodule Harness.Drive.CLI do
 
       harness submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
       harness status <run>
+      harness runs [--status <s>[,<s>..]] [--limit <n>] [--before <iso8601>]
       harness events <run> [--since <cursor>]
       harness diff <run>
       harness verdict <run>
@@ -27,6 +28,7 @@ defmodule Harness.Drive.CLI do
   usage: harness <verb> ...
     submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
     status <run>
+    runs [--status <s>[,<s>..]] [--limit <n>] [--before <iso8601>]
     events <run> [--since <cursor>]
     diff <run>
     verdict <run>
@@ -76,6 +78,18 @@ defmodule Harness.Drive.CLI do
   end
 
   defp dispatch(["status", run], _opts), do: Drive.status(run)
+
+  defp dispatch(["runs" | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, status} <- runs_status(flags),
+         :ok <- validate_positive(flags["limit"]) do
+      Drive.list_runs(
+        status: status,
+        limit: limit_of(flags),
+        before: flags["before"]
+      )
+    end
+  end
 
   defp dispatch(["events", run | rest], _opts) do
     with {:ok, flags} <- flags_or_usage(rest),
@@ -374,6 +388,38 @@ defmodule Harness.Drive.CLI do
     case Integer.parse(value) do
       {n, ""} when n >= 0 -> {:ok, n}
       _ -> {:error, "--since must be a non-negative integer"}
+    end
+  end
+
+  @runs_statuses ~w(queued running waiting completed failed)
+
+  defp runs_status(nil), do: {:ok, nil}
+  defp runs_status(""), do: {:ok, nil}
+
+  defp runs_status(value) do
+    values = String.split(value, ",", trim: true)
+    known = Enum.all?(values, &(&1 in @runs_statuses))
+
+    if known,
+      do: {:ok, Enum.map(values, &String.to_atom/1)},
+      else:
+        {:error,
+         "--status must be one or comma-separated of: #{@runs_statuses |> Enum.join(", ")}"}
+  end
+
+  defp limit_of(flags) do
+    case Integer.parse(flags["limit"] || "") do
+      {n, ""} when n > 0 -> n
+      _ -> 50
+    end
+  end
+
+  defp validate_positive(nil), do: :ok
+
+  defp validate_positive(value) do
+    case Integer.parse(value) do
+      {n, ""} when n > 0 -> :ok
+      _ -> {:error, "--limit must be a positive integer"}
     end
   end
 

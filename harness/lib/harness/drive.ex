@@ -455,6 +455,76 @@ defmodule Harness.Drive do
     end
   end
 
+  @doc """
+  Read-only run discovery (#215): the rows a surface consumer needs to
+  show "all runs", "running runs" or history, without knowing a run id.
+
+  Options: `:status` (one atom or a list — `:queued`, `:running`,
+  `:waiting`, `:completed`, `:failed`), `:limit` (default 50, max 500),
+  `:before` (an ISO8601 datetime or `%DateTime{}` — rows older than this,
+  for cursor pagination; pass the `next_before` of the previous page).
+
+  Returns `{:ok, %{runs: [row], next_before: datetime | nil}}` where each
+  row carries the same fields as `status/1` minus the live reading:
+  `run_id, mission_id, status, blocked_on, step, tool_calls, repairs,
+  parks, error_code, created_at`.
+  """
+  def list_runs(opts \\ []) do
+    status = opts[:status]
+    limit = min(opts[:limit] || 50, 500)
+
+    query =
+      Run
+      |> Ash.Query.sort(created_on: :desc)
+      |> Ash.Query.limit(limit)
+
+    query =
+      cond do
+        is_nil(status) -> query
+        is_list(status) -> Ash.Query.filter(query, status in ^status)
+        true -> Ash.Query.filter(query, status == ^status)
+      end
+
+    query =
+      case opts[:before] do
+        %DateTime{} = dt ->
+          Ash.Query.filter(query, created_on < ^dt)
+
+        bin when is_binary(bin) ->
+          dt = DateTime.from_iso8601(bin)
+          Ash.Query.filter(query, created_on < ^dt)
+
+        _ ->
+          query
+      end
+
+    rows = Ash.read!(query, actor: Identity.owner_actor())
+
+    runs =
+      for r <- rows do
+        %{
+          run_id: r.id,
+          mission_id: r.mission_id,
+          status: r.status,
+          blocked_on: blocked_on(r, nil),
+          step: r.step_count,
+          tool_calls: r.tool_call_count,
+          repairs: r.repair_count,
+          parks: r.park_count,
+          error_code: r.error_code,
+          created_at: r.created_on
+        }
+      end
+
+    next_before =
+      case rows do
+        [] -> nil
+        list -> List.last(list).created_on
+      end
+
+    {:ok, %{runs: runs, next_before: next_before}}
+  end
+
   @doc false
   @spec blocked_on(map(), map() | nil) :: String.t()
   def blocked_on(%{status: :waiting, blocked_on: :review}, _reading), do: "review"
