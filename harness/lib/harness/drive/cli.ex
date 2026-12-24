@@ -22,6 +22,8 @@ defmodule Harness.Drive.CLI do
   runtime's disk; give them absolute.
   """
 
+  require Ash.Query
+
   alias Harness.Drive
 
   @usage """
@@ -29,6 +31,13 @@ defmodule Harness.Drive.CLI do
     submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
     status <run>
     runs [--status <s>[,<s>..]] [--limit <n>] [--before <iso8601>]
+    routines
+    routine add <title> --template <t> [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
+    routine edit <title> [--template <t>] [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
+    routine approve <title>
+    routine hold <title> [--reason <text>]
+    routine stop <title> [--reason <text>]
+    routine cycles <title>
     events <run> [--since <cursor>]
     diff <run>
     verdict <run>
@@ -81,13 +90,132 @@ defmodule Harness.Drive.CLI do
 
   defp dispatch(["runs" | rest], _opts) do
     with {:ok, flags} <- flags_or_usage(rest),
-         {:ok, status} <- runs_status(flags),
+         {:ok, status} <- runs_status(flags["status"]),
          :ok <- validate_positive(flags["limit"]) do
       Drive.list_runs(
         status: status,
         limit: limit_of(flags),
         before: flags["before"]
       )
+    end
+  end
+
+  defp dispatch(["routines"], _opts) do
+    rows = Harness.Mission.Routine |> Ash.read!(authorize?: false)
+
+    {:ok,
+     Enum.map(rows, fn r ->
+       %{
+         title: r.title,
+         template: r.template_title,
+         status: r.status,
+         version: r.version,
+         cadence_seconds: r.cadence_seconds,
+         max_per_day: r.max_cycles_per_day,
+         max_failures: r.max_consecutive_failures,
+         last_cycle_at: r.last_cycle_at,
+         stopped_reason: r.stopped_reason
+       }
+     end)}
+  end
+
+  defp dispatch(["routine", "add", title | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, template} <- require_flag(flags, "template") do
+      params = maybe_params(flags["params"])
+
+      Harness.Mission.Routine.declare(%{
+        title: title,
+        template_title: template,
+        selector_params: params,
+        cadence_seconds: int_flag(flags["cadence-seconds"], 86_400),
+        max_cycles_per_day: int_flag(flags["max-per-day"], 4),
+        max_consecutive_failures: int_flag(flags["max-failures"], 2)
+      })
+      |> case do
+        {:ok, r} -> {:ok, %{title: r.title, status: r.status, version: r.version}}
+        other -> other
+      end
+    end
+  end
+
+  defp dispatch(["routine", "edit", title | rest], _opts) do
+    with {:ok, r} <- fetch_routine(title),
+         {:ok, flags} <- flags_or_usage(rest) do
+      attrs =
+        [
+          {:template_title, flags["template"]},
+          {:cadence_seconds, int_flag(flags["cadence-seconds"], nil)},
+          {:max_cycles_per_day, int_flag(flags["max-per-day"], nil)},
+          {:max_consecutive_failures, int_flag(flags["max-failures"], nil)}
+        ]
+        |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+        |> Map.new()
+        |> then(
+          &if flags["params"],
+            do: Map.put(&1, :selector_params, maybe_params(flags["params"])),
+            else: &1
+        )
+
+      Harness.Mission.Routine.edit(r, attrs)
+      |> case do
+        {:ok, r} -> {:ok, %{title: r.title, status: r.status, version: r.version}}
+        other -> other
+      end
+    end
+  end
+
+  defp dispatch(["routine", "approve", title], _opts) do
+    with {:ok, r} <- fetch_routine(title) do
+      Harness.Mission.Routine.approve(r)
+      |> case do
+        {:ok, r} -> {:ok, %{title: r.title, status: r.status, version: r.version}}
+        other -> other
+      end
+    end
+  end
+
+  defp dispatch(["routine", "hold", title | rest], _opts) do
+    with {:ok, r} <- fetch_routine(title),
+         {:ok, flags} <- flags_or_usage(rest) do
+      Harness.Mission.Routine.hold(r, %{stopped_reason: flags["reason"]})
+      |> case do
+        {:ok, r} -> {:ok, %{title: r.title, status: r.status, reason: r.stopped_reason}}
+        other -> other
+      end
+    end
+  end
+
+  defp dispatch(["routine", "stop", title | rest], _opts) do
+    with {:ok, r} <- fetch_routine(title),
+         {:ok, flags} <- flags_or_usage(rest) do
+      Harness.Mission.Routine.stop(r, %{stopped_reason: flags["reason"]})
+      |> case do
+        {:ok, r} -> {:ok, %{title: r.title, status: r.status, reason: r.stopped_reason}}
+        other -> other
+      end
+    end
+  end
+
+  defp dispatch(["routine", "cycles", title], _opts) do
+    with {:ok, r} <- fetch_routine(title) do
+      rows =
+        Harness.Mission.Cycle
+        |> Ash.Query.filter(routine_id == ^r.id)
+        |> Ash.read!(authorize?: false)
+        |> Enum.sort_by(& &1.inserted_at, {:desc, DateTime})
+
+      {:ok,
+       Enum.map(rows, fn c ->
+         %{
+           cycle_id: c.id,
+           mission_id: c.mission_id,
+           version: c.version,
+           outcome: c.outcome,
+           started: c.inserted_at,
+           note: c.note
+         }
+       end)}
     end
   end
 
@@ -392,6 +520,38 @@ defmodule Harness.Drive.CLI do
   end
 
   @runs_statuses ~w(queued running waiting completed failed)
+
+  defp fetch_routine(title) do
+    Harness.Mission.Routine
+    |> Ash.Query.filter(title == ^title)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, [r]} -> {:ok, r}
+      {:ok, []} -> {:error, "no such routine: #{title}"}
+      {:ok, _} -> {:error, "duplicate routine: #{title}"}
+      {:error, e} -> {:error, reason(e)}
+    end
+  end
+
+  defp maybe_params(nil), do: %{}
+
+  defp maybe_params(json) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, m} when is_map(m) -> m
+      _ -> raise ArgumentError, "--params must be a JSON object"
+    end
+  end
+
+  defp int_flag(nil, default) when is_integer(default), do: default
+
+  defp int_flag(nil, _default), do: nil
+
+  defp int_flag(value, _default) when is_binary(value) do
+    case Integer.parse(value) do
+      {n, ""} -> n
+      _ -> raise ArgumentError, "expected an integer, got: #{value}"
+    end
+  end
 
   defp runs_status(nil), do: {:ok, nil}
   defp runs_status(""), do: {:ok, nil}

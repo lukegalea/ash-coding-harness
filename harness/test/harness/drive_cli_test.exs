@@ -76,4 +76,33 @@ defmodule Harness.DriveCLITest do
     assert {1, json} = CLI.run(["status", "not-a-uuid"])
     assert %{"error" => "not_found"} = Jason.decode!(json)
   end
+
+  test "runs takes its flags; a bad status or limit is an error, not usage" do
+    assert {2, json} = CLI.run(["runs", "--status"])
+    assert %{"error" => "usage"} = Jason.decode!(json)
+
+    assert {1, json} = CLI.run(["runs", "--status", "bogus"])
+    assert Jason.decode!(json)["error"] =~ "--status"
+
+    assert {1, json} = CLI.run(["runs", "--limit", "0"])
+    assert Jason.decode!(json)["error"] =~ "--limit"
+  end
+
+  test "routine verbs name a routine that does not exist as not_found" do
+    for argv <- [
+          ["routine", "approve", "no-such"],
+          ["routine", "hold", "no-such", "--reason", "r"],
+          ["routine", "stop", "no-such", "--reason", "r"],
+          ["routine", "cycles", "no-such"],
+          ["routine", "edit", "no-such"]
+        ] do
+      assert {1, json} = CLI.run(argv)
+      assert Jason.decode!(json)["error"] =~ "no such routine"
+    end
+  end
+
+  test "routine add without --template is an error naming the flag" do
+    assert {1, json} = CLI.run(["routine", "add", "x"])
+    assert Jason.decode!(json)["error"] =~ "--template"
+  end
 end
