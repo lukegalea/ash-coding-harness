@@ -21,7 +21,6 @@ defmodule Harness.Drive.Port do
   could mistake for a measured one (the ontology grader's rule: unknown is never `in`).
   """
 
-  @contract "docs/design/p2p-port-contract.md"
   @default_timeout_ms 180_000
 
   @doc "Does the workspace carry the port? A non-executable `bin/p2p` is no port."

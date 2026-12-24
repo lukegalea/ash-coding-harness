@@ -39,6 +39,14 @@ defmodule Harness.Drive.CLI do
     release <run>
     land <run> [--task-file <path>]
     pin-move <repo> <sha> [--issue <id>] [--note <text>] [--execute] [--root <path>]
+    peers add <name> --card <url> [--workspace <w>] [--lane <lane>]
+    peers ls
+    peers hello [--name <n>] [--lane <lane>] [--secret <s>]
+    send <peer> --subject <s> --body <b> [--thread <id>]
+    inbox [--all true]
+    read <id>
+    mem set <key> <value...>
+    mem get <key>
   """
 
   @doc "Run `argv`; `opts` may carry `:task_text` (a `submit`'s task file, read by the caller)."
@@ -120,7 +128,107 @@ defmodule Harness.Drive.CLI do
     end
   end
 
+  # The mesh verbs: the peer registry, the hello round, send/inbox/read and the shared
+  # memory. Everything is one JSON answer like every other verb.
+  defp dispatch(["peers", "add", name | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, card} <- require_flag(flags, "card") do
+      Harness.Mesh.Peer
+      |> Ash.Changeset.for_create(:register, %{
+        name: name,
+        card_url: card,
+        workspace: flags["workspace"],
+        lane: flags["lane"]
+      })
+      |> Ash.create(authorize?: false)
+      |> case do
+        {:ok, peer} -> {:ok, %{name: peer.name, card: peer.card_url}}
+        e -> e
+      end
+    end
+  end
+
+  defp dispatch(["peers", "ls"], _opts) do
+    peers = Harness.Mesh.Peer |> Ash.read!(authorize?: false)
+
+    {:ok,
+     for p <- peers do
+       %{
+         name: p.name,
+         card: p.card_url,
+         workspace: p.workspace,
+         lane: p.lane,
+         last_seen: iso_or_nil(p.last_seen_at)
+       }
+     end}
+  end
+
+  defp dispatch(["peers", "hello" | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest) do
+      {:ok,
+       Harness.Mesh.hello(
+         name: flags["name"],
+         lane: flags["lane"],
+         secret: flags["secret"]
+       )
+       |> Enum.map(fn {peer, outcome} -> %{peer: peer, outcome: outcome} end)}
+    end
+  end
+
+  defp dispatch(["send", peer | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, subject} <- require_flag(flags, "subject"),
+         {:ok, body} <- require_flag(flags, "body") do
+      Harness.Mesh.send(peer, subject, body, thread_id: flags["thread"])
+    end
+  end
+
+  defp dispatch(["inbox" | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest) do
+      unread = flags["all"] != "true"
+
+      {:ok,
+       for m <- Harness.Mesh.inbox(unread) do
+         %{id: m.id, from: m.peer, subject: m.subject, at: iso_or_nil(m.inserted_at)}
+       end}
+    end
+  end
+
+  defp dispatch(["read", id], _opts) do
+    case Harness.Mesh.read_message(id) do
+      {:ok, m} ->
+        {:ok, %{id: m.id, from: m.peer, subject: m.subject, text: m.body, thread: m.thread_id}}
+
+      e ->
+        e
+    end
+  end
+
+  defp dispatch(["mem", "set", key | value_words], _opts) do
+    case value_words do
+      [] -> {:error, "mem set needs a value"}
+      words -> {:ok, Harness.Mesh.mem_set(key, Enum.join(words, " "))}
+    end
+  end
+
+  defp dispatch(["mem", "get", key], _opts) do
+    case Harness.Mesh.mem_get(key) do
+      {:ok, value} -> {:ok, %{key: key, value: value}}
+      e -> e
+    end
+  end
+
   defp dispatch(_other, _opts), do: :usage
+
+  defp require_flag(flags, name) do
+    case flags[name] do
+      nil -> {:error, "--#{name} is required"}
+      v -> {:ok, v}
+    end
+  end
+
+  defp iso_or_nil(nil), do: nil
+  defp iso_or_nil(dt), do: DateTime.to_iso8601(dt)
 
   # A land's task text: from the caller-read file (--task-file), or what the caller passed in
   # opts like a submit's task_text.

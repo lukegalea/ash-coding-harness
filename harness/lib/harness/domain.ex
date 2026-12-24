@@ -26,5 +26,8 @@ defmodule Harness.Domain do
     resource(Harness.Checkpoint)
     resource(Harness.Objection)
     resource(Harness.Execution.Evidence)
+    resource(Harness.Mesh.Peer)
+    resource(Harness.Mesh.Message)
+    resource(Harness.Mesh.Memory)
   end
 end
