@@ -182,7 +182,7 @@ defmodule Harness.Drive.Integration do
   # is a conflict only when it is on the same base commit and its scope overlaps; disjoint
   # scopes land together, which is the acceptance's second clause. A landing never survives
   # the process that runs it, so rows are removed in `after` and nothing needs a sweeper.
-  defp lock(workspace, checkout, scope, run_id, fun) do
+  defp lock(_workspace, checkout, scope, run_id, fun) do
     start_table()
     :ets.insert(@table, {run_id, checkout.base, scope, run_id})
 
@@ -230,7 +230,7 @@ defmodule Harness.Drive.Integration do
 
   # --- the landing ---------------------------------------------------------------------------
 
-  defp land_checkout(workspace, checkout, run, task, landing_branch) do
+  defp land_checkout(workspace, _checkout, run, task, landing_branch) do
     with {:ok, fresh} <- fresh_base(workspace, landing_branch),
          :ok <- rebase(workspace, fresh, run),
          :ok <- gate(workspace, task) do
@@ -275,7 +275,7 @@ defmodule Harness.Drive.Integration do
   # The design's narrow continue run: the ended run's conversation carries on in the same
   # workspace, told which files conflict and what the fresh base is; its tests decide the
   # outcome, and landing the resolution is a later land/2.
-  defp start_continue(workspace, run_id, files, fresh) do
+  defp start_continue(_workspace, run_id, files, fresh) do
     note =
       "Landing the change conflicted on: " <>
         Enum.join(files, ", ") <>

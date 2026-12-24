@@ -137,10 +137,6 @@ defmodule Harness.Vendor.Pin do
     Regex.compile!("^\\| `" <> repo <> "` \\| `([0-9a-f]{40})` \\|", "m")
   end
 
-  defp row_regex_any(repo) when is_binary(repo) do
-    Regex.compile!("^\\| `" <> repo <> "` \\| `[^`]+` \\|", "m")
-  end
-
   # The plan's row: the matched table line with its sha column (the fourth backtick field)
   # rewritten; note and url columns stay as they are. The line is matched whole — a prefix
   # match would drop the columns after the sha.

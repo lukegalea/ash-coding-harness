@@ -53,7 +53,11 @@ defmodule Harness.Application do
       # The per-workspace daemon pool (P3): one ash_agent.serve daemon per
       # workspace worktree on a registry port; the durable mirror is
       # Harness.Mission.DaemonRegistry.
-      Harness.Daemons.Pool
+      Harness.Daemons.Pool,
+      # The A2A peer surface: an agent card and an RPC endpoint on
+      # HARNESS_MESH_PORT; without the port it starts as a no-op worker, so a
+      # harness that is not part of a mesh exposes nothing.
+      Harness.Mesh.Surface
     ]
 
     with {:ok, pid} <- Supervisor.start_link(children, strategy: :one_for_one) do
