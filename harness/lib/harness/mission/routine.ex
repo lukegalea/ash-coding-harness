@@ -168,7 +168,10 @@ defmodule Harness.Mission.Routine do
 
   code_interface do
     define(:declare, action: :declare)
-    define(:by_title, args: [:title], action: :read, get?: true)
+    define(:edit, action: :edit)
+    define(:approve, action: :approve)
+    define(:hold, action: :hold)
+    define(:stop, action: :stop)
   end
 end
 
