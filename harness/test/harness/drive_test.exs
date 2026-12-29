@@ -655,6 +655,74 @@ defmodule Harness.DriveTest do
       table
     end
 
+    test "a met run nobody accepted does not land, even with a clean workspace", %{
+      repo: repo,
+      key: key,
+      worktrees: worktrees
+    } do
+      # The agent commits its own work during the run (a clean workspace), and the
+      # done-condition grades the task's own probe met: completed, met, nobody accepted.
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      worktree = Path.join(worktrees, key)
+      File.mkdir_p!(Path.join(worktree, "lib"))
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
+      git!(worktree, ["add", "-A"])
+
+      git!(worktree, [
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@x",
+        "commit",
+        "-qm",
+        "the run's work"
+      ])
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs ->
+          [
+            %{
+              "id" => "task-test",
+              "kind" => "probe",
+              "command" => "test -f lib/greeting.txt",
+              "exit" => 0,
+              "output" => ""
+            }
+          ]
+        end
+      )
+
+      assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+      assert git!(worktree, ["status", "--porcelain"]) == ""
+
+      assert {:error, error} = Drive.land(run_id, task: @task)
+      assert error =~ "was not accepted" and error =~ run_id
+      assert File.dir?(worktree)
+      assert git!(repo, ["rev-parse", "main"]) != git!(worktree, ["rev-parse", "HEAD"])
+      assert Harness.Drive.Landing.for_run(run_id) == []
+
+      # The person's accept on a completed run answers but records nothing yet
+      # (the filed ash_agent ask): the verdict keeps the bare met, and the run
+      # still cannot land. When ash_agent records the acceptance, this flips:
+      # the record carries the diff digest, land requires it, and this landing
+      # succeeds.
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+
+      assert {:ok, %{status: :completed, decision: :accept}} =
+               Drive.decide(run_id, :accept, digest: digest)
+
+      run = Ash.get!(Harness.Execution.Run, run_id, actor: @owner)
+      assert %{verdict: %{"verdict" => "met"}} = run
+      refute match?(%{verdict: %{"decision" => _}}, run)
+
+      assert {:error, error} = Drive.land(run_id, task: @task)
+      assert error =~ "was not accepted" and error =~ run_id
+      assert Harness.Drive.Landing.for_run(run_id) == []
+    end
+
     test "a completed, accepted run lands: the base branch moves, the checkout is released",
          %{repo: repo, key: key, worktrees: worktrees} do
       run_id = accepted_run!(repo, worktrees, key, @task)
