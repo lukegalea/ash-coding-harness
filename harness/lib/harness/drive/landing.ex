@@ -33,6 +33,14 @@ defmodule Harness.Drive.Landing do
     # (`:skipped`).
     attribute(:gate, :string, allow_nil?: false, public?: true)
 
+    # The judging test at the base commit: `:red` (it failed there — it tests
+    # the change), `:green` (it passed without the change — it proves nothing)
+    # or `:skipped` (the task declared none).
+    attribute(:base_gate, :string, allow_nil?: false, public?: true)
+
+    # SHA-256 of the judging test command at land, as the bound digest.
+    attribute(:test_digest, :string, public?: true)
+
     create_timestamp(:landed_at)
   end
 
@@ -41,7 +49,16 @@ defmodule Harness.Drive.Landing do
 
     create :record do
       primary?(true)
-      accept([:run_id, :accepted_commit, :landed_commit, :branch, :gate])
+
+      accept([
+        :run_id,
+        :accepted_commit,
+        :landed_commit,
+        :branch,
+        :gate,
+        :base_gate,
+        :test_digest
+      ])
     end
   end
 

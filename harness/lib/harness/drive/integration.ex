@@ -238,10 +238,76 @@ defmodule Harness.Drive.Integration do
     with :ok <- refuse_dirty(workspace),
          {:ok, accepted} <- accepted_commit(workspace),
          {:ok, fresh} <- fresh_base(workspace, landing_branch),
+         :ok <- judging_test_unchanged(run, task),
          :ok <- rebase(workspace, fresh, run),
-         {:ok, gate_result} <- gate(workspace, task) do
-      merge(workspace, run.id, landing_branch, fresh, accepted, gate_result)
+         {:ok, gate_result} <- gate(workspace, task),
+         {:ok, base_gate} <- gate_on_base(workspace, fresh, task) do
+      merge(
+        workspace,
+        run.id,
+        landing_branch,
+        fresh,
+        accepted,
+        gate_result,
+        base_gate,
+        test_digest(task.test)
+      )
     end
+  end
+
+  # The judging test is the task's own check command, bound at submit (the mission's
+  # AC-check criterion carries it). If the command land/2 was handed differs from the
+  # one the mission was defined with, the run would be judged by a different test than
+  # the one it was submitted against — refused.
+  defp judging_test_unchanged(run, task) do
+    with {:ok, mission} <- mission_of(run) do
+      submitted =
+        mission.criteria
+        |> Enum.flat_map(&Map.get(&1, "observe", []))
+        |> Enum.find(%{"command" => nil}, &(&1["check"] == "task-test"))
+        |> Map.get("command")
+
+      if submitted == task.test,
+        do: :ok,
+        else:
+          {:error,
+           "the judging test changed between submit and land: submitted #{inspect(submitted)}, land was handed #{inspect(task.test)}"}
+    end
+  end
+
+  defp mission_of(%{mission_id: mission_id}) when not is_nil(mission_id) do
+    Ash.get(Harness.Execution.Mission, mission_id, actor: Identity.owner_actor())
+  end
+
+  defp mission_of(_run), do: {:error, "the run has no mission"}
+
+  # Red on base: the judging test is run at the base commit (detached, in this
+  # worktree, with the change's commits left on their branch) and is expected to
+  # fail there. Green on base is recorded, not refused — a test that passes
+  # without the change proves nothing, and the receipt says so.
+  defp gate_on_base(workspace, fresh, task) do
+    with {:ok, _} <- Checkout.git(workspace.path, ["checkout", "--detach", fresh]) do
+      # The gate failing at the base is the red the design wants: it fails
+      # without the change. Passing at the base is green — it proves nothing.
+      result =
+        case gate(workspace, task) do
+          {:ok, :ran} -> :green
+          {:ok, :skipped} -> :skipped
+          {:gate, _} -> :red
+        end
+
+      Checkout.git(workspace.path, ["checkout", workspace.branch])
+      {:ok, result}
+    else
+      {:error, reason} -> {:error, "cannot run the judging test on the base: " <> reason}
+    end
+  end
+
+  defp test_digest(nil), do: nil
+
+  defp test_digest(command) when is_binary(command) do
+    # Not a pipe: :crypto.hash's first argument is the type, never the data.
+    Base.encode16(:crypto.hash(:sha256, command), case: :lower)
   end
 
   # The design's refusal: work that is not committed cannot be carried by a
@@ -344,7 +410,16 @@ defmodule Harness.Drive.Integration do
   # only if it is still where the rebase based it. A landing that raced
   # another mover fails here instead of landing over what moved — the
   # worktree is left alone, and a later land/2 re-reads and tries again.
-  defp merge(workspace, run_id, landing_branch, fresh, accepted_commit, gate_result) do
+  defp merge(
+         workspace,
+         run_id,
+         landing_branch,
+         fresh,
+         accepted_commit,
+         gate_result,
+         base_gate,
+         test_digest
+       ) do
     with {:ok, sha} <- Checkout.git(workspace.path, ["rev-parse", "HEAD"]),
          {:ok, common} <-
            Checkout.git(workspace.path, [
@@ -359,7 +434,15 @@ defmodule Harness.Drive.Integration do
       Checkout.release(workspace.path, workspace.branch, String.trim(sha))
       Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
 
-      receipt(run_id, accepted_commit, String.trim(sha), landing_branch, gate_result)
+      receipt(
+        run_id,
+        accepted_commit,
+        String.trim(sha),
+        landing_branch,
+        gate_result,
+        base_gate,
+        test_digest
+      )
 
       {:ok, %{run_id: run_id, commit: String.trim(sha), branch: landing_branch}}
     else
@@ -395,8 +478,17 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  @spec receipt(String.t(), String.t(), String.t(), String.t(), atom()) :: Ash.Resource.record()
-  defp receipt(run_id, accepted_commit, landed_commit, branch, gate_result) do
+  @spec receipt(String.t(), String.t(), String.t(), String.t(), atom(), atom(), String.t() | nil) ::
+          Ash.Resource.record()
+  defp receipt(
+         run_id,
+         accepted_commit,
+         landed_commit,
+         branch,
+         gate_result,
+         base_gate,
+         test_digest
+       ) do
     Ash.create!(
       Harness.Drive.Landing,
       %{
@@ -404,7 +496,9 @@ defmodule Harness.Drive.Integration do
         accepted_commit: accepted_commit,
         landed_commit: landed_commit,
         branch: branch,
-        gate: to_string(gate_result)
+        gate: to_string(gate_result),
+        base_gate: to_string(base_gate),
+        test_digest: test_digest
       },
       domain: Harness.Domain,
       authorize?: false
