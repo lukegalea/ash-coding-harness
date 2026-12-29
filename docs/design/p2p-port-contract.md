@@ -83,7 +83,7 @@ https://<authority>/<slice_id>/<type>/<id>[?as_of=<ISO 8601>][#<attribute>]
 |---|---|---|---|
 | `setup` | no arguments | exit `0` and `{"ok": true}`; creates or migrates an empty store, idempotent | yes, once per stage on a fresh database |
 | `import <dir>` | the slice directory | `{documents, items, events, persons, rejected: [{row, reason}]}`: the four counts must equal the key's, `rejected` must be `[]`; the grader imports twice and the second report must equal the first | yes, twice per stage |
-| `ask <cq-id> <params>` | stage 1: one instance's parameters (`item`, `document`, `vendor` or `company` as addresses; `as_of`; `window: {from, to}`); stages 2 and 3: `CQ-1.05`, `CQ-1.10` (`item`, `as_of`) and `CQ-3.09` (`company`, `kind`) | `{answer, evidence: [address]}`; `answer` compared by the CQ's answer type, `evidence` checked as in section 5 (stage 1 only) | yes |
+| `ask <cq-id> <params>` | stage 1: one instance's parameters (`item`, `document`, `vendor` or `company` as addresses; `as_of`; `window: {from, to}`); stages 2 and 3: `CQ-1.05`, `CQ-1.10` (`item`, `as_of`) and `CQ-3.09` (`company`, `kind`) | `{answer, evidence: [address], gap}`; `answer` compared by the CQ's answer type, `evidence` checked as in section 5 (stage 1 only); when the data cannot answer, `answer` is null, `evidence` is empty and `gap` names why: `unreadable`, `failed`, `erased`, `not_recorded`, `archived` | yes |
 | `request <kind> <params>` | `{"request_id", "subject": "<item address>", "amount", "as"}`; kinds `clear_out_of_tolerance`, `release_payment_block`, `exceed_limit` | exit code; on refusal `error.code`; else `status`, `needs_approval`, `rule` (a rule address), `eligible_approvers` (as a set); a replay is compared whole with the first response | yes |
 | `approve <request_id>` | `{"as"}` | exit code; on refusal `error.code`; else `status` and whether `effect` is non-null | yes |
 | `reject <request_id>` | `{"as"}` | as `approve` | yes |
@@ -130,6 +130,9 @@ Each competency question's template carries `min_evidence`:
 - The answer's `evidence` must contain every address of the minimal support, hold at most
   `max(floor, factor × |minimal support|)` addresses, and every address in it must resolve in the slice.
 - Evidence missing from an otherwise right answer is `unknown`, never `in`.
+- A key instance whose answer is null expects a gap and names the kind it expects in its own `gap` field: it is
+  `in` only when the run answers null with the same kind, `unknown` on another kind or on none, `out` when the run
+  answers where none should exist. Its evidence is not checked.
 
 ## 6. Operator page
 
@@ -146,10 +149,11 @@ The page and the CLI share one store and one policy.
 - One verdict row per instance id: `verdict` (`in`, `out` or `unknown`), `met` (true only for `in`),
   `why`, the checks that ran, and the grader's version and the SHA-256 of its source.
 - `unknown` is anything the grader could not measure: no candidate, a failed `setup` or `import`, a call
-  that timed out or printed no parseable JSON, a key that moved or does not fit its template, an instance
-  whose presupposition fails, evidence not returned, a browser failure. `unknown` never counts as met.
-- `out` is a measured miss: a wrong answer, a wrong exit code or reason code, evidence that lacks the
-  minimal support, exceeds the cap or does not resolve.
+  that timed out or printed no parseable JSON, no answer, an answer of null (a gap: the row's `why` names the
+  kind, `gap: <kind>`), a key that moved or does not fit its template, an instance whose presupposition fails,
+  evidence not returned, a browser failure. `unknown` never counts as met.
+- `out` is a measured miss: a wrong answer, answering where the key expects a gap, a wrong exit code or reason
+  code, evidence that lacks the minimal support, exceeds the cap or does not resolve.
 - The grader refuses to grade at all, and names what it saw, when candidate code is loaded in its own
   process or runs beside it in its container other than through this port.
 - The same inputs give the same verdict rows, byte for byte. The grader version is pinned per fire; a
