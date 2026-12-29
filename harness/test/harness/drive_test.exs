@@ -670,6 +670,45 @@ defmodule Harness.DriveTest do
       refute File.dir?(Path.join(worktrees, key))
     end
 
+    test "landing refuses work that is not committed, naming it, and leaves the worktree alone",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      worktree = Path.join(worktrees, key)
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "changed after acceptance\n")
+
+      assert {:error, reason} = Drive.land(run_id, task: @task)
+      assert reason =~ "uncommitted or untracked work"
+      assert reason =~ "lib/greeting.txt"
+      assert File.exists?(Path.join(worktree, "lib/greeting.txt"))
+      refute String.contains?(git!(repo, ["ls-tree", "--name-only", "main"]), "greeting.txt")
+    end
+
+    test "the landing branch is moved only if it is still where the rebase based it",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      # The task's gate is itself the racer: it moves main to a fresh commit while
+      # the landing holds. The landing's compare-and-swap must refuse to land over it.
+      task = """
+      ---
+      title: Race the landing branch
+      test: git -c user.name=h -c user.email=h@x commit-tree refs/heads/main^{tree} -m race | git update-ref refs/heads/main "$(cat)"
+      scope:
+        - lib/**
+      ---
+      Move the landing branch out from under the landing.
+      """
+
+      run_id = accepted_run!(repo, worktrees, key, task)
+      base = git!(repo, ["rev-parse", "main"])
+
+      assert {:error, reason} = Drive.land(run_id, task: task, base_branch: "main")
+      assert reason =~ "moved while landing"
+
+      # The gate moved main: the landing refused to land over it, and the worktree
+      # with the rebased work is left alone.
+      refute git!(repo, ["rev-parse", "main"]) == base
+      assert File.dir?(Path.join(worktrees, key))
+    end
+
     test "a landing whose scope overlaps one already in flight is refused with the run to follow; disjoint scopes land together",
          %{repo: repo, key: key, worktrees: worktrees} do
       run_id = accepted_run!(repo, worktrees, key, @task)

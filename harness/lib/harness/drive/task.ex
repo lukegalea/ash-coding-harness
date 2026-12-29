@@ -355,8 +355,20 @@ defmodule Harness.Drive.Task do
     {String.trim(key), if(value == "", do: nil, else: unquote_value(value))}
   end
 
+  # A value wrapped in a matched pair of quotes loses the pair — one layer.
+  # A value that merely contains quotes (a gate command, say) is kept as
+  # written: trimming quote characters from the ends would eat the closing
+  # quote of an embedded `"..."` and break the command.
   defp unquote_value(value) do
-    value |> String.trim() |> String.trim("\"") |> String.trim("'")
+    value = String.trim(value)
+    unpair(value, "\"") || unpair(value, "'") || value
+  end
+
+  defp unpair(value, quote) do
+    if String.length(value) >= 2 and String.starts_with?(value, quote) and
+         String.ends_with?(value, quote),
+       do: String.slice(value, 1, String.length(value) - 2),
+       else: nil
   end
 
   @doc """
