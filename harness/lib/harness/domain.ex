@@ -32,5 +32,9 @@ defmodule Harness.Domain do
     resource(Harness.Mission.Template)
     resource(Harness.Mission.Routine)
     resource(Harness.Mission.Cycle)
+    resource(Harness.Work.Item)
+    resource(Harness.Work.Ref)
+    resource(Harness.Work.Assertion)
+    resource(Harness.Work.Outbound)
   end
 end

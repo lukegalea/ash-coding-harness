@@ -17,7 +17,7 @@ below is generated from the JSON.
 flowchart LR
 
   subgraph execution["Execution"]
-    ctx_harness["Harness<br/>22 resources"]
+    ctx_harness["Harness<br/>26 resources"]
     ctx_business-exemplar["Business exemplar<br/>4 resources"]
   end
   subgraph observability["Observability"]
@@ -63,7 +63,7 @@ The one domain of the harness, kept small on purpose: one tenant, one owner. Its
 | **ModelCall** | The journal row for one model call: opened at call time, closed with its usage. |
 | **Note** | A note an agent recorded: a run's output, or an observation mid-loop. Owners only. |
 
-**Resources** — 22 introspected
+**Resources** — 26 introspected
 
 | Resource | Description | Aggregates | Calculations |
 |---|---|---|---|
@@ -89,6 +89,10 @@ The one domain of the harness, kept small on purpose: one tenant, one owner. Its
 | `Harness.Objection` | — | 0 | 0 |
 | `Harness.RepoFile` | — | 0 | 0 |
 | `Harness.ToolCall` | — | 0 | 0 |
+| `Harness.Work.Assertion` | — | 0 | 0 |
+| `Harness.Work.Item` | — | 0 | 0 |
+| `Harness.Work.Outbound` | — | 0 | 0 |
+| `Harness.Work.Ref` | — | 0 | 0 |
 
 
 <!-- domain-map:context:harness:end -->
