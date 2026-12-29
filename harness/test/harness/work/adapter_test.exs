@@ -86,7 +86,7 @@ defmodule Harness.Work.AdapterTest do
       assert {:external_id, "775c5716-5302-4617-bb9f-2cd843911268"} in fields
       # `updated_by_id` is "None": Plane itself, or an automation there.
       assert {:origin, :import} in fields
-      assert {:echo, false} in fields
+      assert {:echo, nil} in fields
       assert %{"state" => "active", "title" => "webhook test 3"} = fields[:attributes]
 
       landed = land(fields)
@@ -162,7 +162,7 @@ defmodule Harness.Work.AdapterTest do
 
       assert {:origin, :human} in fields
       assert {:actor, "a-person"} in fields
-      assert {:echo, false} in fields
+      assert {:echo, nil} in fields
     end
 
     test "a body that is not signed with the secret fails" do
@@ -231,7 +231,7 @@ defmodule Harness.Work.AdapterTest do
       bot = put(parse(@linear_update), ["actor", "type"], "integration")
       {:ok, fields} = Linear.decode(bot, @linear_config)
       assert {:origin, :import} in fields
-      assert {:echo, false} in fields
+      assert {:echo, nil} in fields
     end
 
     test "a removal is ignored until the sync can withdraw" do

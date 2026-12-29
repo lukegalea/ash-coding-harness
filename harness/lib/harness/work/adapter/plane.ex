@@ -30,7 +30,9 @@ defmodule Harness.Work.Adapter.Plane do
 
   `updated_by_id` naming someone other than the harness is a person's edit
   (`origin: :human`, who in `actor`). `updated_by_id` null is Plane itself
-  or an automation there (`origin: :import`).
+  or an automation there (`origin: :import`). In both of those the adapter
+  leaves `echo` unsaid: whether it is the harness's own write coming back is
+  decided by the version, against what `Harness.Work.Egress` last wrote.
   """
 
   @behaviour Harness.Work.Adapter
@@ -56,6 +58,46 @@ defmodule Harness.Work.Adapter.Plane do
 
   @impl true
   def verify(raw_body, headers, secret), do: Adapter.signed?(raw_body, headers, @header, secret)
+
+  @doc "Plane writes the state of a work item; nothing else of the harness's is written."
+  @impl true
+  def writable, do: ["state"]
+
+  @doc """
+  Sets a work item's state through Plane's v2 API.
+
+  The egress config names `base_url`, `workspace` (the slug), `token_var`
+  (the environment variable holding the API key) and `state_ids`, which maps
+  each project to its own state ids by canonical state: Plane's states are
+  per project, so a canonical state is a different id in each.
+  """
+  @impl true
+  def write(ref, change, config) do
+    with {:ok, state_id} <- state_id(ref.project, change.attributes["state"], config[:state_ids]),
+         {:ok, token} <- Adapter.credential(config) do
+      url =
+        "#{base_url(config)}/api/v2/workspaces/#{config[:workspace]}/projects/#{ref.project}/work-items/#{ref.external_id}/"
+
+      case Adapter.request(:patch, url, [{"x-api-key", token}], %{"state_id" => state_id}, config) do
+        {:ok, 200, %{"updated_at" => version}} -> {:ok, %{version: version}}
+        {:ok, status, _body} -> {:error, {:http, status}}
+        {:error, _} = error -> error
+      end
+    end
+  end
+
+  defp base_url(config), do: config[:base_url] || "https://plane.invalid"
+
+  defp state_id(_project, nil, _table), do: {:error, {:nothing_to_write, "plane"}}
+
+  defp state_id(project, state, table) when is_map(table) do
+    case table[project][state] do
+      nil -> {:error, {:unmapped_state, state}}
+      id -> {:ok, id}
+    end
+  end
+
+  defp state_id(_project, _state, _table), do: {:error, {:unmapped_state, :no_table}}
 
   @impl true
   def decode(payload, config) when is_map(payload) and is_map(config) do
@@ -106,11 +148,14 @@ defmodule Harness.Work.Adapter.Plane do
     updated_at = Adapter.time(data["updated_at"])
     who = data["updated_by_id"]
 
+    # The adapter says `true` only when it knows the change is the harness's
+    # own. Otherwise it says nothing (`nil`), and the ingress decides by the
+    # version against what the harness last wrote.
     {origin, actor, echo} =
       cond do
         who == config[:self_user_id] and is_binary(who) -> {:import, who, true}
-        is_binary(who) -> {:human, who, false}
-        true -> {:import, nil, false}
+        is_binary(who) -> {:human, who, nil}
+        true -> {:import, nil, nil}
       end
 
     attributes =
