@@ -182,6 +182,13 @@ gate        = "mix precommit && mix test"
 2. **`ash_repo`:** environment contract and provision gate, then `integration.land`, then
    `pin.move`.
 3. **`ash_work`:** two-way for the first two providers, then Jira transitions.
+   Landed as harness modules under `Harness.Work`, as `ash_repo` landed, since the harness is
+   its first consumer: the canonical item, its references, the assertions and the ingress with
+   the echo, the policy as data, and the agent's verbs; then adapters for Plane and Linear's
+   notifications. Both systems sort their states into a few workflow groups that are stable
+   across projects, so an adapter decodes by group first and lets a per-project table override
+   by state name; a state it cannot place says nothing. Writing back to a system, and Jira's
+   transitions, are not built.
 4. **`ash_governance`:** can run beside the spike; it needs no provider sync.
 5. Forgejo and multi-organisation GitHub adapters, scope leases, cross-repository ChangeSets,
    Studio screens, a dispatcher hook that submits a Drive task from a backlog event.

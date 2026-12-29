@@ -64,7 +64,36 @@ defmodule Harness.Mesh.Surface do
     end
   end
 
+  # A source system's signed notification. There is no bearer here: the
+  # body's own signature is the credential, so the raw body is read first
+  # and nothing is parsed before it checks out.
+  def call(%{method: "POST", path_info: ["webhooks", system]} = conn, _opts) do
+    {:ok, raw, conn} = Plug.Conn.read_body(conn, length: 1_048_576)
+
+    case Harness.Work.Intake.webhook(system, raw, Map.new(conn.req_headers)) do
+      {:ok, status, _info} ->
+        reply_json(conn, 200, %{"status" => to_string(status)})
+
+      {:error, :unknown_system} ->
+        reply_json(conn, 404, %{"error" => "unknown_system"})
+
+      {:error, :bad_signature} ->
+        reply_json(conn, 401, %{"error" => "bad_signature"})
+
+      # Not ours to fix: say so once, so the system does not retry a
+      # notification that will never land.
+      {:error, reason} ->
+        reply_json(conn, 202, %{"error" => to_string(inspect(reason))})
+    end
+  end
+
   def call(conn, _opts), do: send_resp(conn, 404, "not found")
+
+  defp reply_json(conn, status, body) do
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(status, Jason.encode!(body))
+  end
 
   # -- the rpc methods -------------------------------------------------------
 
