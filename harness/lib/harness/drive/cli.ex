@@ -7,6 +7,11 @@ defmodule Harness.Drive.CLI do
       harness submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
       harness status <run>
       harness runs [--status <s>[,<s>..]] [--limit <n>] [--before <iso8601>]
+      harness backlog [--state <s>[,<s>..]] [--limit <n>]
+      harness work show <item>
+      harness work claim <item> [--run <run>]
+      harness work update <item> [--state <s>] [--owner <o>] [--title <t>] [--description <d>]
+      harness work link <item> --system <s> --project <p> --id <x> [--key <k>] [--url <u>]
       harness events <run> [--since <cursor>]
       harness diff <run>
       harness verdict <run>
@@ -31,6 +36,11 @@ defmodule Harness.Drive.CLI do
     submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
     status <run>
     runs [--status <s>[,<s>..]] [--limit <n>] [--before <iso8601>]
+    backlog [--state <s>[,<s>..]] [--limit <n>]
+    work show <item>
+    work claim <item> [--run <run>]
+    work update <item> [--state <s>] [--owner <o>] [--title <t>] [--description <d>]
+    work link <item> --system <s> --project <p> --id <x> [--key <k>] [--url <u>]
     routines
     routine add <title> --template <t> [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
     routine edit <title> [--template <t>] [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
@@ -96,6 +106,37 @@ defmodule Harness.Drive.CLI do
         status: status,
         limit: limit_of(flags),
         before: flags["before"]
+      )
+    end
+  end
+
+  defp dispatch(["backlog" | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, states} <- work_states(flags["state"]),
+         :ok <- validate_positive(flags["limit"]) do
+      {:ok, Harness.Work.backlog_next(states: states, limit: limit_of(flags))}
+    end
+  end
+
+  defp dispatch(["work", "show", id], _opts), do: Harness.Work.show(id)
+
+  defp dispatch(["work", "claim", id | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         do: Harness.Work.claim(id, flags["run"])
+  end
+
+  defp dispatch(["work", "update", id | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         {:ok, attributes} <- work_attributes(flags),
+         do: Harness.Work.update(id, attributes)
+  end
+
+  defp dispatch(["work", "link", id | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest),
+         :ok <- need(flags, ~w(system project id), "work link") do
+      Harness.Work.link(id, flags["system"], flags["project"], flags["id"],
+        external_key: flags["key"],
+        url: flags["url"]
       )
     end
   end
@@ -551,6 +592,39 @@ defmodule Harness.Drive.CLI do
       {n, ""} -> n
       _ -> raise ArgumentError, "expected an integer, got: #{value}"
     end
+  end
+
+  defp need(flags, names, verb) do
+    missing = Enum.reject(names, &(flags[&1] not in [nil, ""]))
+
+    if missing == [],
+      do: :ok,
+      else: {:error, "#{verb} needs --#{Enum.join(missing, ", --")}"}
+  end
+
+  @work_state_names Enum.map(Harness.Work.States.all(), &Atom.to_string/1)
+
+  defp work_states(nil), do: {:ok, [:open]}
+
+  defp work_states(value) when is_binary(value) do
+    names = String.split(value, ",", trim: true)
+
+    if Enum.all?(names, &(&1 in @work_state_names)),
+      do: {:ok, Enum.map(names, &String.to_existing_atom/1)},
+      else: {:error, "--state must name canonical states: #{Enum.join(@work_state_names, ", ")}"}
+  end
+
+  @work_attributes ~w(state owner title description)
+
+  defp work_attributes(flags) do
+    attributes =
+      flags
+      |> Map.take(@work_attributes)
+      |> Map.new(fn {k, v} -> {k, to_string(v)} end)
+
+    if attributes == %{},
+      do: {:error, "nothing to update: give --state, --owner, --title or --description"},
+      else: {:ok, attributes}
   end
 
   defp runs_status(nil), do: {:ok, nil}

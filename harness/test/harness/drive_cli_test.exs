@@ -105,4 +105,32 @@ defmodule Harness.DriveCLITest do
     assert {1, json} = CLI.run(["routine", "add", "x"])
     assert Jason.decode!(json)["error"] =~ "--template"
   end
+
+  test "work verbs name an item that does not exist as not_found" do
+    for argv <- [
+          ["work", "show", Ecto.UUID.generate()],
+          ["work", "claim", "not-an-id"],
+          ["work", "update", Ecto.UUID.generate(), "--state", "done"],
+          ["work", "link", "x", "--system", "s", "--project", "p", "--id", "i"]
+        ] do
+      assert {1, json} = CLI.run(argv)
+      assert Jason.decode!(json)["error"] == "not_found", "#{inspect(argv)}"
+    end
+  end
+
+  test "work verbs say what they need" do
+    id = Ecto.UUID.generate()
+
+    assert {1, json} = CLI.run(["work", "update", id])
+    assert Jason.decode!(json)["error"] =~ "--state"
+
+    assert {1, json} = CLI.run(["work", "link", id, "--system", "s"])
+    assert Jason.decode!(json)["error"] == "work link needs --project, --id"
+
+    assert {1, json} = CLI.run(["backlog", "--state", "flying"])
+    assert Jason.decode!(json)["error"] =~ "canonical states"
+
+    assert {1, json} = CLI.run(["backlog", "--limit", "0"])
+    assert Jason.decode!(json)["error"] =~ "--limit"
+  end
 end
