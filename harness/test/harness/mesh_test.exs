@@ -108,7 +108,7 @@ defmodule Harness.MeshTest do
     assert seen
   end
 
-  test "a hello round answers an error for a peer whose card does not exist", %{ports: ports} do
+  test "a hello round answers an error for a peer whose card does not exist", %{ports: _ports} do
     {:ok, _} =
       Harness.Mesh.Peer
       |> Ash.Changeset.for_create(:register, %{name: "ghost", card_url: card_url(free_port())})
