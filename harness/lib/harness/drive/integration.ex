@@ -64,7 +64,7 @@ defmodule Harness.Drive.Integration do
          {:ok, workspace, checkout} <- checkout_of(run),
          {:ok, task} <- task(opts[:task]),
          {:ok, landing_branch} <- landing_branch(workspace, checkout, opts[:base_branch]) do
-      scope = (task && task.scope) || []
+      scope = task.scope
 
       lock(workspace, checkout, scope, run_id, fn ->
         land_checkout(workspace, checkout, run, task, landing_branch)
@@ -88,9 +88,10 @@ defmodule Harness.Drive.Integration do
   end
 
   # A person's acceptance lands (`verdict["decision"]["decision"] == "accept"`, the shape
-  # AshAgent.Run.Changes.Decide writes); a run the checks found met lands on its own.
-  defp accepted?(%{verdict: %{"verdict" => "met"}}), do: true
-
+  # AshAgent.Run.Changes.Decide writes). A run the checks found met does NOT land on its
+  # own: a met verdict is evidence, and the person's accept is the approval (the same
+  # posture as the sandbox checks' evidence_from). When ash_agent records the person's
+  # accept on completed runs with the diff digest, this check moves to that record.
   defp accepted?(%{verdict: %{"decision" => %{"decision" => "accept"}}}), do: true
   defp accepted?(_run), do: false
 
@@ -124,7 +125,10 @@ defmodule Harness.Drive.Integration do
 
   defp task_checkout?(_workspace), do: false
 
-  defp task(nil), do: {:ok, nil}
+  # The task is required: its scope is the landing's lock and its test is the gate.
+  # A landing without its task would run no gate and write a skipped-gate receipt.
+  defp task(nil),
+    do: {:error, "landing requires the task text: its scope is the lock and its test is the gate"}
 
   defp task(text) when is_binary(text) do
     case Task.parse(text) do
