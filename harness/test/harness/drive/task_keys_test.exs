@@ -249,4 +249,29 @@ defmodule Harness.Drive.TaskKeysTest do
       assert ids == ["adhoc/k/AC-check", "adhoc/k/AC-scope"]
     end
   end
+
+  describe "a test command with quotes" do
+    test "keeps a quote that is part of the command, and unwraps a quoted value" do
+      front =
+        "test: git commit-tree main^{tree} -m m | git update-ref refs/heads/main \"$(cat)\"" <>
+          "\nscope:\n  - lib/**"
+
+      assert {:ok, task} = task(front)
+
+      assert task.test ==
+               "git commit-tree main^{tree} -m m | git update-ref refs/heads/main \"$(cat)\""
+
+      assert {:ok, task} = task("test: \"mix test test/notes\"\nscope:\n  - lib/**")
+      assert task.test == "mix test test/notes"
+
+      assert {:ok, task} = task("test: 'mix test test/notes'\nscope:\n  - lib/**")
+      assert task.test == "mix test test/notes"
+    end
+
+    test "an unbalanced quote is kept as written" do
+      front = "test: echo \"hello\" >> notes.md\nscope:\n  - lib/**"
+      assert {:ok, task} = task(front)
+      assert task.test == "echo \"hello\" >> notes.md"
+    end
+  end
 end
