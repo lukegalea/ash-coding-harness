@@ -25,8 +25,8 @@ defmodule Harness.Mission.Explainer do
       (`AshAgent.Mission.Approval.digest/1`).
     * `approved_by` — the person label from the fragment's `approved_by`
       principal map (its `"id"`). The package wants a display label, never an
-      identifier; here the label *is* the principal id, the one-person shop's
-      only person.
+      identifier: the owner is named by `Harness.Execution.Identity.owner_label/0`
+      and a principal with another id by its id.
     * `evidence` — every evidence row of the run, as an
       `AshProvenance.EntityRef` with resource `"mission_evidence"` and the row's
       id. A run with no rows has `evidence: []`: the verdict rests on nothing
@@ -48,7 +48,7 @@ defmodule Harness.Mission.Explainer do
   require Ash.Query
 
   alias AshProvenance.{Address, EntityRef}
-  alias Harness.Execution.{Mission, Run}
+  alias Harness.Execution.{Identity, Mission, Run}
 
   @default_base "http://harness.local"
 
@@ -128,16 +128,21 @@ defmodule Harness.Mission.Explainer do
     }
   end
 
-  # The approver's display label: the principal id of the person recorded on
-  # the mission (`approved_by`, the approval's canonical principal map).
+  # The approver's display label: the owner by their label, a principal with
+  # another id by that id (the `"id"` of the mission's `approved_by`, the
+  # approval's canonical principal map).
   defp approver(mission)
   defp approver(nil), do: nil
 
   defp approver(mission) do
     case Map.get(mission.approved_by || %{}, "id") do
-      id when is_binary(id) -> id
+      id when is_binary(id) -> label(id)
       _ -> nil
     end
+  end
+
+  defp label(id) do
+    if id == Identity.owner_id(), do: Identity.owner_label(), else: id
   end
 
   # The run's decision time: when the evidence it was decided on was gathered

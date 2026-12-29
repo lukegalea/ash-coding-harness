@@ -341,6 +341,17 @@ config :harness,
        :provenance_base,
        System.get_env("HARNESS_PROVENANCE_BASE", "http://harness.local")
 
+# The owner's id and label (`Harness.Execution.Identity`). Unset, they stay what the compile-time
+# configuration says: a host names the owner there, in its own id's kind, and nothing here
+# overrides it.
+if owner_id = System.get_env("HARNESS_OWNER_ID") do
+  config :harness, :owner_id, owner_id
+end
+
+if owner_label = System.get_env("HARNESS_OWNER_LABEL") do
+  config :harness, :owner_label, owner_label
+end
+
 # The reasoning cap (`Harness.AI.ReasoningCap`): how many tokens a model may reason
 # in one call before the harness stops the stream and asks the call again with thinking off.
 # Per agent version. Default none (unchanged behaviour). HARNESS_REASONING_CAP=1200 caps every

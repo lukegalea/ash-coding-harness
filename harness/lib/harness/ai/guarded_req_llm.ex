@@ -110,9 +110,9 @@ defmodule Harness.AI.GuardedReqLLM do
   """
   require Logger
 
+  alias Harness.Execution.Identity
   alias Harness.ModelCall
 
-  @owner Harness.Execution.Identity.owner_actor()
   @default_attempts 3
   @default_ttfb_ms 600_000
 
@@ -492,7 +492,7 @@ defmodule Harness.AI.GuardedReqLLM do
   defp finalize_stream(record, content, estimate) do
     params = %{status: :completed, output: %{:output_text => content, :parts => :sealed}}
     params = if estimate, do: Map.put(params, :reasoning_est, estimate), else: params
-    Ash.update(record, params, action: :finalize, actor: @owner)
+    Ash.update(record, params, action: :finalize, actor: owner())
   end
 
   defp cap_attempt(nil, _estimate), do: :ok
@@ -502,7 +502,7 @@ defmodule Harness.AI.GuardedReqLLM do
       record,
       %{status: :failed, error: "reasoning_cap", cap_hit: true, reasoning_est: estimate},
       action: :finalize,
-      actor: @owner
+      actor: owner()
     )
   end
 
@@ -513,7 +513,7 @@ defmodule Harness.AI.GuardedReqLLM do
       record,
       %{status: :failed, error: inspect(error), stalled: stalled?},
       action: :finalize,
-      actor: @owner
+      actor: owner()
     )
   end
 
@@ -536,7 +536,7 @@ defmodule Harness.AI.GuardedReqLLM do
               usage: ReqLLM.Response.usage(response) || %{}
             },
             action: :finalize,
-            actor: @owner
+            actor: owner()
           )
         end
 
@@ -599,7 +599,7 @@ defmodule Harness.AI.GuardedReqLLM do
     params = %{caller: caller, model: label, input: messages, attempt: attempt}
     params = if limit, do: Map.put(params, :reasoning_cap, limit), else: params
 
-    case Ash.create(ModelCall, params, action: :open, actor: @owner) do
+    case Ash.create(ModelCall, params, action: :open, actor: owner()) do
       {:ok, record} ->
         record
 
@@ -619,10 +619,13 @@ defmodule Harness.AI.GuardedReqLLM do
           record,
           %{status: :failed, error: inspect(reason)},
           action: :finalize,
-          actor: @owner
+          actor: owner()
         )
     end)
   end
+
+  # Read at each use, never at compile: a host may name the owner in its runtime configuration.
+  defp owner, do: Identity.owner_actor()
 
   defp label(model) when is_atom(model), do: Atom.to_string(model)
 
