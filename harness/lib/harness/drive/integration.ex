@@ -231,10 +231,42 @@ defmodule Harness.Drive.Integration do
   # --- the landing ---------------------------------------------------------------------------
 
   defp land_checkout(workspace, _checkout, run, task, landing_branch) do
-    with {:ok, fresh} <- fresh_base(workspace, landing_branch),
+    with :ok <- refuse_dirty(workspace),
+         {:ok, accepted} <- accepted_commit(workspace),
+         {:ok, fresh} <- fresh_base(workspace, landing_branch),
          :ok <- rebase(workspace, fresh, run),
-         :ok <- gate(workspace, task) do
-      merge(workspace, run.id, landing_branch)
+         {:ok, gate_result} <- gate(workspace, task) do
+      merge(workspace, run.id, landing_branch, fresh, accepted, gate_result)
+    end
+  end
+
+  # The design's refusal: work that is not committed cannot be carried by a
+  # rebase or a branch move, and a landing tears the worktree down — an
+  # untracked file would be deleted with it. Refuse before anything moves.
+  defp refuse_dirty(workspace) do
+    case Checkout.git(workspace.path, ["status", "--porcelain"]) do
+      {:ok, ""} ->
+        :ok
+
+      {:ok, listed} ->
+        files = String.split(listed, "\n", trim: true)
+
+        {:error,
+         "uncommitted or untracked work in the workspace: " <>
+           Enum.join(files, ", ") <>
+           " — commit it before landing, or the landing would lose it"}
+
+      {:error, reason} ->
+        {:error, "cannot read the workspace status: #{reason}"}
+    end
+  end
+
+  # The commit the acceptance decision applied to: the run's head before the
+  # rebase (the rebase preserves the tree, and moves the branch, not the work).
+  defp accepted_commit(workspace) do
+    case Checkout.git(workspace.path, ["rev-parse", "HEAD"]) do
+      {:ok, sha} -> {:ok, String.trim(sha)}
+      {:error, reason} -> {:error, "cannot read the accepted commit: #{reason}"}
     end
   end
 
@@ -291,11 +323,11 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  defp gate(_workspace, nil), do: :ok
+  defp gate(_workspace, nil), do: {:ok, :skipped}
 
   defp gate(workspace, task) do
     case Setup.run(workspace.path, task.test, Harness.Drive.Contract.default_timeout()) do
-      :ok -> :ok
+      :ok -> {:ok, :ran}
       {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
     end
   end
@@ -304,7 +336,11 @@ defmodule Harness.Drive.Integration do
   # repository: the branch may be checked out in the repository's own working tree, where a
   # fetch refuses, and on a forge this step is a push. It is a fast-forward by construction —
   # the head was rebased onto the base a step before.
-  defp merge(workspace, run_id, landing_branch) do
+  # The move is compare-and-swap on the branch: it goes to the rebased head
+  # only if it is still where the rebase based it. A landing that raced
+  # another mover fails here instead of landing over what moved — the
+  # worktree is left alone, and a later land/2 re-reads and tries again.
+  defp merge(workspace, run_id, landing_branch, fresh, accepted_commit, gate_result) do
     with {:ok, sha} <- Checkout.git(workspace.path, ["rev-parse", "HEAD"]),
          {:ok, common} <-
            Checkout.git(workspace.path, [
@@ -312,22 +348,62 @@ defmodule Harness.Drive.Integration do
              "--path-format=absolute",
              "--git-common-dir"
            ]),
-         {:ok, _} <-
-           Checkout.git(String.trim(common), [
-             "update-ref",
-             "refs/heads/" <> landing_branch,
-             String.trim(sha)
-           ]) do
+         :ok <- move_branch(String.trim(common), landing_branch, String.trim(sha), fresh) do
       # The change is in the landing branch; the task's checkout is done. release counts the
       # branch's commits against the landing head (none: they are the same commit) and deletes
       # the branch with the worktree; the workspace row is torn down after it.
       Checkout.release(workspace.path, workspace.branch, String.trim(sha))
       Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
 
+      receipt(run_id, accepted_commit, String.trim(sha), landing_branch, gate_result)
+
       {:ok, %{run_id: run_id, commit: String.trim(sha), branch: landing_branch}}
     else
+      {:moved, current} ->
+        {:error,
+         "the landing branch " <>
+           landing_branch <>
+           " moved while landing (now at " <>
+           current <> "): re-read and land again"}
+
       {:error, reason} ->
         {:error, "cannot move " <> landing_branch <> " to the rebased head: " <> reason}
     end
+  end
+
+  # git update-ref's third argument is the expected old value: the write
+  # applies only when the branch still sits where the rebase based it.
+  defp move_branch(common, landing_branch, sha, fresh) do
+    case Checkout.git(common, [
+           "update-ref",
+           "refs/heads/" <> landing_branch,
+           sha,
+           fresh
+         ]) do
+      {:ok, _} ->
+        :ok
+
+      {:error, _} ->
+        case Checkout.git(common, ["rev-parse", "--verify", "refs/heads/" <> landing_branch]) do
+          {:ok, current} -> {:moved, String.trim(current)}
+          {:error, _} -> {:moved, "(gone)"}
+        end
+    end
+  end
+
+  @spec receipt(String.t(), String.t(), String.t(), String.t(), atom()) :: Ash.Resource.record()
+  defp receipt(run_id, accepted_commit, landed_commit, branch, gate_result) do
+    Ash.create!(
+      Harness.Drive.Landing,
+      %{
+        run_id: run_id,
+        accepted_commit: accepted_commit,
+        landed_commit: landed_commit,
+        branch: branch,
+        gate: to_string(gate_result)
+      },
+      domain: Harness.Domain,
+      authorize?: false
+    )
   end
 end
