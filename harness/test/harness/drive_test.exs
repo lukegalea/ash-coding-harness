@@ -736,6 +736,16 @@ defmodule Harness.DriveTest do
 
       # The checkout is released: this run's worktree is gone.
       refute File.dir?(Path.join(worktrees, key))
+
+      # The receipt: the judging test was red on base (it needs the change) and
+      # green on the candidate; its digest is the bound one.
+      assert [%{base_gate: "red", gate: "ran", test_digest: digest}] =
+               Harness.Drive.Landing.for_run(run_id)
+
+      assert digest ==
+               Base.encode16(:crypto.hash(:sha256, "test -f lib/greeting.txt"),
+                 case: :lower
+               )
     end
 
     test "landing refuses work that is not committed, naming it, and leaves the worktree alone",
@@ -835,9 +845,6 @@ defmodule Harness.DriveTest do
 
     test "a gate that fails after the rebase lands nothing and says so",
          %{repo: repo, key: key, worktrees: worktrees} do
-      run_id = accepted_run!(repo, worktrees, key, @task)
-      sha_before = git!(repo, ["rev-parse", "main"])
-
       gate_task = """
       ---
       title: Add a greeting
@@ -847,6 +854,9 @@ defmodule Harness.DriveTest do
       ---
       Create lib/greeting.txt saying hello.
       """
+
+      run_id = accepted_run!(repo, worktrees, key, gate_task)
+      sha_before = git!(repo, ["rev-parse", "main"])
 
       assert {:gate, %{reason: reason}} = Drive.land(run_id, task: gate_task)
       assert reason =~ "the gate failed"

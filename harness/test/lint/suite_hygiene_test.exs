@@ -52,9 +52,37 @@ defmodule Harness.Lint.SuiteScan do
     Enum.concat([
       env_peeks(ast, file),
       async_env(ast, file),
+      crypto_pipes(ast, file),
       tmp_dir_tags(ast, file),
       scratch_names(ast, file)
     ])
+  end
+
+  # -- crypto pipes ----------------------------------------------------------
+  # 2026-12-29, three times in one day: a pipe into :crypto.mac/:crypto.hash
+  # passes the data as the FIRST argument, but those functions take the type
+  # first. The result is a badarg at runtime. No pipe into them, ever.
+
+  defp crypto_pipes(ast, file) do
+    collect(ast, fn
+      {:|>, meta, [_, {{:., _, [{:__aliases__, _, [:crypto]}, fun]}, _, _}]} = node
+      when fun in [:mac, :hash] ->
+        [crypto_pipe(file, meta, node)]
+
+      _ ->
+        []
+    end)
+    |> Enum.uniq()
+  end
+
+  defp crypto_pipe(file, meta, _node) do
+    violation(
+      :crypto_pipe,
+      file,
+      meta[:line],
+      "a pipe into :crypto.mac/:crypto.hash passes the data as the type argument (they " <>
+        "take the type first); call them directly, not piped"
+    )
   end
 
   # -- env reads -------------------------------------------------------------
