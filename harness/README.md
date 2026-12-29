@@ -40,6 +40,8 @@ mix run priv/first_run.exs    # the first governed Local loop
 | `HARNESS_API_KEY` | `local` | dummy key; the serve is auth-none. A registry-selected run's key comes only from the variable its entry names (`api_key_env`, e.g. `OPENROUTER_API_KEY`); the bare `HARNESS_LLM_PROVIDER=openrouter` path reads `HARNESS_API_KEY`, then `OPENROUTER_API_KEY` |
 | `HARNESS_MODEL_KEY` | unset | names an entry in `config/models.exs`; its settings replace the variables above. A cloud entry (or `HARNESS_LLM_PROVIDER=openrouter`) is refused without `HARNESS_CLOUD_APPROVED=<provider>` |
 | `HARNESS_DIGEST_KEY` | `harness-dev-digest-key` | HMAC key for invocation argument digests; derive a real one for any deployment |
+| `HARNESS_OWNER_ID` | `owner` | the id of the one person the harness knows (`Harness.Execution.Identity`). Rows that name a person carry it, and a run or an invocation whose principal has that id executes as the owner. A host whose store keeps people by UUID gives it a UUID, so the decisions it writes for the owner (an approval's `approved_by_id`) can name them. The same value may be set as `config :harness, :owner_id` |
+| `HARNESS_OWNER_LABEL` | the id | how a receipt names the owner (`Harness.Mission.Explainer`) |
 | `PGPORT` / `PGDATABASE` / `DB_USER` / `HARNESS_DB_HOST` | `5432` / `harness_dev` / `postgres` / `127.0.0.1` | devenv Postgres (trust auth) |
 
 The loop's guards and deadlines are environment-tunable too:

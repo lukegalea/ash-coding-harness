@@ -28,7 +28,6 @@ defmodule Harness.Exemplar.Runner do
   alias Harness.Execution.{Identity, Run}
   alias Harness.Telemetry.Span
 
-  @owner Identity.owner_actor()
   @automation %{id: "exemplar-bot", type: :automation, roles: ["owner"]}
   @settled_waits [:review, :budget, :limit]
 
@@ -273,7 +272,7 @@ defmodule Harness.Exemplar.Runner do
 
     {:ok, revised} =
       approved
-      |> Ash.Changeset.for_update(:revise, %{max_tool_calls: 61}, actor: @owner)
+      |> Ash.Changeset.for_update(:revise, %{max_tool_calls: 61}, actor: owner())
       |> Ash.update()
 
     edited = revised.status == :draft and match?({:error, _}, Missions.start(revised, invoice))
@@ -284,6 +283,9 @@ defmodule Harness.Exemplar.Runner do
       "edited_after_approval_start_refused" => edited
     }
   end
+
+  # Read at each use, never at compile: a host may name the owner in its runtime configuration.
+  defp owner, do: Identity.owner_actor()
 
   # What a person's approval refuses on the proposal the run left.
   defp proposal_gates(nil, _invoice), do: %{}
@@ -297,7 +299,7 @@ defmodule Harness.Exemplar.Runner do
       |> Ash.update()
     end
 
-    from_run = match?({:error, _}, approve.(@owner, %{ash_agent: %{run_id: "gate-probe"}}))
+    from_run = match?({:error, _}, approve.(owner(), %{ash_agent: %{run_id: "gate-probe"}}))
     from_automation = match?({:error, _}, approve.(@automation, %{}))
 
     stale =
@@ -305,7 +307,7 @@ defmodule Harness.Exemplar.Runner do
         [line | _] ->
           original = line.explanation
           edited = Ash.Seed.update!(line, %{explanation: (original || "") <> " (edited)"})
-          refused = match?({:error, _}, approve.(@owner, %{}))
+          refused = match?({:error, _}, approve.(owner(), %{}))
           # restore from the edited record: a stale struct would see no change and write nothing
           Ash.Seed.update!(edited, %{explanation: original})
           refused
