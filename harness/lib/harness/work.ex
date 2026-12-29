@@ -8,9 +8,12 @@ defmodule Harness.Work do
   surface. These four verbs are the whole of it for now:
 
     * `backlog_next/1` — what is open, oldest first.
-    * `claim/2` — the harness takes an item for a run.
-    * `update/2` — the harness states something about an item.
+    * `claim/3` — the harness takes an item for a run.
+    * `update/3` — the harness states something about an item.
     * `link/4` — names an item in another system.
+
+  `claim` and `update` are two-way: what the harness states is written out
+  to each system the item is named in, through `Harness.Work.Egress`.
 
   The harness's own statements are made with the source
   `Harness.Work.Policy.harness_source/0`, which the policy ranks ahead of
@@ -47,9 +50,14 @@ defmodule Harness.Work do
   @doc """
   The harness takes an item for a run: state `active`, owner `harness`,
   `regarding_id` the run. `regarding_id` may be nil.
+
+  What the harness just stated is then written out to every system the item
+  is named in (`Harness.Work.Egress`); `pushed` in the result says what
+  became of each. Pass `push: false` to state without writing out.
   """
-  @spec claim(Item.t() | String.t(), String.t() | nil) :: {:ok, map()} | {:error, term()}
-  def claim(item, regarding_id) do
+  @spec claim(Item.t() | String.t(), String.t() | nil, keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def claim(item, regarding_id, opts \\ []) do
     with {:ok, item} <- fetch(item) do
       {:ok, item, _} =
         harness_states(item, %{"state" => "active", "owner" => Policy.harness_source()})
@@ -64,7 +72,8 @@ defmodule Harness.Work do
             ),
           else: item
 
-      {:ok, plain(item)}
+      {:ok, pushed} = push(item, ["state", "owner"], opts)
+      {:ok, plain(item) |> Map.put(:pushed, pushed)}
     end
   end
 
@@ -73,13 +82,18 @@ defmodule Harness.Work do
   canonical attribute names to values; `state` and `kind` as strings.
   A person-owned attribute (title, description) stated here folds like any
   other statement and may lose to a person's edit.
+
+  What the harness just stated is then written out where it is the standing
+  statement on an attribute the harness owns; `pushed` says what became of
+  each. Pass `push: false` to state without writing out.
   """
-  @spec update(Item.t() | String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def update(item, attributes) when is_map(attributes) do
+  @spec update(Item.t() | String.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def update(item, attributes, opts \\ []) when is_map(attributes) do
     with {:ok, item} <- fetch(item),
          {:ok, attributes} <- canonical(attributes) do
-      {:ok, item, _} = harness_states(item, attributes)
-      {:ok, plain(item)}
+      {:ok, item, changed} = harness_states(item, attributes)
+      {:ok, pushed} = push(item, changed, opts)
+      {:ok, plain(item) |> Map.put(:pushed, pushed)}
     end
   end
 
@@ -139,6 +153,13 @@ defmodule Harness.Work do
 
   @doc "Lands one change from a source. See `Harness.Work.Land`."
   defdelegate land(fields), to: Land
+
+  # What the harness just stated goes out, unless the caller said not to.
+  defp push(item, changed, opts) do
+    if opts[:push] == false or changed == [],
+      do: {:ok, []},
+      else: Harness.Work.Egress.push(item, changed, policy: Policy.new([]))
+  end
 
   defp harness_states(%Item{} = item, attributes) do
     observed_at = DateTime.utc_now()

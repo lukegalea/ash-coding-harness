@@ -54,6 +54,72 @@ defmodule Harness.Work.Adapter.Linear do
   @impl true
   def verify(raw_body, headers, secret), do: Adapter.signed?(raw_body, headers, @header, secret)
 
+  @doc "Linear writes the state of an issue; nothing else of the harness's is written."
+  @impl true
+  def writable, do: ["state"]
+
+  @update """
+  mutation($id: String!, $stateId: String!) {
+    issueUpdate(id: $id, input: {stateId: $stateId}) {
+      success
+      issue { updatedAt }
+    }
+  }
+  """
+
+  @doc """
+  Sets an issue's state through Linear's GraphQL API.
+
+  The egress config names `token_var` (the environment variable holding the
+  API key) and `state_ids`, which maps each team key to its state ids by
+  canonical state. `base_url` is optional and defaults to Linear's API.
+  """
+  @impl true
+  def write(ref, change, config) do
+    with {:ok, state_id} <- state_id(ref.project, change.attributes["state"], config[:state_ids]),
+         {:ok, token} <- Adapter.credential(config) do
+      body = %{query: @update, variables: %{id: ref.external_id, stateId: state_id}}
+
+      case Adapter.request(
+             :post,
+             base_url(config),
+             [{"authorization", "Bearer " <> token}],
+             body,
+             config
+           ) do
+        {:ok, 200,
+         %{
+           "data" => %{
+             "issueUpdate" => %{"success" => true, "issue" => %{"updatedAt" => version}}
+           }
+         }} ->
+          {:ok, %{version: version}}
+
+        {:ok, 200, %{"data" => %{"issueUpdate" => %{"success" => false}}}} ->
+          {:error, :refused}
+
+        {:ok, status, _body} ->
+          {:error, {:http, status}}
+
+        {:error, _} = error ->
+          error
+      end
+    end
+  end
+
+  defp base_url(config), do: config[:base_url] || "https://api.linear.app/graphql"
+
+  defp state_id(_team, nil, _table), do: {:error, {:nothing_to_write, "linear"}}
+
+  defp state_id(team, state, table) when is_map(table) do
+    case table[team][state] do
+      nil -> {:error, {:unmapped_state, state}}
+      id -> {:ok, id}
+    end
+  end
+
+  defp state_id(_team, _state, _table), do: {:error, {:unmapped_state, :no_table}}
+
   @impl true
   def decode(%{"type" => "Issue", "action" => action, "data" => issue} = payload, config)
       when is_map(issue) and is_map(config) do
@@ -76,11 +142,13 @@ defmodule Harness.Work.Adapter.Linear do
     canonical =
       Adapter.state(state["type"], state["name"], @groups, config[:overrides] || %{})
 
+    # `true` only when the adapter knows it is the harness's own write;
+    # otherwise unsaid, and the ingress decides by the version.
     {origin, who, echo} =
       cond do
         is_binary(self) and actor["id"] == self -> {:import, actor["id"], true}
-        actor["type"] == "user" -> {:human, actor["id"], false}
-        true -> {:import, nil, false}
+        actor["type"] == "user" -> {:human, actor["id"], nil}
+        true -> {:import, nil, nil}
       end
 
     attributes =

@@ -46,6 +46,18 @@ defmodule Harness.Work.Adapter do
               {:ok, keyword()} | {:ignore, term()} | {:error, term()}
 
   @doc """
+  Writes what the harness stated about an item into the system, and reads
+  back the version the system now reports.
+
+  `change` carries `attributes` (canonical names to values, as strings) and
+  the `delivery_key` of the write. A retry of one write passes the same key.
+  A state the system has no column for is `{:error, {:unmapped_state, ...}}`:
+  it is never written as a guess.
+  """
+  @callback write(ref :: map(), change :: map(), config :: map()) ::
+              {:ok, %{version: term()}} | {:error, term()}
+
+  @doc """
   The check every adapter's `verify/3` comes down to: an HMAC-SHA256 hex
   digest of the raw body under the secret, compared in constant time.
 
@@ -85,6 +97,54 @@ defmodule Harness.Work.Adapter do
   end
 
   def time(_), do: nil
+
+  @doc "The attributes an adapter can write into its system."
+  @callback writable() :: [String.t()]
+
+  # A remote call, deliberately: `function_exported?/3` is false for a module
+  # that is not loaded yet, which would skip a whole system on the first push
+  # after boot, depending on nothing but load order.
+  @spec writable(module()) :: [String.t()]
+  def writable(adapter), do: adapter.writable()
+
+  @doc """
+  The credential for a write: the value of the environment variable the
+  config names in `token_var`, read when the write is made and never stored.
+  """
+  @spec credential(map()) :: {:ok, binary()} | {:error, :not_configured}
+  def credential(config) do
+    case System.get_env(config[:token_var] || "") do
+      token when is_binary(token) and token != "" -> {:ok, token}
+      _ -> {:error, :not_configured}
+    end
+  end
+
+  @doc """
+  One JSON request. With `req_name` in the config the request goes through
+  the `Req.Test` stub of that name; without it, to the network.
+
+  Returns `{:ok, status, body}`, or `{:error, {:transport, exception}}`.
+  """
+  @spec request(atom(), String.t(), [{String.t(), String.t()}], map(), map()) ::
+          {:ok, non_neg_integer(), term()} | {:error, {:transport, term()}}
+  def request(method, url, headers, body, config) do
+    req =
+      case config[:req_name] do
+        nil -> Req.new()
+        name -> Req.new(plug: {Req.Test, name})
+      end
+
+    case Req.request(req,
+           method: method,
+           url: url,
+           headers: headers,
+           json: body,
+           retry: :transient
+         ) do
+      {:ok, %Req.Response{status: status, body: resp_body}} -> {:ok, status, resp_body}
+      {:error, exception} -> {:error, {:transport, exception}}
+    end
+  end
 
   @doc """
   Decodes a state onto the canonical set: by the system's workflow group
