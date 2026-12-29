@@ -98,6 +98,27 @@ defmodule Harness.MixProject do
        github: "lukegalea/ash_provenance",
        ref: "0de973b389ad1997c519cf0a953fc96494840daa",
        override: true},
+      # The mapping engine behind `Harness.Work` (#174, #175): versioned
+      # schema mappings, the survivorship fold and attribute assertions as
+      # resource macros the harness instantiates on its own base. The spike
+      # (docs/design/2026-12-23-work-repo-governance.md) found it fits. It
+      # brings its sibling for the event ledger and the keyed digest; both
+      # refs are merged heads of `main` with green CI, and `ash_provenance`
+      # keeps the explicit pin above (the override settles its one ref).
+      {:ash_mdm,
+       github: "lukegalea/ash_mdm",
+       ref: "eea1c68605291849316de9d3aef6122db54a201c",
+       override: true},
+      {:ash_discrete_business_events,
+       github: "lukegalea/ash_discrete_business_events",
+       ref: "ed45499f63d536637b476c5ed9d315fba2544d72",
+       override: true},
+      # Two declarants disagree on this tag: the vendored ash_agent asks for
+      # v0.2.0 and ash_open_lineage (through ash_mdm) for v0.1.0. The vendor's
+      # wins, which is what the lock already held; the override settles it now
+      # that a second declarant exists.
+      {:scoped_env,
+       git: "https://github.com/lukegalea/scoped_env.git", tag: "v0.2.0", override: true},
       # The Ash introspection/edit facade (P3): the MCP daemon
       # (`mix ash_agent.serve`) runs in mission worktrees, and the
       # `ash_agent.edit` JSON task is invoked through it. It also carries
