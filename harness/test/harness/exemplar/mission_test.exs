@@ -5,28 +5,53 @@ defmodule Harness.Exemplar.MissionTest.Wire do
   (default `supports`), citing the shortlist's first atom. Deterministic; no network.
   """
   def evaluate(_model, state, questions, _opts) do
-    answer =
-      case state do
-        %{"shortlist" => [%{"id" => first} | _]} ->
-          verdict = Application.get_env(:harness, :exemplar_test_verdict, "supports")
-
-          %{
-            "choice" => verdict,
-            "probabilities" => %{verdict => 1.0},
-            "confidence" => 1.0,
-            "source_ids" => [first]
-          }
-
-        _decision ->
-          %{
-            "choice" => "supports",
-            "probabilities" => %{"supports" => 0.9, "contradicts" => 0.05, "irrelevant" => 0.05},
-            "confidence" => 0.9
-          }
-      end
-
-    {:ok, %{object: Map.new(questions, fn {key, _q} -> {key, answer} end)}}
+    {:ok, %{object: Map.new(questions, fn {key, question} -> {key, answer(question, state)} end)}}
   end
+
+  defp answer(question, state) do
+    options = for {option, _description} <- question[:criteria] || %{}, do: to_string(option)
+
+    cond do
+      "irrelevant" in options ->
+        %{
+          "choice" => "supports",
+          "probabilities" => %{"supports" => 0.9, "contradicts" => 0.05, "irrelevant" => 0.05},
+          "confidence" => 0.9
+        }
+
+      "bears" in options ->
+        citation(question[:instructions], state)
+
+      true ->
+        verdict = Application.get_env(:harness, :exemplar_test_verdict, "supports")
+
+        %{
+          "choice" => verdict,
+          "probabilities" => %{verdict => 1.0},
+          "confidence" => 1.0,
+          "source_ids" => [first_shortlisted(state)]
+        }
+    end
+  end
+
+  defp citation(instructions, state) do
+    [_, id] = Regex.run(~r/with id (\S+)\./, instructions || "")
+
+    if id == first_shortlisted(state),
+      do: %{
+        "choice" => "bears",
+        "probabilities" => %{"bears" => 0.9, "does_not_bear" => 0.1},
+        "confidence" => 0.9
+      },
+      else: %{
+        "choice" => "does_not_bear",
+        "probabilities" => %{"bears" => 0.1, "does_not_bear" => 0.9},
+        "confidence" => 0.9
+      }
+  end
+
+  defp first_shortlisted(%{"shortlist" => [%{"id" => id} | _]}), do: id
+  defp first_shortlisted(_state), do: nil
 end
 
 defmodule Harness.Exemplar.MissionTest do
@@ -286,7 +311,11 @@ defmodule Harness.Exemplar.MissionTest do
 
     test "with a certified band the model's answer is admitted: met", ctx do
       configure_judge(
-        band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+        band_table: %AshAcceptance.Bands{
+          version: "synthetic-bt-1",
+          certified_by: "a person",
+          min_confidence: 0.5
+        }
       )
 
       agent_work!(ctx, ctx.run)
@@ -311,7 +340,11 @@ defmodule Harness.Exemplar.MissionTest do
     test "a deterministic failure is not_met with the probe's own account, and costs no judge call",
          ctx do
       configure_judge(
-        band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+        band_table: %AshAcceptance.Bands{
+          version: "synthetic-bt-1",
+          certified_by: "a person",
+          min_confidence: 0.5
+        }
       )
 
       wrong = Enum.find(ctx.recs.contract.clauses, &(&1["ref"] == "6.3"))["ref"]

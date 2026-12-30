@@ -80,7 +80,10 @@ defmodule Harness.Exemplar.Judge.Chat do
       answer and the rest split evenly. They are a model's words, not a calibrated measure, and
       the band table is what decides whether anything they say is admitted.
     * `verdict/2`: `AshAcceptance.Adapters.OpenAICompatible.verdict/3`, the package's schema-
-      constrained verdict, with reasoning off.
+      constrained verdict, with reasoning off. It carries no verdict confidence (the
+      chat-completions instrument measures none), so under a certified band table
+      (`AshAcceptance.Bands`) its verdicts stay `review` and a person decides: the package
+      admits no verdict without a confidence it can compare with the table's minimum.
 
   Options: `model`, `api_key_env`, `base_url` (default OpenRouter's), `timeout_ms`,
   `concurrency`, `http` (a stub for tests).
