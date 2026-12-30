@@ -40,7 +40,10 @@ defmodule Harness.Drive.Task do
       `check` (the runner's check name, e.g. `test`) and `deadline_s` (whole seconds, 1 to 3600;
       default 900). The done-condition runs it over the candidate commit built from the
       worktree; the criterion `AC-sandbox` reads it (exit 0 = met; a failed or missing record
-      never passes). A read-only task has no sandbox check.
+      never passes). A read-only task has no sandbox check. The runner owns each check's
+      longest deadline (900 s for its `test` check): the transport refuses a `deadline_s` over
+      the check's maximum before uploading when the runner answers its `checks` command, so
+      keep `deadline_s` within the runner check's limit.
 
   Fields are one level deep: `key:` on its own line, then indented `field: value` lines (or
   `- item` lines for a list).
