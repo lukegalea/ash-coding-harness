@@ -210,6 +210,41 @@ grows (the script is the instrument; this result is the baseline it must beat).
    refused**: a digest from before the program's own earlier member ran is
    stale by construction; Rebase stays cross-call.
 
+### The ONT-237 read-only trial (2026-12-29, ash_agent `bf18e9e4`)
+
+`harness/priv/bench/program_trial.exs` runs two fixed programs (no model) over
+the harness's own tool surface — `glob`, `grep`, `read` dispatched through the
+run loop's own `Harness.ToolCall.Actions.dispatch/4`, against a real submitted
+run's workspace. The whole adapter is one module: `call_tool` maps to dispatch
+and JSON-decodes the body, `gate/2` allows. Full results:
+
+- **locate** (grep → project the hit paths) ran end to end: preflight ok, wall
+  141 ms, one journaled call.
+- **survey** (glob → map read over each file → filter on content → return the
+  paths) ran end to end after three findings below: two reads + a filter,
+  wall ~80 ms.
+- **Typing is the adoption cost.** Without `:actions`, every harness tool is an
+  unknown output (`unknown_outputs: ["grep"]`) and every tool counts as a
+  **write** (`writes: ["grep"]`) — the preflight is maximally conservative. A
+  real adoption declares each kit tool's backing action so programs type-check
+  and the journal knows what is effectful.
+- **The journal did not engage**: the replay pass re-ran every tool (the
+  replay wall is just cache warmth). Either the vendor journal's tables are
+  not migrated in the harness database or the option wiring is incomplete —
+  resolved before any adoption, since resume-by-rerun is the durability story.
+- **Compiler finding**: a `return` that dereferences a *tool* step's nested
+  output fails with `Reactor.Error.Invalid.MissingResultError` on a synthetic
+  step (`:s3`) when a `map` step precedes it — the same reference works with
+  no intervening `map` (locate), and referencing the map's own output works
+  (survey). Reproducer and shapes in the trial script; filed upstream.
+- **One doc sharpness**: JSON literals in `inputs` are literals — a model that
+  FEEL-quotes an input value (`"word": "\"defmodule\""`) filters against the
+  quoted string and silently matches nothing. The program brief must say so.
+
+The replacement decision stays open until the fresh census lands; the trial
+says the seam is small (one Host module) but the typing and journal gaps are
+the real work, not the adapter.
+
 ## Durability: what a crash can still lose
 
 ### What exists
