@@ -36,4 +36,51 @@ defmodule Harness.Properties do
       {@gate_seed, gate_runs}
     end
   end
+
+  @doc """
+  One property through `Harness.Verify.Property.check/4`, failing the test with
+  the counterexample when it does not hold.
+
+  The seed: `HARNESS_PROPERTY_SEED` when set (a recorded failure replays its
+  exact cases and shrink), else what `plan/3` decides — the gate's fixed seed,
+  so a red gate stays the same cases on every host, or ExUnit's seed when deep.
+  `opts` pass through to `check/4` (`:max_runs`, `:evidence_path`), with
+  `:gate_runs` naming the gate-depth run count (default 100).
+  """
+  def probe(label, generator, fun, opts \\ []) do
+    gate_runs = Keyword.get(opts, :gate_runs, 100)
+    {planned_seed, planned_runs} = plan(label, gate_runs)
+
+    opts =
+      opts
+      |> Keyword.put(:seed, env_seed() || Keyword.get(opts, :seed) || planned_seed)
+      |> Keyword.put_new(:max_runs, planned_runs)
+
+    case Harness.Verify.Property.check(label, generator, fun, opts) do
+      :ok ->
+        :ok
+
+      {:error, counterexample} ->
+        raise ExUnit.AssertionError,
+          message: """
+          property failed: #{label}
+          #{Jason.encode!(counterexample, pretty: true)}
+          replay: HARNESS_PROPERTY_SEED=#{counterexample.seed} mix test <this file>, or \
+          mix harness.replay #{counterexample.replay}\
+          """
+    end
+  end
+
+  defp env_seed do
+    case System.get_env("HARNESS_PROPERTY_SEED") do
+      nil ->
+        nil
+
+      text ->
+        case Integer.parse(String.trim(text)) do
+          {seed, ""} -> seed
+          _ -> nil
+        end
+    end
+  end
 end

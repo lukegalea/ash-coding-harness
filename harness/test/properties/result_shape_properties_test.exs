@@ -24,6 +24,9 @@ defmodule Harness.Loop.ResultShapeProperties do
 
   defp plan(label, gate_runs), do: Harness.Properties.plan("ResultShape: " <> label, gate_runs)
 
+  defp probe(label, generator, fun, opts),
+    do: Harness.Properties.probe(label, generator, fun, opts)
+
   # --- generators ---------------------------------------------------------------------------------------
 
   defp json_text, do: StreamData.string(:printable, max_length: 20)
@@ -56,19 +59,21 @@ defmodule Harness.Loop.ResultShapeProperties do
 
   # What a test tool's result carries: counts that make it pass or fail.
   defp test_result do
-    gen all exit_status <-
-              StreamData.one_of([
-                StreamData.constant(:none),
-                StreamData.integer(-1..3),
-                StreamData.member_of(["0", nil])
-              ]),
-            failed <-
-              StreamData.one_of([
-                StreamData.constant(:none),
-                StreamData.integer(-1..4),
-                StreamData.member_of(["3", nil])
-              ]),
-            extra <- StreamData.map_of(json_text(), json_leaf(), max_length: 3) do
+    gen all(
+          exit_status <-
+            StreamData.one_of([
+              StreamData.constant(:none),
+              StreamData.integer(-1..3),
+              StreamData.member_of(["0", nil])
+            ]),
+          failed <-
+            StreamData.one_of([
+              StreamData.constant(:none),
+              StreamData.integer(-1..4),
+              StreamData.member_of(["3", nil])
+            ]),
+          extra <- StreamData.map_of(json_text(), json_leaf(), max_length: 3)
+        ) do
       extra
       |> then(&if exit_status == :none, do: &1, else: Map.put(&1, "exit_status", exit_status))
       |> then(&if failed == :none, do: &1, else: Map.put(&1, "failed", failed))
@@ -130,77 +135,121 @@ defmodule Harness.Loop.ResultShapeProperties do
   # --- the properties --------------------------------------------------------------------------------------
 
   property "the envelope comes back whole from every shape the journal stores" do
-    {seed, runs} = plan("body", 300)
+    probe(
+      "ResultShape: body",
+      envelope(),
+      fn envelope ->
+        case Enum.find(shapes(envelope), fn {_shape, text} ->
+               ResultShape.body(text) != envelope
+             end) do
+          nil ->
+            :ok
 
-    check all envelope <- envelope(), initial_seed: seed, max_runs: runs do
-      for {shape, text} <- shapes(envelope) do
-        assert ResultShape.body(text) == envelope, "shape #{shape}: #{String.slice(text, 0, 200)}"
-      end
-    end
+          {_shape, text} ->
+            {:error, %{input: envelope, observed: ResultShape.body(text), expected: envelope}}
+        end
+      end,
+      gate_runs: 300
+    )
   end
 
   property "failed?/2 depends on the envelope and the tool, never on the wrapper" do
-    {seed, runs} = plan("failed?", 500)
+    probe(
+      "ResultShape: failed?",
+      StreamData.tuple({envelope(), tool()}),
+      fn {envelope, name} ->
+        expected = failed?(name, envelope)
 
-    check all envelope <- envelope(), name <- tool(), initial_seed: seed, max_runs: runs do
-      expected = failed?(name, envelope)
+        case Enum.find(shapes(envelope), fn {_shape, text} ->
+               ResultShape.failed?(name, text) != expected
+             end) do
+          nil ->
+            :ok
 
-      for {shape, text} <- shapes(envelope) do
-        assert ResultShape.failed?(name, text) == expected,
-               "shape #{shape}, tool #{name}, envelope #{inspect(envelope, limit: 8)}"
-      end
-    end
+          {_shape, text} ->
+            {:error,
+             %{
+               input: {envelope, name},
+               observed: ResultShape.failed?(name, text),
+               expected: expected
+             }}
+        end
+      end,
+      gate_runs: 500
+    )
   end
 
   property "an envelope capped by the model's view is read without raising, and a read one is whole" do
-    {seed, runs} = plan("capped", 60)
+    probe(
+      "ResultShape: capped",
+      StreamData.tuple({StreamData.integer(31_000..40_000), StreamData.boolean(), tool()}),
+      fn {size, ok?, name} ->
+        payload = String.duplicate("x", size)
 
-    check all size <- StreamData.integer(31_000..40_000),
-              ok? <- StreamData.boolean(),
-              name <- tool(),
-              initial_seed: seed,
-              max_runs: runs do
-      payload = String.duplicate("x", size)
+        envelope =
+          if ok?,
+            do: %{"ok" => true, "result" => %{"out" => payload, "failed" => 2}},
+            else: %{"ok" => false, "error" => payload}
 
-      envelope =
-        if ok?,
-          do: %{"ok" => true, "result" => %{"out" => payload, "failed" => 2}},
-          else: %{"ok" => false, "error" => payload}
+        texts = [
+          Actions.cap_result(Jason.encode!(envelope)),
+          Jason.encode!(%{"value" => Actions.cap_result(Jason.encode!(envelope))})
+        ]
 
-      capped = Actions.cap_result(Jason.encode!(envelope))
+        bad =
+          Enum.find(texts, fn text ->
+            body = ResultShape.body(text)
 
-      for text <- [capped, Jason.encode!(%{"value" => capped})] do
-        body = ResultShape.body(text)
-        assert is_nil(body) or body == envelope
-        assert is_boolean(ResultShape.failed?(name, text))
-      end
-    end
+            not (is_nil(body) or body == envelope) or
+              not is_boolean(ResultShape.failed?(name, text))
+          end)
+
+        if bad,
+          do:
+            {:error,
+             %{
+               input: {size, ok?, name},
+               observed: ResultShape.body(bad),
+               expected: if(ok?, do: envelope, else: nil)
+             }},
+          else: :ok
+      end,
+      gate_runs: 60
+    )
   end
 
   property "no text, however damaged, raises: a map or nil, never failed for what cannot be read" do
-    {seed, runs} = plan("totality", 500)
+    damaged =
+      StreamData.one_of([
+        StreamData.binary(max_length: 60),
+        StreamData.string(:printable, max_length: 60),
+        StreamData.map(json(), &Jason.encode!/1),
+        StreamData.map(json(), &Jason.encode!(%{"value" => &1})),
+        StreamData.map(json(), &Jason.encode!(%{"value" => Jason.encode!(&1)})),
+        StreamData.map(envelope(), fn e ->
+          binary_part(Jason.encode!(e), 0, div(byte_size(Jason.encode!(e)), 2))
+        end)
+      ])
 
-    check all text <-
-                StreamData.one_of([
-                  StreamData.binary(max_length: 60),
-                  StreamData.string(:printable, max_length: 60),
-                  StreamData.map(json(), &Jason.encode!/1),
-                  StreamData.map(json(), &Jason.encode!(%{"value" => &1})),
-                  StreamData.map(json(), &Jason.encode!(%{"value" => Jason.encode!(&1)})),
-                  StreamData.map(envelope(), fn e ->
-                    binary_part(Jason.encode!(e), 0, div(byte_size(Jason.encode!(e)), 2))
-                  end)
-                ]),
-              name <- tool(),
-              initial_seed: seed,
-              max_runs: runs do
-      body = ResultShape.body(text)
-      assert is_nil(body) or is_map(body)
-      assert is_boolean(ResultShape.failed?(name, text))
+    probe(
+      "ResultShape: totality",
+      StreamData.tuple({damaged, tool()}),
+      fn {text, name} ->
+        body = ResultShape.body(text)
 
-      # text that holds no envelope is not failed
-      if is_nil(body), do: refute(ResultShape.failed?(name, text))
-    end
+        # text that holds no envelope is not failed
+        holds? =
+          (is_nil(body) or is_map(body)) and
+            is_boolean(ResultShape.failed?(name, text)) and
+            (not is_nil(body) or not ResultShape.failed?(name, text))
+
+        if holds?,
+          do: :ok,
+          else:
+            {:error, %{input: {text, name}, observed: body, expected: "map or nil, not failed"}}
+      end,
+      gate_runs: 500
+    )
 
     for other <- [nil, 1, :x, [], %{}, {:a}] do
       assert ResultShape.body(other) == nil
