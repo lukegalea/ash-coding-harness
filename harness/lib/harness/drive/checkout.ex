@@ -77,6 +77,14 @@ defmodule Harness.Drive.Checkout do
   @spec commit_all(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
   def commit_all(path, message) do
     with {:ok, _} <- git(path, ["add", "-A"]),
+         # The test-runner caches are not committed: they are kept out of the
+         # candidate tree too (landing review, point 11).
+         {:ok, _} <-
+           git(
+             path,
+             ["rm", "-r", "--cached", "--ignore-unmatch", "-q", "--"] ++
+               Harness.Mission.Checks.cache_pathspecs()
+           ),
          {:ok, status} <- git(path, ["status", "--porcelain"]) do
       if String.trim(status) == "" do
         {:ok, nil}

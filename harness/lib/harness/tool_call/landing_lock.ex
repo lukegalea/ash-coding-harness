@@ -84,16 +84,19 @@ defmodule Harness.ToolCall.LandingLock do
     Enum.any?(scope, fn glob -> Enum.any?(other, &overlaps(glob, &1)) end)
   end
 
+  # The text before the first of `* ? [ {`, plain-text compared: either
+  # prefix starting with the other is an overlap. Sometimes too careful
+  # (`lib` vs `libx`), which is the safe side (landing review, point 12).
   defp overlaps(a, b) do
     a = prefix_before_wildcard(a)
     b = prefix_before_wildcard(b)
-    a == b or String.starts_with?(a, b <> "/") or String.starts_with?(b, a <> "/")
+    String.starts_with?(a, b) or String.starts_with?(b, a)
   end
 
   defp prefix_before_wildcard(glob) do
     glob
     |> String.trim_trailing("/")
-    |> String.split("*", parts: 2)
+    |> String.split(~r/[*?\[{]/, parts: 2)
     |> hd()
     |> String.trim_trailing("/")
   end

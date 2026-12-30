@@ -679,6 +679,97 @@ defmodule Harness.DriveTest do
       %{repo: repo, key: key, worktrees: worktrees}
     end
 
+    # Landing review, point 10: the gate needs the task's own setup in its
+    # throwaway worktree (deps/ready is ignored, so no copy could provide it).
+    test "the gate runs the task's setup in its throwaway worktree", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      File.write!(Path.join(repo, ".gitignore"), "deps/\n_build/\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "gitignore deps"])
+
+      task =
+        String.replace(
+          @task,
+          "---\n",
+          "---\nsetup:\n  command: mkdir -p deps && echo ready > deps/ready\n  timeout: 60\n",
+          global: false
+        )
+
+      task =
+        String.replace(
+          task,
+          "test: test -f lib/greeting.txt",
+          "test: test -f lib/greeting.txt && test -f deps/ready"
+        )
+
+      id = accepted_run!(repo, wts, key, task)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    # Landing review, point 10: a setup failure is a refusal, not a red gate.
+    test "a setup failure in the gate worktree refuses the landing", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      # The setup succeeds at submit (the change does not exist yet) and fails
+      # on the candidate tree at land: a refusal, not a red gate.
+      task =
+        String.replace(
+          @task,
+          "---\n",
+          "---\nsetup:\n  command: test ! -f lib/greeting.txt\n  timeout: 30\n",
+          global: false
+        )
+
+      id = accepted_run!(repo, wts, key, task)
+      before = git!(repo, ["rev-parse", "main"])
+
+      assert {:error, reason} = Drive.land(id, task: task)
+      assert reason =~ "setup failed"
+      assert git!(repo, ["rev-parse", "main"]) == before
+    end
+
+    # Landing review, point 11: a cache-shaped path the run adds is kept out
+    # of the candidate tree and the accept commit — it never reaches the
+    # reviewed diff, the list or main (the old rule hid it from the list while
+    # still landing it).
+    test "a cache-shaped path the run adds never reaches the reviewed diff", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      File.mkdir_p!(Path.join(wt, "secret/__pycache__"))
+      File.write!(Path.join(wt, "secret/__pycache__/run.sh"), "x\n")
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+
+      assert {:ok, %{files: files, outside_scope: outside}} = Drive.diff(id)
+      refute Enum.any?(files, &(&1["path"] == "secret/__pycache__/run.sh"))
+      assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
+      assert outside == []
+
+      # The accept commit does not carry it either.
+      assert {:ok, %{digest: digest}} = Drive.diff(id)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(id, :accept, digest: digest, actor: @owner)
+
+      branch = git!(wt, ["rev-parse", "--abbrev-ref", "HEAD"])
+      files_in_head = git!(repo, ["ls-tree", "-r", "--name-only", branch])
+      refute String.contains?(files_in_head, "secret/")
+    end
+
     # Submit, run the scripted run to its end, and accept the diff; the accepted run is what
     # land/2 lands. The run's change is made directly in its worktree (the scripted model
     # makes no tool calls), so the diff, the gate and the conflict all see it.

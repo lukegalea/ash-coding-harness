@@ -245,12 +245,18 @@ defmodule Harness.Mission.Checks do
   def tamper_entries(worktree), do: tamper_entry(tampered(worktree))
 
   @doc """
-  Whether a path the tree diff reads as an add (untracked by the base) is a
-  test-runner byproduct the footprint ignores: the same rule the worktree
-  status footprint applies to untracked files.
+  Git pathspecs for the test-runner caches the footprint ignores. The same
+  names are kept OUT of every candidate tree and out of the accept commit, so
+  a cache can never be landed and never has to be filtered from the file list
+  (landing review, point 11: the list dropped cache paths that then landed).
   """
-  def cache_byproduct?("add", path), do: byproduct?("??", path)
-  def cache_byproduct?(_op, _path), do: false
+  def cache_pathspecs do
+    Enum.map(@byproduct_dirs, &":(glob)**/#{&1}/**") ++ [":(glob)**/*.pyc"]
+  end
+
+  @doc "Whether a `status --porcelain` entry (code, path) is a test-runner cache byproduct."
+  def cache_untracked?("??", path), do: byproduct?("??", path)
+  def cache_untracked?(_code, _path), do: false
 
   defp byproduct?("??", path) do
     parts = path |> String.trim("\"") |> Path.split()

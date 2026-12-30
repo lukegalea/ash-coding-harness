@@ -34,7 +34,6 @@ defmodule Harness.Drive.Diff do
          {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
       files =
         entries
-        |> Enum.reject(fn {path, op} -> Checks.cache_byproduct?(op, path) end)
         |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
         |> Enum.concat(Checks.tamper_entries(worktree))
         |> Enum.sort_by(& &1["path"])
@@ -64,15 +63,48 @@ defmodule Harness.Drive.Diff do
   # (the worktree's content, gitignored files out), `write-tree`. The agent's own index
   # is untouched. `core.quotePath=false` keeps git's patch text readable for names with
   # non-ASCII characters; `-z` reads keep raw paths everywhere.
+  # The candidate tree. Starts from a COPY of the agent's own index when there
+  # is one, so a file the agent force-added at an ignored path (staged but not
+  # committed) is in the reviewed diff instead of refusing at land (landing
+  # review, point 14); falls back to HEAD's tree when the index is unreadable.
+  # The test-runner caches (Checks.cache_pathspecs/0) are removed from the
+  # cached entries, so they are never in the tree, the patch, the list or the
+  # digest — they are never committed either (Checkout.commit_all).
   defp worktree_tree(worktree) do
     index = Path.join(System.tmp_dir!(), "diff-index-" <> random_hex(8))
     env = %{"GIT_INDEX_FILE" => index}
 
-    with {:ok, _} <- git_env(worktree, env, ["read-tree", "HEAD"]),
+    copied =
+      case git_out(worktree, ["rev-parse", "--git-path", "index"]) do
+        {:ok, path} ->
+          source = Path.expand(String.trim(path), worktree)
+          File.exists?(source) and File.cp(source, index) == :ok
+
+        _ ->
+          false
+      end
+
+    base =
+      if copied, do: {:ok, nil}, else: git_env(worktree, env, ["read-tree", "HEAD"])
+
+    with {:ok, _} <- base,
          {:ok, _} <- git_env(worktree, env, ["add", "-A"]),
+         {:ok, _} <-
+           git_env(worktree, env, [
+             "rm",
+             "-r",
+             "--cached",
+             "--ignore-unmatch",
+             "-q",
+             "--" | Checks.cache_pathspecs()
+           ]),
          tree = git_env_out(worktree, env, ["write-tree"]) do
       File.rm(index)
       tree
+    else
+      _ ->
+        File.rm(index)
+        nil
     end
   end
 

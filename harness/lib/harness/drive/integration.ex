@@ -319,38 +319,46 @@ defmodule Harness.Drive.Integration do
   # A task with no test command has no base reading at all.
   defp base_gate_result(_dir, %{test: nil}, _workspace_path), do: :skipped
 
-  defp base_gate_result(dir, task, workspace_path) do
-    copy_build(dir, workspace_path)
-
-    # The gate failing at the base is the red the design wants: it fails without
-    # the change. Passing at the base is green — it proves nothing. A command
-    # that could not RUN (exit 127: missing) is not a red; the landing refuses
-    # rather than record a red nobody can trust (landing re-test, fault 5).
-    case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+  defp base_gate_result(dir, task, _workspace_path) do
+    # The task's own setup runs in the throwaway tree first (dependencies
+    # fetched, the test environment built there), never a copy of the agent's
+    # build: the agent can write to its _build and deps, so a copied build
+    # could decide the gate (landing review, point 10). A setup failure is a
+    # refusal, not a red.
+    case setup_for_gate(dir, task) do
       :ok ->
-        :green
+        # The gate failing at the base is the red the design wants: it fails
+        # without the change. Passing at the base is green — it proves nothing.
+        # A command that could not RUN (exit 127: missing) is not a red; the
+        # landing refuses rather than record a red nobody can trust.
+        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+          :ok ->
+            :green
+
+          {:error, reason} ->
+            if String.contains?(reason, "exited 127") do
+              {:error, "the judging test could not run on the base (exit 127): " <> reason}
+            else
+              :red
+            end
+        end
 
       {:error, reason} ->
-        if String.contains?(reason, "exited 127") do
-          {:error, "the judging test could not run on the base (exit 127): " <> reason}
-        else
-          :red
-        end
+        {:error, reason}
     end
   end
 
-  # The gate may need the repository's dependencies (a `mix test` gate). They are
-  # copied from the task's worktree when present. Known limit, recorded for the
-  # sandbox work: dependencies the run wrote to could satisfy a gate here — the
-  # fresh-checkout answer is a trusted build, which is the sandbox runner's job.
-  defp copy_build(dir, workspace_path) do
-    for name <- ["deps", "_build"],
-        source = Path.join(workspace_path, name),
-        File.exists?(source) do
-      File.cp_r!(source, Path.join(dir, name))
-    end
+  defp setup_for_gate(dir, task) do
+    case Map.get(task, :setup) do
+      %{command: command, timeout: timeout} ->
+        case Setup.run(dir, command, timeout) do
+          :ok -> :ok
+          {:error, reason} -> {:error, "the task's setup failed in the gate worktree: " <> reason}
+        end
 
-    :ok
+      _ ->
+        :ok
+    end
   end
 
   defp common_dir(workspace) do
@@ -401,12 +409,27 @@ defmodule Harness.Drive.Integration do
         :ok
 
       {:ok, listed} ->
-        files = String.split(listed, "\n", trim: true)
+        # Test-runner caches left by the run's own checks are not work: the
+        # accept commit and the candidate tree exclude them (landing review,
+        # point 11).
+        files =
+          listed
+          |> String.split("\n", trim: true)
+          |> Enum.reject(fn line ->
+            Harness.Mission.Checks.cache_untracked?(
+              String.slice(line, 0, 2),
+              String.slice(line, 3..-1//1)
+            )
+          end)
 
-        {:error,
-         "uncommitted or untracked work in the workspace: " <>
-           Enum.join(files, ", ") <>
-           " — commit it before landing, or the landing would lose it"}
+        if files == [] do
+          :ok
+        else
+          {:error,
+           "uncommitted or untracked work in the workspace: " <>
+             Enum.join(files, ", ") <>
+             " — commit it before landing, or the landing would lose it"}
+        end
 
       {:error, reason} ->
         {:error, "cannot read the workspace status: #{reason}"}
@@ -488,9 +511,15 @@ defmodule Harness.Drive.Integration do
          {:ok, common} <- common_dir(workspace),
          {:ok, dir} <- worktree_at(String.trim(common), String.trim(sha)) do
       try do
-        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
-          :ok -> {:ok, :ran}
-          {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+        case setup_for_gate(dir, task) do
+          :ok ->
+            case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+              :ok -> {:ok, :ran}
+              {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
         end
       after
         drop_worktree(String.trim(common), dir)
