@@ -35,7 +35,17 @@ defmodule Harness.Drive do
 
   require Ash.Query
 
-  alias Harness.Drive.{Checkout, Contract, Data, Diff, Integration, Setup, Task}
+  alias Harness.Drive.{
+    AcceptanceSignature,
+    Checkout,
+    Contract,
+    Data,
+    Diff,
+    Integration,
+    Setup,
+    Task
+  }
+
   alias Harness.Execution.{Identity, Run, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
@@ -672,6 +682,7 @@ defmodule Harness.Drive do
     with {:ok, _actor} <- accept_actor(opts),
          {:ok, run} <- fetch(run_id),
          :ok <- bound_to_diff(run, opts[:digest]),
+         :ok <- AcceptanceSignature.check(run, run_workspace(run), opts[:digest], opts),
          {:ok, decided} <- accept(run, opts[:note], opts) do
       commit_accepted(run, decided)
     end

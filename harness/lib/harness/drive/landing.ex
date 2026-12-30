@@ -41,11 +41,15 @@ defmodule Harness.Drive.Landing do
     # SHA-256 of the judging test command at land, as the bound digest.
     attribute(:test_digest, :string, public?: true)
 
+    # The fingerprint of the key the owner signed the acceptance with, when the
+    # landing is signature-verified (default-branch landings).
+    attribute(:signature_fingerprint, :string, public?: true)
+
     create_timestamp(:landed_at)
   end
 
   actions do
-    defaults([:read])
+    defaults([:read, :update])
 
     create :record do
       primary?(true)
@@ -57,7 +61,8 @@ defmodule Harness.Drive.Landing do
         :branch,
         :gate,
         :base_gate,
-        :test_digest
+        :test_digest,
+        :signature_fingerprint
       ])
     end
   end

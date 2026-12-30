@@ -39,6 +39,7 @@ defmodule Harness.Drive.Integration do
   alias Harness.Drive.{Checkout, Setup}
   alias Harness.Drive.Task
   alias Harness.Execution.Identity
+  alias Harness.Mission.Catalogue
   alias Harness.Mission.Workspace
 
   @typedoc "The outcome of `land/2`."
@@ -275,6 +276,13 @@ defmodule Harness.Drive.Integration do
         else:
           {:error,
            "the judging test changed between submit and land: submitted #{inspect(submitted)}, land was handed #{inspect(task.test)}"}
+    end
+  end
+
+  defp mission_of!(run) do
+    case mission_of(run) do
+      {:ok, mission} -> mission
+      _ -> nil
     end
   end
 
@@ -523,6 +531,7 @@ defmodule Harness.Drive.Integration do
          :ok <- sandbox_tested_the_tree(run, workspace.path, String.trim(sha)),
          {:ok, added} <- added_paths(workspace, fresh, String.trim(sha)),
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
+         :ok <- require_signed_acceptance(run, workspace, landing_branch, sha),
          :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
          :ok <- advance_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
          # The receipt is written as soon as the branch moved: a landing whose
@@ -660,6 +669,86 @@ defmodule Harness.Drive.Integration do
     end
   end
 
+  # Landing to the default branch carries the owner's signature: the acceptance
+  # row must exist, its recorded text must be exactly what the landing rebuilds
+  # (repository, run, digest, branch, reviewed base), the signature must verify
+  # again, and the accepted digest must be the digest the signature binds. A
+  # base that moved is a refusal: the signature covers the reviewed base; the
+  # landing after a moved base needs a new acceptance (landing re-test message).
+  defp require_signed_acceptance(run, workspace, landing_branch, sha) do
+    default = Application.get_env(:harness, :default_branch, "main")
+
+    if landing_branch == default do
+      case Harness.Drive.AcceptanceSignature.config() do
+        nil ->
+          {:error,
+           "landing to the default branch requires acceptance signing configuration — " <>
+             "nothing lands to main without it"}
+
+        _ ->
+          row = Harness.Drive.Acceptance.for_run(run.id)
+
+          if row == nil do
+            {:error,
+             "landing to the default branch requires the owner's signed acceptance — " <>
+               "none is recorded (decide :accept with signature: writes one)"}
+          else
+            verify_recorded(row, run, workspace, landing_branch, sha)
+          end
+      end
+    end
+  end
+
+  defp verify_recorded(row, run, workspace, landing_branch, sha) do
+    with {:ok, carried} <- landing_tree(workspace, sha) do
+      # The signature binds the reviewed change: the accepted digest, the
+      # reviewed base and the target branch are re-read from the row, and the
+      # text is rebuilt from what the landing is about to carry. A base that
+      # moved changes the rebuilt text and the verification refuses; the
+      # receipt records both bases.
+      text =
+        Harness.Drive.AcceptanceSignature.text(
+          Harness.Drive.AcceptanceSignature.repo_identity(workspace),
+          run.id,
+          row.digest,
+          landing_branch,
+          row.base_commit
+        )
+
+      principal = acceptance_principal(row)
+
+      case Harness.Drive.AcceptanceSignature.verify(text, row.signature, principal) do
+        {:ok, fingerprint} ->
+          stamp_signature(run.id, fingerprint)
+          :ok
+
+        {:error, reason} ->
+          {:error, "the recorded acceptance did not verify: " <> reason}
+      end
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp acceptance_principal(_row) do
+    case Harness.Drive.AcceptanceSignature.config() do
+      %{principal: p} -> p
+      _ -> "owner"
+    end
+  end
+
+  # The receipt records the signing fingerprint: a reader finds the key the
+  # owner signed with without opening the acceptance row.
+  defp stamp_signature(run_id, fingerprint) do
+    case Harness.Drive.Landing.for_run(run_id) do
+      [receipt | _] ->
+        Ash.update!(receipt, %{signature_fingerprint: fingerprint}, action: :update)
+
+      [] ->
+        :ok
+    end
+  end
+
   # Move the landing branch to the rebased head. Nobody holds the branch:
   # compare-and-swap the ref (`update-ref` with the expected old value — it
   # applies only when the branch still sits where the rebase based it; a landing
@@ -672,35 +761,77 @@ defmodule Harness.Drive.Integration do
   # A sandbox check records the tree it tested (`tested_tree`). The landing must
   # carry that tree: evidence of a test on a different state is not evidence for
   # this landing. No sandbox checks — no constraint.
-  defp sandbox_tested_the_tree(run, worktree, sha) do
-    checks = get_in(run.verdict || %{}, ["checks"]) || []
+  # What a sandbox check tested must be what the landing carries: the evidence
+  # row's sandbox records name the tree they tested, and the landing refuses to
+  # carry a different one. Compared with what the mission DECLARES, not only
+  # with what was recorded: a declared sandbox check with no record — or a
+  # record without a tested tree — refuses too, because a lost row must never
+  # read as no constraint (review of #245). A rebase onto a moved base changes
+  # the tree by design: the refusal says the check has to run again, which the
+  # run's next done-condition evaluation does.
+  defp sandbox_tested_the_tree(run, workspace, sha) do
+    mission = mission_of!(run)
+    declared = declared_sandbox_specs(mission)
+    row = Harness.Mission.Evidence.latest(run.id)
 
-    trees =
-      for c <- checks,
-          c["kind"] == "sandbox",
-          tree = c["sandbox"]["tested_tree"],
-          is_binary(tree),
-          do: tree
-
-    with {:ok, landing_tree} <- tree_of_sha(worktree, sha) do
-      stale = Enum.filter(trees, &(&1 != landing_tree))
-
-      if stale == [] do
-        :ok
-      else
-        {:error,
-         "a sandbox check tested a different tree than the landing carries (" <>
-           Enum.join(Enum.uniq(stale), ", ") <> " vs " <> landing_tree <> ")"}
+    recorded =
+      case row do
+        nil -> []
+        row -> Enum.filter(row.checks || [], &(&1["kind"] == "sandbox"))
       end
-    else
+
+    with_trees = Enum.filter(recorded, &is_binary(&1["sandbox"]["tested_tree"]))
+
+    cond do
+      declared == [] and recorded == [] ->
+        :ok
+
+      recorded == [] ->
+        {:error,
+         "the mission declares a sandbox check and no evidence row records one — " <>
+           "it has to run again: the run's next done-condition evaluation runs it"}
+
+      length(with_trees) < length(recorded) ->
+        {:error,
+         "a sandbox record names no tested tree — it has to run again: the run's " <>
+           "next done-condition evaluation runs it"}
+
+      true ->
+        {:ok, carried} = landing_tree(workspace, sha)
+        stale = Enum.filter(with_trees, &(&1["sandbox"]["tested_tree"] != carried))
+
+        if stale == [] do
+          :ok
+        else
+          trees = stale |> Enum.map(& &1["sandbox"]["tested_tree"]) |> Enum.uniq()
+
+          {:error,
+           "a sandbox check tested a different tree than the landing carries (" <>
+             Enum.join(trees, ", ") <>
+             " vs " <>
+             carried <>
+             ") — it has to run " <>
+             "again: the run's next done-condition evaluation runs it"}
+        end
+    end
+  end
+
+  defp landing_tree(workspace, sha) do
+    case Checkout.git(workspace.path, ["rev-parse", String.trim(sha) <> "^{tree}"]) do
+      {:ok, out} -> {:ok, String.trim(out)}
       {:error, reason} -> {:error, "cannot read the landing's tree: " <> reason}
     end
   end
 
-  defp tree_of_sha(worktree, sha) do
-    case Checkout.git(worktree, ["rev-parse", sha <> "^{tree}"]) do
-      {:ok, out} -> {:ok, String.trim(out)}
-      {:error, reason} -> {:error, reason}
+  # The mission's own declared sandbox checks (`Harness.Mission.Catalogue`).
+  defp declared_sandbox_specs(nil), do: []
+
+  defp declared_sandbox_specs(mission) do
+    with {:ok, item} <- Catalogue.item(mission.goal_item) do
+      Catalogue.checks_for(item[:checks] || [], mission.criteria || [])
+      |> Enum.filter(&(&1["kind"] == "sandbox"))
+    else
+      _ -> []
     end
   end
 

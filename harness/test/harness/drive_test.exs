@@ -135,8 +135,47 @@ defmodule Harness.DriveTest do
       {:ok, _} = Application.ensure_all_started(:harness)
 
       # Landing to main is the owner's choice: the suites that land to main run
-      # with the flag on, and its refusal has its own test.
+      # with the flag on, and its refusal has its own test. Landing to main is
+      # signature-verified: the host's signing boundary is configured against
+      # the suite's generated keypair (tests commit no keys), and accepted_run!
+      # signs the way the owner signs on their machine.
       Application.put_env(:harness, :landing_to_main, true)
+
+      signing_dir = Harness.TestTmp.dir("landing-signing")
+      File.mkdir_p!(signing_dir)
+
+      System.cmd(
+        "ssh-keygen",
+        [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-C",
+          "landing-owner",
+          "-f",
+          Path.join(signing_dir, "owner_ed25519")
+        ],
+        stderr_to_stdout: true
+      )
+
+      File.write!(
+        Path.join(signing_dir, "allowed_signers"),
+        "landing-owner ssh-ed25519 " <>
+          (Path.join(signing_dir, "owner_ed25519.pub")
+           |> File.read!()
+           |> String.split()
+           |> Enum.at(1)) <> "\n"
+      )
+
+      Application.put_env(:harness, :acceptance_signing, %{
+        allowed_signers: Path.join(signing_dir, "allowed_signers"),
+        principal: "landing-owner",
+        namespace: "harness-landing"
+      })
+
+      System.put_env("HARNESS_SIGNING_DIR", signing_dir)
 
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
@@ -151,6 +190,47 @@ defmodule Harness.DriveTest do
         |> Keyword.put(:req_llm, ScriptedModel)
         |> Keyword.put_new(:model, "openai:gpt-4o-mini")
       )
+
+      # Landing to main is signature-verified: the suite generates its own
+      # keypair and configures the host's signing boundary against it (review:
+      # tests commit no keys, and the config is host-only).
+      signing_dir = Harness.TestTmp.dir("drive-signing")
+      File.mkdir_p!(signing_dir)
+
+      System.cmd(
+        "ssh-keygen",
+        [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-C",
+          "suite-owner",
+          "-f",
+          Path.join(signing_dir, "owner_ed25519")
+        ],
+        stderr_to_stdout: true
+      )
+
+      File.write!(
+        Path.join(signing_dir, "allowed_signers"),
+        "suite-owner ssh-ed25519 " <>
+          (Path.join(signing_dir, "owner_ed25519.pub")
+           |> File.read!()
+           |> String.split()
+           |> Enum.at(1)) <> "\n"
+      )
+
+      Application.put_env(:harness, :landing_to_main, true)
+
+      Application.put_env(:harness, :acceptance_signing, %{
+        allowed_signers: Path.join(signing_dir, "allowed_signers"),
+        principal: "suite-owner",
+        namespace: "harness-landing"
+      })
+
+      System.put_env("HARNESS_SIGNING_DIR", signing_dir)
 
       repo = git_repo!()
       key = "drive-test-#{System.unique_integer([:positive])}"
@@ -378,8 +458,47 @@ defmodule Harness.DriveTest do
       {:ok, _} = Application.ensure_all_started(:harness)
 
       # Landing to main is the owner's choice: the suites that land to main run
-      # with the flag on, and its refusal has its own test.
+      # with the flag on, and its refusal has its own test. Landing to main is
+      # signature-verified: the host's signing boundary is configured against
+      # the suite's generated keypair (tests commit no keys), and accepted_run!
+      # signs the way the owner signs on their machine.
       Application.put_env(:harness, :landing_to_main, true)
+
+      signing_dir = Harness.TestTmp.dir("landing-signing")
+      File.mkdir_p!(signing_dir)
+
+      System.cmd(
+        "ssh-keygen",
+        [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-C",
+          "landing-owner",
+          "-f",
+          Path.join(signing_dir, "owner_ed25519")
+        ],
+        stderr_to_stdout: true
+      )
+
+      File.write!(
+        Path.join(signing_dir, "allowed_signers"),
+        "landing-owner ssh-ed25519 " <>
+          (Path.join(signing_dir, "owner_ed25519.pub")
+           |> File.read!()
+           |> String.split()
+           |> Enum.at(1)) <> "\n"
+      )
+
+      Application.put_env(:harness, :acceptance_signing, %{
+        allowed_signers: Path.join(signing_dir, "allowed_signers"),
+        principal: "landing-owner",
+        namespace: "harness-landing"
+      })
+
+      System.put_env("HARNESS_SIGNING_DIR", signing_dir)
 
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
@@ -636,8 +755,47 @@ defmodule Harness.DriveTest do
       {:ok, _} = Application.ensure_all_started(:harness)
 
       # Landing to main is the owner's choice: the suites that land to main run
-      # with the flag on, and its refusal has its own test.
+      # with the flag on, and its refusal has its own test. Landing to main is
+      # signature-verified: the host's signing boundary is configured against
+      # the suite's generated keypair (tests commit no keys), and accepted_run!
+      # signs the way the owner signs on their machine.
       Application.put_env(:harness, :landing_to_main, true)
+
+      signing_dir = Harness.TestTmp.dir("landing-signing")
+      File.mkdir_p!(signing_dir)
+
+      System.cmd(
+        "ssh-keygen",
+        [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-C",
+          "landing-owner",
+          "-f",
+          Path.join(signing_dir, "owner_ed25519")
+        ],
+        stderr_to_stdout: true
+      )
+
+      File.write!(
+        Path.join(signing_dir, "allowed_signers"),
+        "landing-owner ssh-ed25519 " <>
+          (Path.join(signing_dir, "owner_ed25519.pub")
+           |> File.read!()
+           |> String.split()
+           |> Enum.at(1)) <> "\n"
+      )
+
+      Application.put_env(:harness, :acceptance_signing, %{
+        allowed_signers: Path.join(signing_dir, "allowed_signers"),
+        principal: "landing-owner",
+        namespace: "harness-landing"
+      })
+
+      System.put_env("HARNESS_SIGNING_DIR", signing_dir)
 
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
@@ -682,6 +840,117 @@ defmodule Harness.DriveTest do
     # Submit, run the scripted run to its end, and accept the diff; the accepted run is what
     # land/2 lands. The run's change is made directly in its worktree (the scripted model
     # makes no tool calls), so the diff, the gate and the conflict all see it.
+    test "a run accepted without a signature is refused at the landing to main", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      id = accepted_run_unsigned!(repo, wts, key, @task)
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "requires the owner's signed acceptance"
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) == "lib/keep.txt"
+    end
+
+    test "a tampered acceptance signature refuses the landing to main", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      id = accepted_run!(repo, wts, key, @task)
+
+      Ecto.Adapters.SQL.query!(
+        Repo,
+        "UPDATE drive_acceptances SET signature = 'garbage ' || signature WHERE run_id::text = $1",
+        [id]
+      )
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "did not verify"
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) == "lib/keep.txt"
+    end
+
+    test "a signature made for another branch is refused at accept", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(id)
+
+      # The owner signs a text naming a different branch: the canonical text is
+      # rebuilt at accept with the landing's own target, so the signature fails.
+      dir = System.get_env("HARNESS_SIGNING_DIR")
+      workspace = Ash.get!(Harness.Mission.Workspace, run_workspace_id!(id), actor: @owner)
+      repo_identity = Harness.Drive.AcceptanceSignature.repo_identity(workspace)
+
+      text =
+        Harness.Drive.AcceptanceSignature.text(
+          repo_identity,
+          id,
+          digest,
+          "other-branch",
+          workspace.base
+        )
+
+      msg = Path.join(dir, "wrong-branch.txt")
+      File.rm(msg <> ".sig")
+      File.write!(msg, text)
+
+      System.cmd(
+        "ssh-keygen",
+        ["-Y", "sign", "-n", "harness-landing", "-f", Path.join(dir, "owner_ed25519"), msg],
+        stderr_to_stdout: true
+      )
+
+      wrong_sig = File.read!(msg <> ".sig")
+
+      assert {:error, {:acceptance_not_signed, reason}} =
+               Drive.decide(id, :accept, digest: digest, signature: wrong_sig, actor: @owner)
+
+      assert reason =~ "not verified"
+    end
+
+    test "landing to main with no signing configuration refuses outright", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      id = accepted_run!(repo, wts, key, @task)
+      Application.delete_env(:harness, :acceptance_signing)
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "requires acceptance signing configuration"
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) == "lib/keep.txt"
+
+      on_exit(fn -> :ok end)
+    end
+
+    # An acceptance through the owner identity with no signature: valid enough
+    # for branch landings, never for main.
+    defp accepted_run_unsigned!(repo, worktrees, key, task) do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(task, repo: repo, agent: key, key: key)
+      worktree = Path.join(worktrees, key)
+      File.mkdir_p!(Path.join(worktree, "lib"))
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
+      assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+
+      run_id
+    end
+
     defp accepted_run!(repo, worktrees, key, task) do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
 
@@ -698,10 +967,47 @@ defmodule Harness.DriveTest do
       assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
       assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
 
+      sig = suite_sign!(run_id, digest)
+
       assert {:ok, %{status: :completed}} =
-               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+               Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
 
       run_id
+    end
+
+    # Signs the canonical acceptance text with the suite's generated key, the way
+    # the owner signs on their own machine.
+    defp suite_sign!(run_id, digest) do
+      dir = System.get_env("HARNESS_SIGNING_DIR")
+      workspace = Ash.get!(Harness.Mission.Workspace, run_workspace_id!(run_id), actor: @owner)
+      repo = Harness.Drive.AcceptanceSignature.repo_identity(workspace)
+
+      text =
+        Harness.Drive.AcceptanceSignature.text(repo, run_id, digest, "main", workspace.base)
+
+      msg = Path.join(dir, "acceptance.txt")
+      File.rm(msg <> ".sig")
+      File.write!(msg, text)
+
+      {_, 0} =
+        System.cmd(
+          "ssh-keygen",
+          ["-Y", "sign", "-n", "harness-landing", "-f", Path.join(dir, "owner_ed25519"), msg],
+          stderr_to_stdout: true
+        )
+
+      File.read!(msg <> ".sig")
+    end
+
+    defp run_workspace_id!(run_id) do
+      {:ok, %{rows: [[ws_id]]}} =
+        Ecto.Adapters.SQL.query(
+          Repo,
+          "SELECT subject_id::text FROM runs WHERE id::text = $1::text",
+          [run_id]
+        )
+
+      ws_id
     end
 
     defp lock_table! do
@@ -773,8 +1079,10 @@ defmodule Harness.DriveTest do
       # the E2E of the record landing requires.
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
 
+      sig = suite_sign!(run_id, digest)
+
       assert {:ok, %{status: :completed, decision: :accept}} =
-               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+               Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
 
       run = Ash.get!(Harness.Execution.Run, run_id, actor: @owner)
       assert %{verdict: %{"verdict" => "met"}} = run
@@ -924,9 +1232,10 @@ defmodule Harness.DriveTest do
       assert {:ok, :waiting} = Stepper.step(Run, run_id2, actor: @owner)
 
       assert {:ok, %{digest: digest}} = Drive.diff(run_id2)
+      sig2 = suite_sign!(run_id2, digest)
 
       assert {:ok, %{status: :completed}} =
-               Drive.decide(run_id2, :accept, digest: digest, actor: @owner)
+               Drive.decide(run_id2, :accept, digest: digest, signature: sig2, actor: @owner)
 
       assert {:ok, %{commit: sha}} = Drive.land(run_id2, task: @task)
       assert git!(second, ["rev-parse", "main"]) == sha
@@ -1243,8 +1552,47 @@ defmodule Harness.DriveTest do
       {:ok, _} = Application.ensure_all_started(:harness)
 
       # Landing to main is the owner's choice: the suites that land to main run
-      # with the flag on, and its refusal has its own test.
+      # with the flag on, and its refusal has its own test. Landing to main is
+      # signature-verified: the host's signing boundary is configured against
+      # the suite's generated keypair (tests commit no keys), and accepted_run!
+      # signs the way the owner signs on their machine.
       Application.put_env(:harness, :landing_to_main, true)
+
+      signing_dir = Harness.TestTmp.dir("landing-signing")
+      File.mkdir_p!(signing_dir)
+
+      System.cmd(
+        "ssh-keygen",
+        [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-C",
+          "landing-owner",
+          "-f",
+          Path.join(signing_dir, "owner_ed25519")
+        ],
+        stderr_to_stdout: true
+      )
+
+      File.write!(
+        Path.join(signing_dir, "allowed_signers"),
+        "landing-owner ssh-ed25519 " <>
+          (Path.join(signing_dir, "owner_ed25519.pub")
+           |> File.read!()
+           |> String.split()
+           |> Enum.at(1)) <> "\n"
+      )
+
+      Application.put_env(:harness, :acceptance_signing, %{
+        allowed_signers: Path.join(signing_dir, "allowed_signers"),
+        principal: "landing-owner",
+        namespace: "harness-landing"
+      })
+
+      System.put_env("HARNESS_SIGNING_DIR", signing_dir)
 
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
@@ -1389,8 +1737,47 @@ defmodule Harness.DriveTest do
       {:ok, _} = Application.ensure_all_started(:harness)
 
       # Landing to main is the owner's choice: the suites that land to main run
-      # with the flag on, and its refusal has its own test.
+      # with the flag on, and its refusal has its own test. Landing to main is
+      # signature-verified: the host's signing boundary is configured against
+      # the suite's generated keypair (tests commit no keys), and accepted_run!
+      # signs the way the owner signs on their machine.
       Application.put_env(:harness, :landing_to_main, true)
+
+      signing_dir = Harness.TestTmp.dir("landing-signing")
+      File.mkdir_p!(signing_dir)
+
+      System.cmd(
+        "ssh-keygen",
+        [
+          "-q",
+          "-t",
+          "ed25519",
+          "-N",
+          "",
+          "-C",
+          "landing-owner",
+          "-f",
+          Path.join(signing_dir, "owner_ed25519")
+        ],
+        stderr_to_stdout: true
+      )
+
+      File.write!(
+        Path.join(signing_dir, "allowed_signers"),
+        "landing-owner ssh-ed25519 " <>
+          (Path.join(signing_dir, "owner_ed25519.pub")
+           |> File.read!()
+           |> String.split()
+           |> Enum.at(1)) <> "\n"
+      )
+
+      Application.put_env(:harness, :acceptance_signing, %{
+        allowed_signers: Path.join(signing_dir, "allowed_signers"),
+        principal: "landing-owner",
+        namespace: "harness-landing"
+      })
+
+      System.put_env("HARNESS_SIGNING_DIR", signing_dir)
 
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")

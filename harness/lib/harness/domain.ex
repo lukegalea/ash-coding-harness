@@ -10,6 +10,7 @@ defmodule Harness.Domain do
   use Ash.Domain
 
   resources do
+    resource(Harness.Drive.Acceptance)
     resource(Harness.Catalog.Project)
     resource(Harness.Execution.AgentVersion)
     resource(Harness.Execution.Mission)
