@@ -95,16 +95,7 @@ defmodule Harness.Drive.Checkout do
         {:ok, nil}
       else
         with {:ok, _} <-
-               git(path, [
-                 "-c",
-                 "user.name=Ash Coding Harness",
-                 "-c",
-                 "user.email=harness@localhost",
-                 "commit",
-                 "-q",
-                 "-m",
-                 message
-               ]),
+               git(path, committer_args() ++ ["commit", "-q", "-m", message]),
              {:ok, sha} <- git(path, ["rev-parse", "HEAD"]) do
           {:ok, String.trim(sha)}
         end
@@ -140,6 +131,17 @@ defmodule Harness.Drive.Checkout do
           end
       end
     end
+  end
+
+  @doc """
+  The committer identity every git command that writes a commit must carry:
+  the harness makes its commits on hosts that have no git user configured, so
+  the identity is passed with `-c` (the accept commit and the landing rebase
+  both use this one list).
+  """
+  @spec committer_args() :: [String.t()]
+  def committer_args do
+    ["-c", "user.name=Ash Coding Harness", "-c", "user.email=harness@localhost"]
   end
 
   @doc """

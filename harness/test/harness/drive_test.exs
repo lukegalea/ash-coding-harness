@@ -763,6 +763,14 @@ defmodule Harness.DriveTest do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)
 
+      # The suite must never depend on the machine's git identity: the harness
+      # commits (accept commit, landing rebase) carry their own committer, and
+      # these make sure nothing else quietly does.
+      prior_global = System.get_env("GIT_CONFIG_GLOBAL")
+      prior_system = System.get_env("GIT_CONFIG_SYSTEM")
+      System.put_env("GIT_CONFIG_GLOBAL", "/dev/null")
+      System.put_env("GIT_CONFIG_SYSTEM", "/dev/null")
+
       # Landing to main is the owner's choice: the suites that land to main run
       # with the flag on, and its refusal has its own test. Landing to main is
       # signature-verified: the host's signing boundary is configured against
@@ -840,6 +848,14 @@ defmodule Harness.DriveTest do
         if done,
           do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
           else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+
+        if prior_global,
+          do: System.put_env("GIT_CONFIG_GLOBAL", prior_global),
+          else: System.delete_env("GIT_CONFIG_GLOBAL")
+
+        if prior_system,
+          do: System.put_env("GIT_CONFIG_SYSTEM", prior_system),
+          else: System.delete_env("GIT_CONFIG_SYSTEM")
 
         cleanup_repo_task(version.id)
         File.rm_rf!(repo)
@@ -1072,6 +1088,146 @@ defmodule Harness.DriveTest do
       assert {:error, reason} = Drive.land(id, task: @task)
       assert reason =~ "no accepted commit recorded"
       assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/__pycache__/fixture.txt"
+    end
+
+    # Landing review follow-up: a landing that fails after its rebase used to
+    # move the task's worktree and leave the run unable to land or be accepted
+    # again. The rebase now happens in a throwaway, so once main is repaired
+    # the same landing succeeds.
+    test "a landing that fails its gate can be retried once main is repaired", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      task =
+        String.replace(
+          @task,
+          "test: test -f lib/greeting.txt",
+          "test: test -f lib/greeting.txt && test -f lib/keep.txt"
+        )
+
+      id = accepted_run!(repo, wts, key, task)
+      wt = Path.join(wts, key)
+      accepted_head = git!(wt, ["rev-parse", "HEAD"])
+
+      # Main moves with a commit that breaks the task's test.
+      File.rm!(Path.join(repo, "lib/keep.txt"))
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=o", "-c", "user.email=o@x", "commit", "-qm", "break keep"])
+
+      assert {:gate, %{reason: reason}} = Drive.land(id, task: task)
+      assert reason =~ "the gate failed"
+
+      # The task's worktree never left its accepted commit.
+      assert git!(wt, ["rev-parse", "HEAD"]) == accepted_head
+      assert git!(wt, ["status", "--porcelain"]) == ""
+      refute String.contains?(git!(repo, ["ls-tree", "-r", "--name-only", "main"]), "greeting")
+
+      # Main is repaired; landing again lands the same accepted change.
+      File.write!(Path.join(repo, "lib/keep.txt"), "keep\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=o", "-c", "user.email=o@x", "commit", "-qm", "repair keep"])
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    # Landing review follow-up: a landing whose process dies after the rebase
+    # leaves the task's worktree on its accepted commit; only the throwaway
+    # (under the drive's worktree root) and the in-memory lock row are left,
+    # and a retry lands.
+    test "a landing killed after the rebase leaves nothing to undo and can be retried", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      task =
+        String.replace(
+          @task,
+          "test: test -f lib/greeting.txt",
+          "test: sleep 2; test -f lib/greeting.txt"
+        )
+
+      id = accepted_run!(repo, wts, key, task)
+      wt = Path.join(wts, key)
+      accepted_head = git!(wt, ["rev-parse", "HEAD"])
+      root = Harness.Drive.Checkout.root()
+
+      lander = spawn(fn -> Drive.land(id, task: task) end)
+
+      # The rebase has happened once its throwaway worktree exists (the gate
+      # runs in it) — kill the landing there.
+      wait_until(fn ->
+        File.ls!(root) |> Enum.any?(&String.starts_with?(&1, "land-gate-"))
+      end)
+
+      Process.exit(lander, :kill)
+      Process.sleep(100)
+
+      # Nothing of the task's own thing moved.
+      assert git!(wt, ["rev-parse", "HEAD"]) == accepted_head
+      assert git!(wt, ["status", "--porcelain"]) == ""
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) == "lib/keep.txt"
+
+      # The death left the in-memory lock row and the throwaway directory; the
+      # row is this test's to clear (production: the VM that held a landing
+      # does not outlive it).
+      if :ets.whereis(lock_table!()) != :undefined, do: :ets.delete(lock_table!(), id)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    # Landing review follow-up: a rebase that fails WITHOUT unmerged entries is
+    # not a conflict — it is an error carrying git's own message, and no
+    # continuation run is started (it would spend model turns on a git/host
+    # failure).
+    test "a rebase that fails without a conflict is an error, with no continuation run", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      hook = Path.join(repo, ".git/hooks/pre-rebase")
+      File.mkdir_p!(Path.dirname(hook))
+      File.write!(hook, "#!/bin/sh\necho 'no rebase for you' >&2\nexit 1\n")
+      File.chmod!(hook, 0o755)
+
+      id = accepted_run!(repo, wts, key, @task)
+      wt = Path.join(wts, key)
+      accepted_head = git!(wt, ["rev-parse", "HEAD"])
+
+      # Main moves so the rebase has a commit to replay (and the hook fires).
+      File.write!(Path.join(repo, "lib/other.txt"), "x\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=o", "-c", "user.email=o@x", "commit", "-qm", "other"])
+
+      {:ok, %{rows: [[before]]}} = Ecto.Adapters.SQL.query(Repo, "SELECT count(*) FROM runs")
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "the rebase could not run"
+      assert reason =~ "no rebase for you"
+
+      {:ok, %{rows: [[after_count]]}} =
+        Ecto.Adapters.SQL.query(Repo, "SELECT count(*) FROM runs")
+
+      assert after_count == before
+      assert git!(wt, ["rev-parse", "HEAD"]) == accepted_head
+    end
+
+    # Landing review follow-up: landing a run a second time after it landed
+    # answers with the landed commit instead of raising.
+    test "landing a run a second time answers already landed with the commit", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      id = accepted_run!(repo, wts, key, @task)
+      assert {:ok, %{commit: sha, branch: "main"}} = Drive.land(id, task: @task)
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "already landed"
+      assert reason =~ sha
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
     end
 
     # Landing review, point D: files the repository already tracks under a cache
@@ -1572,6 +1728,18 @@ defmodule Harness.DriveTest do
                Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
 
       run_id
+    end
+
+    # Polls until `fun` is true (for a crash case that must stop after a step).
+    defp wait_until(fun, attempts \\ 50) do
+      Enum.reduce_while(1..attempts, :timeout, fn _, _ ->
+        if fun.() do
+          {:halt, :ok}
+        else
+          Process.sleep(100)
+          {:cont, :timeout}
+        end
+      end)
     end
 
     # Steps the run until it waits for review (an out-of-scope footprint can
