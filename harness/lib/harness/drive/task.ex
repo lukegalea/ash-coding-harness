@@ -36,6 +36,11 @@ defmodule Harness.Drive.Task do
       `max_output_tokens`, `max_tool_calls` and `deadline` (seconds), each a positive integer.
     * `base`: the commit-ish the checkout is cut from (a chained task names the branch of the
       task before it), instead of `HEAD`. A submit that names another base is refused.
+    * `sandbox`: a named check on the sandbox runner (`Harness.Mission.Sandbox`), as two fields:
+      `check` (the runner's check name, e.g. `test`) and `deadline_s` (whole seconds, 1 to 3600;
+      default 900). The done-condition runs it over the candidate commit built from the
+      worktree; the criterion `AC-sandbox` reads it (exit 0 = met; a failed or missing record
+      never passes). A read-only task has no sandbox check.
 
   Fields are one level deep: `key:` on its own line, then indented `field: value` lines (or
   `- item` lines for a list).
@@ -45,7 +50,10 @@ defmodule Harness.Drive.Task do
   an `AC-check` criterion over the test command (a probe on the check `task-test`, whose command
   is part of the criterion and so of the approved lock) and an `AC-scope` footprint, or, for a
   question, `AC-read-only`. A task with data adds `AC-data`: a probe on the check `task-data`
-  whose command recomputes the data's digest, so data the run changed fails the task.
+  whose command recomputes the data's digest, so data the run changed fails the task. A task with
+  `sandbox` adds `AC-sandbox`: a probe on the check `task-sandbox`, whose observation carries the
+  runner check name and its deadline (so they are part of the approved lock); the done-condition
+  derives the sandbox check spec from that observation (`Catalogue.checks_from_criteria/1`).
   """
 
   alias Harness.Drive.{Data, Diff}
@@ -61,11 +69,12 @@ defmodule Harness.Drive.Task do
           kind: :code | :ontology,
           data: %{path: String.t(), digest: String.t()} | nil,
           setup: %{command: String.t(), timeout: pos_integer()} | nil,
+          sandbox: %{check: String.t(), deadline_s: pos_integer()} | nil,
           envelope: keyword(pos_integer()),
           base: String.t() | nil
         }
 
-  @keys ~w(title test scope read_only model kind data setup envelope base)
+  @keys ~w(title test scope read_only model kind data setup envelope base sandbox)
   # The prompt cap counts provider-reported input tokens, cached ones included
   # (`AshAgent.Run.Budget` settles what the provider reports). A long round that the window
   # guard keeps at a steady ~100–140k context re-reads that context every call from the
@@ -87,6 +96,9 @@ defmodule Harness.Drive.Task do
   }
   @data_keys ~w(path digest)
   @setup_keys ~w(command timeout)
+  @sandbox_keys ~w(check deadline_s)
+  @max_sandbox_deadline_s 3_600
+  @default_sandbox_deadline_s 900
   @max_setup_s 86_400
   @digest ~r/\Asha256:[0-9a-f]{64}\z/
   # A data path is quoted into a shell command and named in git: plain characters only.
@@ -105,6 +117,7 @@ defmodule Harness.Drive.Task do
          {:ok, fields} <- fields(front) do
       {data, data_problems} = data(fields)
       {setup, setup_problems} = setup(fields)
+      {sandbox, sandbox_problems} = sandbox(fields)
       {envelope, envelope_problems} = envelope_overrides(fields)
 
       task = %{
@@ -117,11 +130,13 @@ defmodule Harness.Drive.Task do
         kind: kind(fields["kind"]),
         data: data,
         setup: setup,
+        sandbox: sandbox,
         envelope: envelope,
         base: scalar(fields["base"])
       }
 
-      case problems(task, fields) ++ data_problems ++ setup_problems ++ envelope_problems do
+      case problems(task, fields) ++
+             data_problems ++ setup_problems ++ sandbox_problems ++ envelope_problems do
         [] -> {:ok, task}
         problems -> {:error, problems}
       end
@@ -151,7 +166,8 @@ defmodule Harness.Drive.Task do
       if task.read_only do
         [
           task.test && "a read-only task has no test command",
-          task.scope != [] && "a read-only task has no scope"
+          task.scope != [] && "a read-only task has no scope",
+          task.sandbox && "a read-only task has no sandbox check"
         ]
       else
         [
@@ -236,6 +252,47 @@ defmodule Harness.Drive.Task do
     do: {nil, ["setup needs a command and a timeout, as fields: command: and timeout:"]}
 
   defp setup(_fields), do: {nil, []}
+
+  # `sandbox:` is the runner check name and its deadline; anything else is refused.
+  defp sandbox(%{"sandbox" => %{} = fields}) do
+    unknown =
+      for k <- Map.keys(fields), k not in @sandbox_keys, do: "unknown sandbox key #{inspect(k)}"
+
+    check = scalar(fields["check"])
+
+    deadline =
+      case fields["deadline_s"] do
+        nil -> @default_sandbox_deadline_s
+        value -> positive(value)
+      end
+
+    problems =
+      unknown ++
+        Enum.filter(
+          [
+            blank?(check) && "sandbox needs a check: the runner's check name (e.g. test)",
+            (not blank?(check) and String.match?(check, ~r/\s/)) &&
+              "the sandbox check name must be one word, not #{inspect(check)}",
+            (is_nil(deadline) or deadline > @max_sandbox_deadline_s) &&
+              "sandbox deadline_s must be whole seconds from 1 to #{@max_sandbox_deadline_s}"
+          ],
+          &is_binary/1
+        )
+
+    if problems == [],
+      do: {%{check: check, deadline_s: deadline}, []},
+      else: {nil, problems}
+  end
+
+  defp sandbox(%{"sandbox" => _other}),
+    do:
+      {nil,
+       [
+         "sandbox needs a check: the runner's check name, as fields: check: <name> and " <>
+           "deadline_s: <seconds>"
+       ]}
+
+  defp sandbox(_fields), do: {nil, []}
 
   defp envelope_overrides(%{"envelope" => %{} = fields}) when map_size(fields) > 0 do
     unknown =
@@ -400,7 +457,11 @@ defmodule Harness.Drive.Task do
         ]
       end
 
-    criteria = criteria ++ data_criterion(item_key, Map.get(task, :data))
+    criteria =
+      criteria ++
+        data_criterion(item_key, Map.get(task, :data)) ++
+        sandbox_criterion(item_key, Map.get(task, :sandbox))
+
     envelope = Keyword.merge(@envelope, Map.get(task, :envelope) || [])
 
     Map.merge(
@@ -428,6 +489,25 @@ defmodule Harness.Drive.Task do
           "command" => Data.check_command(path, digest)
         }
       ])
+    ]
+  end
+
+  defp sandbox_criterion(_key, nil), do: []
+
+  defp sandbox_criterion(key, %{check: check, deadline_s: deadline_s}) do
+    [
+      criterion(
+        key,
+        "AC-sandbox",
+        "The change passes the sandbox runner's check #{check} (#{deadline_s} s at most).",
+        [
+          %{
+            "type" => "probe",
+            "check" => "task-sandbox",
+            "sandbox" => %{"check" => check, "deadline_s" => deadline_s}
+          }
+        ]
+      )
     ]
   end
 

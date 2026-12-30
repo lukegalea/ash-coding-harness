@@ -987,16 +987,20 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  # The mission's own declared sandbox checks (`Harness.Mission.Catalogue`).
+  # The mission's own declared sandbox checks (`Harness.Mission.Catalogue`): from the
+  # catalogue item's checks when it names one, and from the criteria's `sandbox`
+  # observations, which is how an ad-hoc Drive task declares one (`Harness.Drive.Task`).
   defp declared_sandbox_specs(nil), do: []
 
   defp declared_sandbox_specs(mission) do
-    with {:ok, item} <- Catalogue.item(mission.goal_item) do
-      Catalogue.checks_for(item[:checks] || [], mission.criteria || [])
-      |> Enum.filter(&(&1["kind"] == "sandbox"))
-    else
-      _ -> []
-    end
+    item_specs =
+      case Catalogue.item(mission.goal_item) do
+        {:ok, item} -> Catalogue.checks_for(item[:checks] || [], mission.criteria || [])
+        _ -> []
+      end
+
+    (item_specs ++ Catalogue.checks_from_criteria(mission.criteria || []))
+    |> Enum.filter(&(&1["kind"] == "sandbox"))
   end
 
   defp advance_branch(common, landing_branch, sha, fresh) do
