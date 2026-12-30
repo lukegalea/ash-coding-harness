@@ -175,13 +175,14 @@ defmodule Harness.Mission.Checks do
   def changes(worktree, base \\ nil) do
     tampered = tampered(worktree)
 
-    with {:ok, 0, status} <- sh(worktree, "#{git_cmd(worktree)} status --porcelain=v1 -uall"),
+    with {:ok, 0, status} <-
+           sh_raw(worktree, "#{git_cmd(worktree)} status --porcelain=v1 -z -uall"),
          {:ok, committed} <- committed(worktree, base) do
       uncommitted =
-        for line <- String.split(status, "\n", trim: true),
-            String.length(line) > 3,
-            not byproduct?(String.slice(line, 0, 2), String.slice(line, 3..-1//1)),
-            do: {line |> String.slice(3..-1//1) |> renamed_to(), op(String.slice(line, 0, 2))}
+        status
+        |> status_entries()
+        |> Enum.reject(fn {path, code, _renamed} -> byproduct?(code, path) end)
+        |> Enum.map(fn {path, code, renamed} -> {renamed || path, op(code)} end)
 
       real =
         (committed ++ uncommitted)
@@ -195,6 +196,37 @@ defmodule Harness.Mission.Checks do
     end
   end
 
+  # `status --porcelain=v1 -z`: NUL-separated records, quotes never applied. A
+  # rename or copy record is `XY NEW` NUL `OLD` NUL, so the walker consumes the
+  # following token as the source path. Raw paths keep a non-ASCII name stable
+  # across the commit (the same form the tree diff's `-z` reads), which is what
+  # makes the digest identical before and after (landing review, finding 1's
+  # quoted-path cause).
+  defp status_entries(status) do
+    status
+    |> String.split("\0", trim: true)
+    |> walk_status([])
+  end
+
+  defp walk_status([], acc), do: Enum.reverse(acc)
+
+  defp walk_status([record | rest], acc) do
+    case record do
+      <<code::binary-size(2), " ", path::binary>> ->
+        # The INDEX column decides: an R or C there means the record carries the
+        # original path in a following NUL token.
+        if String.first(code) in ["R", "C"] do
+          [from | rest] = rest
+          walk_status(rest, [{path, code, from} | acc])
+        else
+          walk_status(rest, [{path, code, nil} | acc])
+        end
+
+      _ ->
+        walk_status(rest, acc)
+    end
+  end
+
   # What a test run leaves behind without anyone editing anything: interpreter and test-runner
   # caches. They are written by the harness's own `test` tool, in the directory it runs in, so a
   # task whose scope is one package (and whose repository has no `.gitignore` for them) would
@@ -204,6 +236,44 @@ defmodule Harness.Mission.Checks do
   # loads one only when its recorded source stamp matches, and the footprint is a record of what
   # the run edited, not a sandbox.
   @byproduct_dirs ~w(__pycache__ .pytest_cache .mypy_cache .ruff_cache)
+
+  @doc """
+  The tamper entries (`Changes.tampered/1`) as footprint rows: a change the run
+  tried to hide from git stays in every footprint and digest even when the file
+  list comes from trees.
+  """
+  def tamper_entries(worktree), do: tamper_entry(tampered(worktree))
+
+  @doc """
+  Git pathspecs for the test-runner caches the footprint ignores. The same
+  names are kept OUT of every candidate tree and out of the accept commit, so
+  a cache can never be landed and never has to be filtered from the file list
+  (landing review, point 11: the list dropped cache paths that then landed).
+  """
+  def cache_pathspecs do
+    Enum.map(@byproduct_dirs, &":(glob)**/#{&1}/**") ++ [":(glob)**/*.pyc"]
+  end
+
+  @doc "Whether a `status --porcelain` entry (code, path) is a test-runner cache byproduct."
+  def cache_untracked?("??", path), do: byproduct?("??", path)
+  def cache_untracked?(_code, _path), do: false
+
+  @doc "Whether a path is under a test-runner cache name (the pathspec set)."
+  def cache_path?(path) do
+    parts = Path.split(path)
+    Enum.any?(parts, &(&1 in @byproduct_dirs)) or String.ends_with?(path, ".pyc")
+  end
+
+  @doc """
+  The cache paths among `listed` (index entries) that are NOT already in
+  `base_tracked` (the base tree's tracked paths, as a MapSet): the one rule
+  both the candidate tree (`Harness.Drive.Diff`) and the accept commit
+  (`Harness.Drive.Checkout`) apply. A file the repository tracks under a cache
+  name stays; a cache the run produced is dropped.
+  """
+  def new_cache_paths(listed, base_tracked) do
+    Enum.reject(listed, &(MapSet.member?(base_tracked, &1) or not cache_path?(&1)))
+  end
 
   defp byproduct?("??", path) do
     parts = path |> String.trim("\"") |> Path.split()
@@ -356,13 +426,20 @@ defmodule Harness.Mission.Checks do
   defp committed(_worktree, nil), do: {:ok, []}
 
   defp committed(worktree, base) do
-    case sh(worktree, "#{git_cmd(worktree)} diff --name-status #{quote_shell(base)}...HEAD") do
+    # `--no-renames -z`: a rename reads as delete plus add, the same shape the
+    # uncommitted read and the tree patch give it, so the digest is identical
+    # before and after the change is committed (landing re-test finding 3: a
+    # rename could not land because the file list changed shape at the commit).
+    # `-z` keeps non-ASCII paths raw instead of quoted.
+    case sh_raw(
+           worktree,
+           "#{git_cmd(worktree)} diff --name-status --no-renames -z #{quote_shell(base)}...HEAD"
+         ) do
       {:ok, 0, out} ->
         entries =
-          for line <- String.split(out, "\n", trim: true),
-              [code | paths] = String.split(line, "\t"),
-              paths != [],
-              do: {List.last(paths), op(code)}
+          out
+          |> String.split("\0", trim: true)
+          |> committed_entries([])
 
         {:ok, entries}
 
@@ -371,11 +448,18 @@ defmodule Harness.Mission.Checks do
     end
   end
 
-  defp renamed_to(path) do
-    case String.split(path, " -> ") do
-      [_from, to] -> to
-      _ -> path
-    end
+  # `diff --name-status -z --no-renames` records are code token, path token,
+  # alternating: a walker that consumes pairs.
+  defp committed_entries([], acc), do: Enum.reverse(acc)
+
+  defp committed_entries([code, path | rest], acc) do
+    committed_entries(rest, [{path, op(code)} | acc])
+  end
+
+  defp committed_entries(_unmatched, acc) do
+    # A trailing token with no code cannot happen in git's -z format; stop
+    # rather than guess an operation for it.
+    Enum.reverse(acc)
   end
 
   defp op(code) do
@@ -438,6 +522,21 @@ defmodule Harness.Mission.Checks do
     case System.cmd("/bin/sh", ["-c", full], env: child_env()) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, scrub(out)}
+    end
+  rescue
+    _ -> :error
+  end
+
+  # Like `sh/2` but the output is not scrubbed: `-z` reads are NUL-separated,
+  # and scrub/1 replaces the NUL byte with text. The output still goes through
+  # the same timeout and shell as every other check read.
+  defp sh_raw(cwd, command) do
+    full =
+      "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
+
+    case System.cmd("/bin/sh", ["-c", full], env: child_env()) do
+      {_out, 124} -> :error
+      {out, code} -> {:ok, code, out}
     end
   rescue
     _ -> :error

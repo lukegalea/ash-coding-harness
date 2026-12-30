@@ -849,6 +849,276 @@ defmodule Harness.DriveTest do
       %{repo: repo, key: key, worktrees: worktrees}
     end
 
+    # Landing review, point 10: the gate needs the task's own setup in its
+    # throwaway worktree (deps/ready is ignored, so no copy could provide it).
+    test "the gate runs the task's setup in its throwaway worktree", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      File.write!(Path.join(repo, ".gitignore"), "deps/\n_build/\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "gitignore deps"])
+
+      task =
+        String.replace(
+          @task,
+          "---\n",
+          "---\nsetup:\n  command: mkdir -p deps && echo ready > deps/ready\n  timeout: 60\n",
+          global: false
+        )
+
+      task =
+        String.replace(
+          task,
+          "test: test -f lib/greeting.txt",
+          "test: test -f lib/greeting.txt && test -f deps/ready"
+        )
+
+      id = accepted_run!(repo, wts, key, task)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    # Landing review, point 10: a setup failure is a refusal, not a red gate.
+    test "a setup failure in the gate worktree refuses the landing", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      # The setup succeeds at submit (the change does not exist yet) and fails
+      # on the candidate tree at land: a refusal, not a red gate.
+      task =
+        String.replace(
+          @task,
+          "---\n",
+          "---\nsetup:\n  command: test ! -f lib/greeting.txt\n  timeout: 30\n",
+          global: false
+        )
+
+      id = accepted_run!(repo, wts, key, task)
+      before = git!(repo, ["rev-parse", "main"])
+
+      assert {:error, reason} = Drive.land(id, task: task)
+      assert reason =~ "setup failed"
+      assert git!(repo, ["rev-parse", "main"]) == before
+    end
+
+    # Landing review, point 11: a cache-shaped path the run adds is kept out
+    # of the candidate tree and the accept commit — it never reaches the
+    # reviewed diff, the list or main (the old rule hid it from the list while
+    # still landing it).
+    test "a cache-shaped path the run adds never reaches the reviewed diff", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      File.mkdir_p!(Path.join(wt, "secret/__pycache__"))
+      File.write!(Path.join(wt, "secret/__pycache__/run.sh"), "x\n")
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+
+      assert {:ok, %{files: files, outside_scope: outside}} = Drive.diff(id)
+      refute Enum.any?(files, &(&1["path"] == "secret/__pycache__/run.sh"))
+      assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
+      assert outside == []
+
+      # The accept commit does not carry it either.
+      assert {:ok, %{digest: digest}} = Drive.diff(id)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(id, :accept, digest: digest, actor: @owner)
+
+      branch = git!(wt, ["rev-parse", "--abbrev-ref", "HEAD"])
+      files_in_head = git!(repo, ["ls-tree", "-r", "--name-only", branch])
+      refute String.contains?(files_in_head, "secret/")
+    end
+
+    # Landing review, point 11 again: the AGENT COMMITS a cache file itself
+    # during the run (so it is in HEAD, not just the worktree). It must not
+    # reach main, and what is landed is exactly the accepted candidate tree
+    # (the accept commit drops new caches against the BASE tree, and the tree
+    # guard refuses any disagreement).
+    test "a cache file the agent commits itself never lands (in scope)", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(List.duplicate("SYNTHETIC: done.", 8))
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib/__pycache__"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      File.write!(Path.join(wt, "lib/__pycache__/run.sh"), "cache\n")
+      git!(wt, ["add", "-A"])
+      git!(wt, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "run work"])
+
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert :ok = step_until_waiting(id, 6)
+
+      assert {:ok, %{files: files, digest: digest}} = Drive.diff(id)
+      assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
+
+      sig = suite_sign!(id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: @task)
+
+      tree = git!(repo, ["ls-tree", "-r", "--name-only", "main"])
+      assert tree =~ "lib/greeting.txt"
+      refute String.contains?(tree, "__pycache__")
+    end
+
+    # The same cache committed outside the task's scope: the candidate tree
+    # hides it (the reviewed diff lists only lib/greeting.txt, outside_scope
+    # stays empty), and the run itself does not pass its scope footprint — it
+    # never reaches a person as an acceptable change. Either way main is
+    # untouched.
+    test "a cache file the agent commits outside the scope stays out of the diff and main", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(List.duplicate("SYNTHETIC: done.", 8))
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.mkdir_p!(Path.join(wt, "secret/__pycache__"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      File.write!(Path.join(wt, "secret/__pycache__/run.sh"), "cache\n")
+      git!(wt, ["add", "-A"])
+      git!(wt, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "run work"])
+
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      step_outcome = step_until_waiting(id, 6)
+
+      assert {:ok, %{files: files, outside_scope: outside}} = Drive.diff(id)
+      assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
+      assert outside == []
+
+      # The run does not reach review with an out-of-scope footprint: it fails.
+      assert step_outcome == {:error, {:ok, :failed}}
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) == "lib/keep.txt"
+    end
+
+    # Landing review, the landing-time tree guard: a commit added AFTER
+    # acceptance never lands, whatever its path — the worktree's HEAD must be
+    # the commit the acceptance recorded.
+    test "a commit added after acceptance does not land, cache path or not", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      id = accepted_run!(repo, wts, key, @task)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib/__pycache__"))
+      File.write!(Path.join(wt, "lib/__pycache__/late.sh"), "late\n")
+      git!(wt, ["add", "-A"])
+      git!(wt, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "late commit"])
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "not the accepted commit"
+      refute String.contains?(git!(repo, ["ls-tree", "-r", "--name-only", "main"]), "late")
+    end
+
+    # Landing review, case 2: main tracks a cache-named file in its last
+    # commit, the run rewinds its branch (reset --soft HEAD~1): the accept
+    # commit's tree differs from the accepted candidate tree, decide refuses
+    # with decided_tree_mismatch, nothing is stored, and land says so.
+    test "a rewound history refuses at accept and stores no accepted commit", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      File.mkdir_p!(Path.join(repo, "lib/__pycache__"))
+      File.write!(Path.join(repo, "lib/__pycache__/fixture.txt"), "fixture\n")
+      git!(repo, ["add", "-A"])
+
+      git!(repo, [
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@x",
+        "commit",
+        "-qm",
+        "tracked fixture"
+      ])
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      git!(wt, ["reset", "--soft", "HEAD~1"])
+
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(id)
+      sig = suite_sign!(id, digest)
+
+      assert {:error, {:decided_tree_mismatch, msg}} =
+               Drive.decide(id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert msg =~ "not the accepted candidate tree"
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "no accepted commit recorded"
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/__pycache__/fixture.txt"
+    end
+
+    # Landing review, point D: files the repository already tracks under a cache
+    # name are not deleted when the run adds a cache of its own; and an
+    # untracked folder holding only caches does not read as uncommitted work (F).
+    test "tracked cache-named files stay in the landing; new caches never reach it", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      File.mkdir_p!(Path.join(repo, "lib/__pycache__"))
+      File.write!(Path.join(repo, "lib/__pycache__/fixture.txt"), "tracked fixture\n")
+      File.write!(Path.join(repo, "lib/legacy.pyc"), "tracked legacy\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "tracked caches"])
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      File.mkdir_p!(Path.join(wt, "secret/__pycache__"))
+      File.write!(Path.join(wt, "secret/__pycache__/run.sh"), "x\n")
+      File.write!(Path.join(wt, "lib/legacy.pyc"), "changed legacy\n")
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+
+      # The diff lists the tracked legacy file as modified and the greeting as
+      # added — no cache-shaped delete, and the new cache folder never appears.
+      assert {:ok, %{files: files, digest: digest}} = Drive.diff(id)
+      paths = Enum.map(files, & &1["path"])
+      assert "lib/greeting.txt" in paths
+      assert "lib/legacy.pyc" in paths
+      refute Enum.any?(files, &(&1["op"] == "delete"))
+      refute Enum.any?(paths, &String.contains?(&1, "secret/"))
+      sig = suite_sign!(id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: @task)
+      main_tree = git!(repo, ["ls-tree", "-r", "--name-only", "main"])
+      assert main_tree =~ "lib/__pycache__/fixture.txt"
+      assert main_tree =~ "lib/legacy.pyc"
+      refute String.contains?(main_tree, "secret/")
+    end
+
     # Submit, run the scripted run to its end, and accept the diff; the accepted run is what
     # land/2 lands. The run's change is made directly in its worktree (the scripted model
     # makes no tool calls), so the diff, the gate and the conflict all see it.
@@ -1304,6 +1574,18 @@ defmodule Harness.DriveTest do
       run_id
     end
 
+    # Steps the run until it waits for review (an out-of-scope footprint can
+    # take a repair turn before the run settles).
+    defp step_until_waiting(run_id, attempts) do
+      Enum.reduce_while(1..attempts, :error, fn _, _ ->
+        case Stepper.step(Run, run_id, actor: @owner) do
+          {:ok, :waiting} -> {:halt, :ok}
+          {:ok, :queued} -> {:cont, :error}
+          other -> {:halt, {:error, other}}
+        end
+      end)
+    end
+
     # Signs the canonical acceptance text with the suite's generated key, the way
     # the owner signs on their own machine.
     defp suite_sign!(run_id, digest) do
@@ -1603,6 +1885,47 @@ defmodule Harness.DriveTest do
       assert reason =~ "the accepted digest no longer matches"
     end
 
+    # Landing re-test finding 3: the change contains a REAL rename. The digest
+    # must be identical across the accept's commit (the tree diff reads a
+    # rename as delete plus add both sides), or the person's acceptance stops
+    # matching what the landing carries.
+    test "a real rename lands with the acceptance made before the commit", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      git!(wt, ["mv", "lib/keep.txt", "lib/kept.txt"])
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+
+      assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
+      assert %{"path" => "lib/keep.txt", "op" => "delete"} in files
+      assert %{"path" => "lib/kept.txt", "op" => "add"} in files
+
+      git!(wt, ["add", "-A"])
+      git!(wt, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "renamed"])
+
+      assert {:ok, %{digest: committed_digest}} = Drive.diff(run_id)
+      assert committed_digest == digest
+      sig = suite_sign!(run_id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert {:ok, %{commit: sha, branch: "main"}} = Drive.land(run_id, task: @task)
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/kept.txt"
+
+      refute String.contains?(
+               git!(repo, ["ls-tree", "-r", "--name-only", "main"]),
+               "lib/keep.txt\n"
+             )
+    end
+
     test "a multi-commit branch protects the owner's ignored file at an added path (review re-test 2)",
          %{repo: repo, key: key, worktrees: worktrees} do
       second = git_repo!()
@@ -1762,6 +2085,56 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: @task)
       assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    # A scope that shares only the directory prefix (`lib/a.ex` vs `lib/**`) is
+    # one scope, though the literal text differs (review, the smaller note).
+    test "a landing whose scope overlaps only by a glob's prefix is refused with the run to follow",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      base = git!(repo, ["rev-parse", "main"])
+      table = lock_table!()
+      :ets.insert(table, {"other-run", base, ["lib/a.ex"], "other-run"})
+
+      assert {:busy, follow: "other-run"} = Drive.land(run_id, task: @task)
+      :ets.delete(table, "other-run")
+    end
+
+    # Landing review, fault 10: the lock's row key is the run id, so a second
+    # land/2 of the SAME run used to overwrite the first claim's row, both
+    # landings ran, and whichever finished first deleted the row the other held.
+    # `insert_new` makes one run's landing exclusive: the loser answers busy
+    # naming the winner, and exactly one receipt exists.
+    test "the same run cannot land twice at once; one landing answers busy naming it",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      # A gate slow enough that the second land/2 starts while the first holds
+      # the claim.
+      task =
+        String.replace(
+          @task,
+          "test: test -f lib/greeting.txt",
+          "test: sh -c 'sleep 2; test -f lib/greeting.txt'"
+        )
+
+      id = accepted_run!(repo, worktrees, key, task)
+      before = git!(repo, ["rev-parse", "main"])
+
+      lander = fn ->
+        try do
+          Drive.land(id, task: task)
+        rescue
+          e -> {:raised, Exception.message(e)}
+        end
+      end
+
+      first = Elixir.Task.async(lander)
+      Process.sleep(300)
+      second = Elixir.Task.async(lander)
+
+      assert {:ok, _} = Elixir.Task.await(first, 60_000)
+      assert {:busy, follow: ^id} = Elixir.Task.await(second, 60_000)
+      assert git!(repo, ["rev-parse", "main"]) != before
+      assert [%{}] = Harness.Drive.Landing.for_run(id)
     end
 
     test "a conflicting rebase aborts, leaves the checkout, and starts one continue run",

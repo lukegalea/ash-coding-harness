@@ -7,6 +7,11 @@ defmodule Harness.Drive.Integration do
   task's check (the repository's gate as the task declares it), then move the landing branch to
   the rebased head — one change at a time, and a failing gate is never merged.
 
+  History note: a file the run committed under a cache name, or added and then
+  deleted between commits, is not in the landed tree but remains in the branch
+  history; the reviewer sees it only in the commits. Squashing at accept would
+  remove it and is not done.
+
   The landing branch is where the change goes back to: `opts[:base_branch]`, or, when unnamed,
   the one local branch whose tip is the checkout's base commit (refused when none or several
   carry it, so a change never lands to a guess). The move is a `git update-ref` of that branch
@@ -274,6 +279,7 @@ defmodule Harness.Drive.Integration do
   defp land_checkout(workspace, _checkout, run, task, landing_branch) do
     with :ok <- refuse_dirty(workspace),
          {:ok, accepted} <- accepted_commit(workspace),
+         :ok <- accepted_head_matches(run, accepted),
          {:ok, fresh} <- fresh_base(workspace, landing_branch),
          :ok <- judging_test_unchanged(run, task),
          :ok <- rebase(workspace, fresh, run),
@@ -361,38 +367,46 @@ defmodule Harness.Drive.Integration do
   # A task with no test command has no base reading at all.
   defp base_gate_result(_dir, %{test: nil}, _workspace_path), do: :skipped
 
-  defp base_gate_result(dir, task, workspace_path) do
-    copy_build(dir, workspace_path)
-
-    # The gate failing at the base is the red the design wants: it fails without
-    # the change. Passing at the base is green — it proves nothing. A command
-    # that could not RUN (exit 127: missing) is not a red; the landing refuses
-    # rather than record a red nobody can trust (landing re-test, fault 5).
-    case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+  defp base_gate_result(dir, task, _workspace_path) do
+    # The task's own setup runs in the throwaway tree first (dependencies
+    # fetched, the test environment built there), never a copy of the agent's
+    # build: the agent can write to its _build and deps, so a copied build
+    # could decide the gate (landing review, point 10). A setup failure is a
+    # refusal, not a red.
+    case setup_for_gate(dir, task) do
       :ok ->
-        :green
+        # The gate failing at the base is the red the design wants: it fails
+        # without the change. Passing at the base is green — it proves nothing.
+        # A command that could not RUN (exit 127: missing) is not a red; the
+        # landing refuses rather than record a red nobody can trust.
+        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+          :ok ->
+            :green
+
+          {:error, reason} ->
+            if String.contains?(reason, "exited 127") do
+              {:error, "the judging test could not run on the base (exit 127): " <> reason}
+            else
+              :red
+            end
+        end
 
       {:error, reason} ->
-        if String.contains?(reason, "exited 127") do
-          {:error, "the judging test could not run on the base (exit 127): " <> reason}
-        else
-          :red
-        end
+        {:error, reason}
     end
   end
 
-  # The gate may need the repository's dependencies (a `mix test` gate). They are
-  # copied from the task's worktree when present. Known limit, recorded for the
-  # sandbox work: dependencies the run wrote to could satisfy a gate here — the
-  # fresh-checkout answer is a trusted build, which is the sandbox runner's job.
-  defp copy_build(dir, workspace_path) do
-    for name <- ["deps", "_build"],
-        source = Path.join(workspace_path, name),
-        File.exists?(source) do
-      File.cp_r!(source, Path.join(dir, name))
-    end
+  defp setup_for_gate(dir, task) do
+    case Map.get(task, :setup) do
+      %{command: command, timeout: timeout} ->
+        case Setup.run(dir, command, timeout) do
+          :ok -> :ok
+          {:error, reason} -> {:error, "the task's setup failed in the gate worktree: " <> reason}
+        end
 
-    :ok
+      _ ->
+        :ok
+    end
   end
 
   defp common_dir(workspace) do
@@ -438,17 +452,39 @@ defmodule Harness.Drive.Integration do
   # rebase or a branch move, and a landing tears the worktree down — an
   # untracked file would be deleted with it. Refuse before anything moves.
   defp refuse_dirty(workspace) do
-    case Checkout.git(workspace.path, ["status", "--porcelain"]) do
+    # --untracked-files=all: a new folder holding only caches shows as
+    # "?? secret/" without it, which the cache filter cannot recognise
+    # (landing review, F).
+    case Checkout.git(workspace.path, [
+           "status",
+           "--porcelain",
+           "--untracked-files=all"
+         ]) do
       {:ok, ""} ->
         :ok
 
       {:ok, listed} ->
-        files = String.split(listed, "\n", trim: true)
+        # Test-runner caches left by the run's own checks are not work: the
+        # accept commit and the candidate tree exclude them (landing review,
+        # point 11).
+        files =
+          listed
+          |> String.split("\n", trim: true)
+          |> Enum.reject(fn line ->
+            Harness.Mission.Checks.cache_untracked?(
+              String.slice(line, 0, 2),
+              String.slice(line, 3..-1//1)
+            )
+          end)
 
-        {:error,
-         "uncommitted or untracked work in the workspace: " <>
-           Enum.join(files, ", ") <>
-           " — commit it before landing, or the landing would lose it"}
+        if files == [] do
+          :ok
+        else
+          {:error,
+           "uncommitted or untracked work in the workspace: " <>
+             Enum.join(files, ", ") <>
+             " — commit it before landing, or the landing would lose it"}
+        end
 
       {:error, reason} ->
         {:error, "cannot read the workspace status: #{reason}"}
@@ -461,6 +497,29 @@ defmodule Harness.Drive.Integration do
     case Checkout.git(workspace.path, ["rev-parse", "HEAD"]) do
       {:ok, sha} -> {:ok, String.trim(sha)}
       {:error, reason} -> {:error, "cannot read the accepted commit: #{reason}"}
+    end
+  end
+
+  # The landing-time tree guard (review of #250): the worktree's HEAD must be
+  # exactly the commit the acceptance made (recorded at decide, signed or
+  # not). A commit added after acceptance — whatever its path, cache or not —
+  # refuses here, before the rebase; a run accepted before the record existed
+  # (or whose acceptance was refused) has nothing recorded and cannot land
+  # until it is accepted again.
+  defp accepted_head_matches(%{accepted_commit: nil}, _head) do
+    {:error,
+     "this run has no accepted commit recorded (accepted before records were kept, " <>
+       "or the acceptance was refused) — it cannot land; accept it again to record it"}
+  end
+
+  defp accepted_head_matches(%{accepted_commit: stored}, head) do
+    if String.trim(stored) == String.trim(head) do
+      :ok
+    else
+      {:error,
+       "the worktree's HEAD (#{String.trim(head)}) is not the accepted commit (" <>
+         "#{String.trim(stored)}) — a commit was added or the history changed after " <>
+         "acceptance; accept the current change before landing"}
     end
   end
 
@@ -519,10 +578,30 @@ defmodule Harness.Drive.Integration do
 
   defp gate(_workspace, nil), do: {:ok, :skipped}
 
+  # The gate runs in a THROWAWAY worktree of the rebased head, never in the
+  # agent's own worktree (landing review, finding 6/4a): an ignored file in the
+  # agent's worktree could satisfy the check without being landed, and a run
+  # that rewrote its own judging script (finding 7/4b) was graded by its own
+  # rewrite. The throwaway tree is exactly the tree the acceptance digest binds
+  # and the branch move carries, so what is judged is what lands.
   defp gate(workspace, task) do
-    case Setup.run(workspace.path, task.test, Harness.Drive.Contract.default_timeout()) do
-      :ok -> {:ok, :ran}
-      {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+    with {:ok, sha} <- Checkout.git(workspace.path, ["rev-parse", "HEAD"]),
+         {:ok, common} <- common_dir(workspace),
+         {:ok, dir} <- worktree_at(String.trim(common), String.trim(sha)) do
+      try do
+        case setup_for_gate(dir, task) do
+          :ok ->
+            case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+              :ok -> {:ok, :ran}
+              {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+      after
+        drop_worktree(String.trim(common), dir)
+      end
     end
   end
 

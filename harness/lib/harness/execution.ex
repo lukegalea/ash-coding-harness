@@ -117,6 +117,13 @@ defmodule Harness.Execution do
     attributes do
       create_timestamp(:created_on, public?: true)
       update_timestamp(:modified_on, public?: true)
+
+      # The commit the acceptance made in the run's worktree and its tree id,
+      # stored at accept (signed or not): landing refuses unless the worktree's
+      # HEAD is exactly this commit, so nothing committed after acceptance can
+      # reach the landing branch (landing review, the landing-time tree guard).
+      attribute(:accepted_commit, :string, public?: true)
+      attribute(:accepted_tree, :string, public?: true)
     end
 
     postgres do
@@ -239,6 +246,18 @@ defmodule Harness.Execution do
         """)
 
         run(Harness.Introspection.Actions.ContextPacket)
+      end
+
+      update :record_accepted_commit do
+        description(
+          "Records the commit the acceptance made and its tree id (set by Drive.decide(:accept))."
+        )
+
+        require_atomic?(false)
+        argument(:accepted_commit, :string, allow_nil?: false, public?: true)
+        argument(:accepted_tree, :string, allow_nil?: false, public?: true)
+        change(set_attribute(:accepted_commit, arg(:accepted_commit)))
+        change(set_attribute(:accepted_tree, arg(:accepted_tree)))
       end
 
       update :reap_deadline do
