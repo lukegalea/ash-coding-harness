@@ -306,25 +306,80 @@ defmodule Harness.Drive.Integration do
 
   defp mission_of(_run), do: {:error, "the run has no mission"}
 
-  # Red on base: the judging test is run at the base commit (detached, in this
-  # worktree, with the change's commits left on their branch) and is expected to
-  # fail there. Green on base is recorded, not refused — a test that passes
-  # without the change proves nothing, and the receipt says so.
+  # Red on base: the judging test is run at the base commit, in a THROWAWAY worktree
+  # of its own, and is expected to fail there. Green on base is recorded, not refused
+  # — a test that passes without the change proves nothing, and the receipt says so.
+  #
+  # The throwaway worktree is the integrity fix (landing review finding 1): the base
+  # run used to detach the task's own worktree and the checkout back was unchecked —
+  # a test that wrote a file the change also commits left HEAD on the base, main
+  # then moved to itself, the worktree was torn down, and land reported success
+  # with a ran/red receipt while the work survived only on the task branch. A
+  # separate worktree cannot strand the task's checkout, whatever the test leaves
+  # behind; the worktree is removed before land/2 moves anything.
   defp gate_on_base(workspace, fresh, task) do
-    with {:ok, _} <- Checkout.git(workspace.path, ["checkout", "--detach", fresh]) do
-      # The gate failing at the base is the red the design wants: it fails
-      # without the change. Passing at the base is green — it proves nothing.
-      result =
-        case gate(workspace, task) do
-          {:ok, :ran} -> :green
-          {:ok, :skipped} -> :skipped
-          {:gate, _} -> :red
-        end
-
-      Checkout.git(workspace.path, ["checkout", workspace.branch])
+    with {:ok, common} <- common_dir(workspace),
+         {:ok, base_dir} <- worktree_at(common, fresh),
+         result = base_gate_result(base_dir, task, workspace.path),
+         :ok <- drop_worktree(common, base_dir) do
       {:ok, result}
     else
       {:error, reason} -> {:error, "cannot run the judging test on the base: " <> reason}
+    end
+  end
+
+  # A task with no test command has no base reading at all.
+  defp base_gate_result(_dir, %{test: nil}, _workspace_path), do: :skipped
+
+  defp base_gate_result(dir, task, workspace_path) do
+    copy_build(dir, workspace_path)
+
+    # The gate failing at the base is the red the design wants: it fails without
+    # the change. Passing at the base is green — it proves nothing.
+    case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+      :ok -> :green
+      {:error, _reason} -> :red
+    end
+  end
+
+  # The gate may need the repository's dependencies (a `mix test` gate). They are
+  # copied from the task's worktree when present. Known limit, recorded for the
+  # sandbox work: dependencies the run wrote to could satisfy a gate here — the
+  # fresh-checkout answer is a trusted build, which is the sandbox runner's job.
+  defp copy_build(dir, workspace_path) do
+    for name <- ["deps", "_build"],
+        source = Path.join(workspace_path, name),
+        File.exists?(source) do
+      File.cp_r!(source, Path.join(dir, name))
+    end
+
+    :ok
+  end
+
+  defp common_dir(workspace) do
+    case Checkout.git(workspace.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, "cannot read the repository's common dir: #{reason}"}
+    end
+  end
+
+  defp worktree_at(common, commit) do
+    dir =
+      Path.join(
+        Path.dirname(common),
+        "land-gate-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+      )
+
+    case Checkout.git(common, ["worktree", "add", "--detach", "--quiet", dir, commit]) do
+      {:ok, _} -> {:ok, dir}
+      {:error, reason} -> {:error, "cannot create the base worktree: #{reason}"}
+    end
+  end
+
+  defp drop_worktree(common, dir) do
+    case Checkout.git(common, ["worktree", "remove", "--force", dir]) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, "cannot remove the base worktree #{dir}: #{reason}"}
     end
   end
 
@@ -452,7 +507,9 @@ defmodule Harness.Drive.Integration do
              "--path-format=absolute",
              "--git-common-dir"
            ]),
-         :ok <- move_branch(String.trim(common), landing_branch, String.trim(sha), fresh) do
+         :ok <- refuse_stale_checkout(String.trim(common), landing_branch),
+         :ok <- move_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
+         :ok <- sync_checkout(String.trim(common), landing_branch, String.trim(sha)) do
       # The change is in the landing branch; the task's checkout is done. release counts the
       # branch's commits against the landing head (none: they are the same commit) and deletes
       # the branch with the worktree; the workspace row is torn down after it.
@@ -480,6 +537,80 @@ defmodule Harness.Drive.Integration do
 
       {:error, reason} ->
         {:error, "cannot move " <> landing_branch <> " to the rebased head: " <> reason}
+    end
+  end
+
+  # Landing review finding 2: `update-ref` moves a branch that the repository's own
+  # working tree has checked out without touching that checkout, which then shows the
+  # landed file as a staged deletion — an ordinary `commit -a` there removes the change
+  # from the branch. Before anything moves: a checkout of the landing branch with local
+  # changes refuses (the landing would sit behind it the moment they are committed);
+  # a clean one is updated to the landed commit right after the move, which is what a
+  # fast-forward pull would have done.
+  defp refuse_stale_checkout(common, landing_branch) do
+    with {:ok, dir} <- checkout_of_branch(common, landing_branch),
+         {:ok, listed} <- Checkout.git(dir, ["status", "--porcelain"]) do
+      if String.trim(listed) == "" do
+        :ok
+      else
+        files = listed |> String.split("\n", trim: true) |> Enum.join(", ")
+
+        {:error,
+         "the landing branch " <>
+           landing_branch <>
+           " is checked out at " <>
+           dir <>
+           " with local changes (" <>
+           files <>
+           ") — commit, stash or move them first, " <>
+           "or name another branch with :base_branch"}
+      end
+    else
+      :none -> :ok
+      {:error, reason} -> {:error, "cannot inspect the landing branch's checkout: " <> reason}
+    end
+  end
+
+  # The worktree holding `landing_branch`, if any. `worktree list --porcelain` names one
+  # worktree per block; the branch line is absent for a detached HEAD.
+  defp checkout_of_branch(common, landing_branch) do
+    with {:ok, out} <- Checkout.git(common, ["worktree", "list", "--porcelain"]) do
+      out
+      |> String.split("\n\n", trim: true)
+      |> Enum.find_value(:none, fn block ->
+        lines = String.split(block, "\n", trim: true)
+        branch = lines |> Enum.find(&String.starts_with?(&1, "branch "))
+
+        case branch do
+          "branch refs/heads/" <> name when name == landing_branch ->
+            worktree_line = lines |> Enum.find(&String.starts_with?(&1, "worktree "))
+            {:ok, String.replace_prefix(worktree_line, "worktree ", "")}
+
+          _ ->
+            nil
+        end
+      end)
+    end
+  end
+
+  defp sync_checkout(common, landing_branch, sha) do
+    with {:ok, dir} <- checkout_of_branch(common, landing_branch) do
+      case Checkout.git(dir, ["reset", "--hard", sha]) do
+        {:ok, _} ->
+          :ok
+
+        {:error, reason} ->
+          {:error,
+           landing_branch <>
+             " holds " <>
+             sha <>
+             ", but its checkout at " <>
+             dir <>
+             " could not be updated: " <> reason <> " — run `git reset --hard` there"}
+      end
+    else
+      :none -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 
