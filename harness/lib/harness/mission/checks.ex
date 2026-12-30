@@ -264,6 +264,17 @@ defmodule Harness.Mission.Checks do
     Enum.any?(parts, &(&1 in @byproduct_dirs)) or String.ends_with?(path, ".pyc")
   end
 
+  @doc """
+  The cache paths among `listed` (index entries) that are NOT already in
+  `base_tracked` (the base tree's tracked paths, as a MapSet): the one rule
+  both the candidate tree (`Harness.Drive.Diff`) and the accept commit
+  (`Harness.Drive.Checkout`) apply. A file the repository tracks under a cache
+  name stays; a cache the run produced is dropped.
+  """
+  def new_cache_paths(listed, base_tracked) do
+    Enum.reject(listed, &(MapSet.member?(base_tracked, &1) or not cache_path?(&1)))
+  end
+
   defp byproduct?("??", path) do
     parts = path |> String.trim("\"") |> Path.split()
     Enum.any?(parts, &(&1 in @byproduct_dirs)) or String.ends_with?(List.last(parts), ".pyc")

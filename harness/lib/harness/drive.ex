@@ -745,7 +745,7 @@ defmodule Harness.Drive do
     with {:ok, _actor} <- accept_actor(opts),
          {:ok, run} <- fetch(run_id),
          {:ok, workspace} <- run_workspace(run),
-         :ok <- bound_to_diff(run, opts[:digest]),
+         {:ok, accepted_tree} <- bound_to_diff(run, opts[:digest]),
          # The signature verifies first and the row is written only after the
          # vendor's accept succeeded: a refused accept leaves no acceptance row
          # behind, so no older signature can later carry a change nobody
@@ -753,8 +753,9 @@ defmodule Harness.Drive do
          {:ok, fingerprint} <-
            AcceptanceSignature.verify_acceptance(run, {:ok, workspace}, opts[:digest], opts),
          {:ok, decided} <- accept(run, opts[:note], opts),
-         :ok <- AcceptanceSignature.record(run, workspace, opts[:digest], fingerprint, opts) do
-      commit_accepted(run, decided)
+         {:ok, decided} <-
+           record_signed(run, workspace, opts[:digest], fingerprint, opts, decided) do
+      commit_accepted(run, decided, accepted_tree)
     end
   end
 
@@ -769,6 +770,24 @@ defmodule Harness.Drive do
     with {:ok, run} <- fetch(run_id),
          :ok <- require_text(opts[:note], :note_required) do
       apply_decision(run, :repair, opts[:note])
+    end
+  end
+
+  # The run's accept has succeeded: if the signed row then cannot be recorded
+  # the run is accepted with no row, and the error says so plainly (review of
+  # #248, point G): it cannot land to the default branch until signed again —
+  # and decide(:accept) refuses a second accept, so a person must be told.
+  defp record_signed(run, workspace, digest, fingerprint, opts, decided) do
+    case AcceptanceSignature.record(run, workspace, digest, fingerprint, opts) do
+      :ok ->
+        {:ok, decided}
+
+      {:error, reason} ->
+        {:error,
+         {:acceptance_not_recorded,
+          "the run is accepted but its signed acceptance could not be recorded " <>
+            "(#{inspect(reason)}) — it has no signed row and cannot land to the " <>
+            "default branch"}}
     end
   end
 
@@ -809,17 +828,63 @@ defmodule Harness.Drive do
   end
 
   # A task's own checkout keeps what was accepted as a commit on its branch.
-  defp commit_accepted(run, decided) do
+  defp commit_accepted(run, decided, candidate_tree) do
     with {:ok, workspace} <- run_workspace(run),
          true <- task_branch?(workspace) do
       message = "Task " <> run.run_key <> ": " <> accepted_title(run)
 
-      case Checkout.commit_all(workspace.path, message) do
-        {:ok, sha} -> {:ok, Map.merge(decided, %{branch: workspace.branch, commit: sha})}
-        {:error, reason} -> {:error, {:accepted_not_committed, reason}}
+      with {:ok, base} <- commit_base(workspace),
+           {:ok, sha} <- commit_all(workspace, message, base),
+           :ok <- same_tree(workspace.path, sha, candidate_tree) do
+        {:ok, Map.merge(decided, %{branch: workspace.branch, commit: sha})}
       end
     else
       _not_a_task_checkout -> {:ok, decided}
+    end
+  end
+
+  # The base tree for the cache rule: the commit the task branch forked from
+  # (merge-base of HEAD and the workspace's base), NOT HEAD — the agent's own
+  # commits live in HEAD (landing review, point 11 again).
+  defp commit_base(workspace) do
+    with {:ok, base_sha} <-
+           Checkout.git(workspace.path, ["rev-parse", workspace.base <> "^{commit}"]),
+         {:ok, mb} <-
+           Checkout.git(workspace.path, ["merge-base", "HEAD", String.trim(base_sha)]) do
+      {:ok, String.trim(mb)}
+    else
+      {:error, reason} -> {:error, "cannot read the base commit: " <> inspect(reason)}
+    end
+  end
+
+  defp commit_all(workspace, message, base) do
+    case Checkout.commit_all(workspace.path, message, base) do
+      {:ok, sha} -> {:ok, sha}
+      {:error, reason} -> {:error, {:accepted_not_committed, reason}}
+    end
+  end
+
+  # The general guard (review of #250, part 2): the tree of the commit the
+  # acceptance made must equal the candidate tree the accepted digest was taken
+  # from. Any disagreement — whatever rule produced it — refuses instead of
+  # landing something the reviewer never saw.
+  defp same_tree(path, sha, candidate_tree) do
+    case Checkout.git(path, ["rev-parse", (sha || "HEAD") <> "^{tree}"]) do
+      {:ok, out} ->
+        committed = String.trim(out)
+
+        if committed == candidate_tree do
+          :ok
+        else
+          {:error,
+           {:decided_tree_mismatch,
+            "the accept commit's tree (#{committed}) is not the accepted candidate " <>
+              "tree (#{candidate_tree}) — the committed change is not what the acceptance " <>
+              "digested; refusing"}}
+        end
+
+      {:error, reason} ->
+        {:error, {:accepted_not_committed, "cannot read the commit's tree: " <> reason}}
     end
   end
 
@@ -871,8 +936,8 @@ defmodule Harness.Drive do
   defp bound_to_diff(_run, nil), do: {:error, :digest_required}
 
   defp bound_to_diff(run, digest) do
-    with {:ok, %{digest: current}} <- diff(run.id) do
-      if current == digest, do: :ok, else: {:error, {:diff_changed, current}}
+    with {:ok, %{digest: current, tree: tree}} <- diff(run.id) do
+      if current == digest, do: {:ok, tree}, else: {:error, {:diff_changed, current}}
     end
   end
 

@@ -74,9 +74,10 @@ defmodule Harness.Drive.Checkout do
   changed. The commit is the task's (author `Ash Coding Harness`); the repository's own branches are
   not involved.
   """
-  @spec commit_all(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
-  def commit_all(path, message) do
-    with {:ok, base} <- tracked_at_head(path),
+  @spec commit_all(String.t(), String.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, String.t()}
+  def commit_all(path, message, base_ref) do
+    with {:ok, base} <- tracked_at(path, base_ref),
          {:ok, _} <- git(path, ["add", "-A"]),
          :ok <- drop_new_caches(path, base),
          {:ok, status} <- git(path, ["status", "--porcelain", "--untracked-files=all"]) do
@@ -111,22 +112,22 @@ defmodule Harness.Drive.Checkout do
     end
   end
 
-  defp tracked_at_head(path) do
-    case git(path, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]) do
+  defp tracked_at(path, base_ref) do
+    case git(path, ["ls-tree", "-r", "-z", "--name-only", base_ref]) do
       {:ok, out} -> {:ok, out |> String.split("\0", trim: true) |> MapSet.new()}
       {:error, reason} -> {:error, reason}
     end
   end
 
-  # Only cache paths that are not already tracked at HEAD are dropped: a file
-  # the repository tracks under a cache name stays tracked (landing review, D).
+  # Only cache paths that are not already tracked in the base tree are
+  # dropped — the same rule the candidate tree applies (Checks.new_cache_paths):
+  # why the base is the workspace's base commit, not HEAD, is that the agent's
+  # own commits are in HEAD (landing review, point 11 again).
   defp drop_new_caches(path, base) do
     with {:ok, listed} <-
            git(path, ["ls-files", "-z", "--"] ++ Harness.Mission.Checks.cache_pathspecs()) do
       drop =
-        listed
-        |> String.split("\0", trim: true)
-        |> Enum.reject(&(MapSet.member?(base, &1) or not Harness.Mission.Checks.cache_path?(&1)))
+        listed |> String.split("\0", trim: true) |> Harness.Mission.Checks.new_cache_paths(base)
 
       case drop do
         [] ->

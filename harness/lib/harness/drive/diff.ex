@@ -43,7 +43,7 @@ defmodule Harness.Drive.Diff do
         |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
         |> Base.encode16(case: :lower)
 
-      {:ok, %{files: files, patch: patch, digest: digest}}
+      {:ok, %{files: files, patch: patch, digest: digest, tree: candidate}}
     else
       {:error, reason} = error ->
         IO.warn("the diff could not be read from trees: " <> reason)
@@ -113,7 +113,7 @@ defmodule Harness.Drive.Diff do
       drop =
         listed
         |> String.split("\0", trim: true)
-        |> Enum.reject(&(MapSet.member?(base, &1) or not Checks.cache_path?(&1)))
+        |> Checks.new_cache_paths(base)
 
       case drop do
         [] ->
