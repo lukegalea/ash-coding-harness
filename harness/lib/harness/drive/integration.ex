@@ -41,8 +41,6 @@ defmodule Harness.Drive.Integration do
   alias Harness.Execution.Identity
   alias Harness.Mission.Workspace
 
-  @table :harness_drive_integration_locks
-
   @typedoc "The outcome of `land/2`."
   @type outcome ::
           {:ok, %{run_id: String.t(), commit: String.t(), branch: String.t()}}
@@ -229,69 +227,12 @@ defmodule Harness.Drive.Integration do
   # is a conflict only when it is on the same base commit and its scope overlaps; disjoint
   # scopes land together, which is the acceptance's second clause. A landing never survives
   # the process that runs it, so rows are removed in `after` and nothing needs a sweeper.
+  # The lock table lives in the supervision tree (`Harness.ToolCall.LandingLock`
+  # owns it). The landing's own process never rescues around itself: a rescue
+  # here ran a finished landing a second time and answered error while main
+  # already carried the change (landing re-test, fault 3).
   defp lock(_workspace, checkout, scope, run_id, fun) do
-    start_table()
-
-    # The named table dies with its owner; a landing that walks into the corpse
-    # rebuilds the table and answers, instead of raising after another landing
-    # already moved (landing re-test, fault 5).
-    try do
-      claim(checkout, scope, run_id, fun)
-    rescue
-      ArgumentError ->
-        start_table()
-
-        try do
-          claim(checkout, scope, run_id, fun)
-        after
-          :ets.delete(@table, run_id)
-        end
-    end
-  end
-
-  defp claim(checkout, scope, run_id, fun) do
-    :ets.insert(@table, {run_id, checkout.base, scope, run_id})
-
-    try do
-      overlapping =
-        :ets.tab2list(@table)
-        |> Enum.reject(fn {other, _base, _other_scope, _own} -> other == run_id end)
-        |> Enum.find(fn {_other, base, other_scope, _own} ->
-          base == checkout.base and overlap?(scope, other_scope)
-        end)
-
-      case overlapping do
-        nil -> fun.()
-        {other, _base, _scope, _own} -> {:busy, follow: other}
-      end
-    after
-      :ets.delete(@table, run_id)
-    end
-  end
-
-  # Two empty scopes never exclude each other; one empty and one declared never overlap
-  # (the empty scope means "nobody said", so it excludes nothing). Declared globs overlap
-  # when one covers the other's directory prefix or they are equal.
-  defp overlap?(scope, other) do
-    Enum.any?(scope, fn glob -> Enum.any?(other, &overlap(glob, &1)) end)
-  end
-
-  defp overlap(a, b) do
-    a = String.trim_trailing(a, "/")
-    b = String.trim_trailing(b, "/")
-    a == b or String.starts_with?(a, b <> "/") or String.starts_with?(b, a <> "/")
-  end
-
-  defp start_table do
-    if :ets.whereis(@table) == :undefined do
-      try do
-        :ets.new(@table, [:named_table, :public, :set])
-      rescue
-        ArgumentError -> :ok
-      end
-    end
-
-    :ok
+    Harness.ToolCall.LandingLock.claim(checkout.base, scope, run_id, fun)
   end
 
   # --- the landing ---------------------------------------------------------------------------
@@ -630,7 +571,7 @@ defmodule Harness.Drive.Integration do
   defp refuse_stale_checkout(common, landing_branch, added) do
     with {:ok, dir} <- checkout_of_branch(common, landing_branch),
          {:ok, listed} <-
-           Checkout.git(dir, ["status", "--porcelain", "--ignored=matching"] ++ added) do
+           Checkout.git(dir, ["status", "--porcelain", "--ignored=matching", "--"] ++ added) do
       if String.trim(listed) == "" do
         :ok
       else
@@ -680,8 +621,6 @@ defmodule Harness.Drive.Integration do
   defp refuse_overwrites(common, landing_branch, added) do
     with {:ok, dir} <- checkout_of_branch(common, landing_branch) do
       lost = Enum.filter(added, &File.exists?(Path.join(dir, &1)))
-      IO.inspect(added, label: "DBG_ADDED")
-      IO.inspect(lost, label: "DBG_LOST")
 
       if lost == [] do
         :ok
