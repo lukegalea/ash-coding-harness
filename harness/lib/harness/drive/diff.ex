@@ -8,7 +8,17 @@ defmodule Harness.Drive.Diff do
 
   alias Harness.Mission.Checks
 
-  @doc "The diff of `worktree` since `base` (`nil` for HEAD): `{:ok, %{files:, patch:, digest:}}`."
+  @doc """
+  The diff of `worktree` since `base` (`nil` for HEAD): `{:ok, %{files:, patch:, digest:}}`.
+
+  The digest is computed **from trees**: the worktree's current state is written to a tree
+  through a temporary index, and the patch is `diff-tree --no-renames --binary` between the
+  base tree and it. Trees are order-stable and rename-blind, so the digest is identical
+  before and after the change is committed (the same rule the sandbox candidate commit
+  uses), a rename reads as delete plus add consistently, and a path with spaces or
+  non-ASCII characters cannot be lost to git's quoting — the patch is the whole tree diff,
+  never a per-file lookup by a quoted name.
+  """
   @spec read(String.t(), String.t() | nil) :: {:ok, map()} | {:error, :git_unreadable}
   def read(worktree, base) do
     case Checks.changes(worktree, base) do
@@ -18,29 +28,20 @@ defmodule Harness.Drive.Diff do
       files ->
         files = Enum.sort_by(files, & &1["path"])
 
-        # Per-file patches in sorted path order. The digest must not move when the
-        # same change goes from untracked to committed: `git diff` lists tracked
-        # paths in its own order and the untracked set used to be appended after,
-        # so accepting (which commits) reordered keep/greeting into greeting/keep
-        # and the accepted digest no longer matched the diff it had just bound
-        # (landing review, fault A — ordinary work was refused).
-        others = untracked_paths(worktree)
+        with {:ok, candidate} <- worktree_tree(worktree),
+             {:ok, base_tree} <- tree_of(worktree, base || "HEAD"),
+             {:ok, patch} <- tree_patch(worktree, base_tree, candidate) do
+          digest =
+            :sha256
+            |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
+            |> Base.encode16(case: :lower)
 
-        patch =
-          files
-          |> Enum.map(fn %{"path" => path} ->
-            if path in others,
-              do: untracked_patch(worktree, path),
-              else: tracked_patch(worktree, base, path)
-          end)
-          |> Enum.join()
-
-        digest =
-          :sha256
-          |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
-          |> Base.encode16(case: :lower)
-
-        {:ok, %{files: files, patch: patch, digest: digest}}
+          {:ok, %{files: files, patch: patch, digest: digest}}
+        else
+          {:error, reason} = error ->
+            IO.warn("the diff could not be read from trees: " <> reason)
+            error
+        end
     end
   end
 
@@ -51,6 +52,75 @@ defmodule Harness.Drive.Diff do
 
     for %{"path" => path} <- files, not Enum.any?(regexes, &Regex.match?(&1, path)), do: path
   end
+
+  # The worktree's full state as a tree: a temporary index (`GIT_INDEX_FILE`), `add -A`
+  # (the worktree's content, gitignored files out), `write-tree`. The agent's own index
+  # is untouched. `core.quotePath=false` keeps git's patch text readable for names with
+  # non-ASCII characters; `-z` reads keep raw paths everywhere.
+  defp worktree_tree(worktree) do
+    index = Path.join(System.tmp_dir!(), "diff-index-" <> random_hex(8))
+    env = %{"GIT_INDEX_FILE" => index}
+
+    with {:ok, _} <- git_env(worktree, env, ["read-tree", "HEAD"]),
+         {:ok, _} <- git_env(worktree, env, ["add", "-A"]),
+         tree = git_env_out(worktree, env, ["write-tree"]) do
+      File.rm(index)
+      tree
+    end
+  end
+
+  defp tree_of(worktree, commit) do
+    case git_out(worktree, ["rev-parse", commit <> "^{tree}"]) do
+      {:ok, tree} -> {:ok, tree}
+      {:error, reason} -> {:error, "cannot read the base tree of " <> commit <> ": " <> reason}
+    end
+  end
+
+  defp tree_patch(worktree, base_tree, candidate_tree) do
+    args = [
+      "-c",
+      "core.quotePath=false",
+      "diff-tree",
+      "--no-renames",
+      "--binary",
+      base_tree,
+      candidate_tree
+    ]
+
+    case git_out(worktree, args) do
+      {:ok, patch} -> {:ok, patch}
+      {:error, reason} -> {:error, "cannot diff the trees: " <> reason}
+    end
+  end
+
+  defp git_env(worktree, env, args) do
+    case System.cmd("git", ["-C", worktree | args], env: env, stderr_to_stdout: true) do
+      {_, 0} -> {:ok, nil}
+      {out, _} -> {:error, String.trim(out)}
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  defp git_env_out(worktree, env, args) do
+    case System.cmd("git", ["-C", worktree | args], env: env, stderr_to_stdout: true) do
+      {out, 0} -> {:ok, String.trim(out)}
+      {out, _} -> {:error, String.trim(out)}
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  defp git_out(worktree, args) do
+    case System.cmd("git", ["-C", worktree | args], stderr_to_stdout: true) do
+      {out, 0} -> {:ok, String.trim(out)}
+      {out, _} -> {:error, String.trim(out)}
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  defp random_hex(bytes), do: Base.encode16(:crypto.strong_rand_bytes(bytes), case: :lower)
 
   defp glob(pattern) do
     source =
@@ -66,28 +136,4 @@ defmodule Harness.Drive.Diff do
   defp glob_source(["*" | rest], acc), do: glob_source(rest, ["[^/]*" | acc])
   defp glob_source([c | rest], acc), do: glob_source(rest, [Regex.escape(c) | acc])
   defp glob_source([], acc), do: acc |> Enum.reverse() |> Enum.join()
-
-  defp untracked_paths(worktree) do
-    worktree
-    |> git(["ls-files", "--others", "--exclude-standard", "-z"])
-    |> String.split(<<0>>, trim: true)
-    |> Enum.sort()
-  end
-
-  defp tracked_patch(worktree, base, path) do
-    git(worktree, ["diff", "--no-ext-diff", "--binary", base || "HEAD", "--", path])
-  end
-
-  defp untracked_patch(worktree, path) do
-    git(worktree, ["diff", "--no-ext-diff", "--binary", "--no-index", "--", "/dev/null", path])
-  end
-
-  defp git(worktree, args) do
-    case System.cmd("git", ["-C", worktree] ++ args, stderr_to_stdout: true) do
-      {out, code} when code in [0, 1] -> out
-      {_out, _code} -> ""
-    end
-  rescue
-    _ -> ""
-  end
 end

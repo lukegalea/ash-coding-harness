@@ -72,8 +72,9 @@ defmodule Harness.Drive.Task do
   # provider's cache, so the cached sum reaches the cap after only 30–50 calls — the bench
   # lane's stage-1 calibration parked all three foreign-task rounds there (96% cached).
   # 2M: the vendor no longer charges a budget for cached reads (#115), so the
-  # envelope counts what the provider actually read. 2M covers the same ~100
-  # heavy calls it did at 10M with the cached price folded in.
+  # envelope counts what the provider actually read. For the cached-heavy corpus
+  # this covers the same ~100 heavy calls 10M did; an uncached run has a fifth
+  # of the room (the number is agreed for the corpus, not a universal rule).
   # 1M uncached budget costs. A task narrows or widens its own envelope over this.
   @envelope [max_prompt_tokens: 2_000_000, max_tool_calls: 120, deadline: 2_700]
   # The limits a mission takes (`AshAgent.Mission`), in the order an item carries them.
