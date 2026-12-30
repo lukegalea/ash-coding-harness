@@ -1,12 +1,14 @@
 defmodule Harness.Mission.SandboxTest do
   @moduledoc """
-  The sandbox adapter over the fake transport: the bundle proves the commit, the
-  named check maps to the Checks record, passed needs real test evidence, and the
-  contract's refusals leave the check out.
+  The sandbox adapter over the test transport: the candidate commit carries the
+  run's UNCOMMITTED edits (a green base never passes a change it never saw), the
+  bundle proves the commit, the runner's reported shape maps through, and with
+  no transport configured the check is left out.
   """
   use ExUnit.Case, async: false
 
   alias Harness.Mission.Sandbox
+  alias Harness.Mission.Sandbox.Fake
 
   setup do
     transport = Application.get_env(:harness, :sandbox_transport)
@@ -24,8 +26,6 @@ defmodule Harness.Mission.SandboxTest do
       {_, 0} = System.cmd("git", ["-C", root | args], stderr_to_stdout: true)
     end
 
-    Application.put_env(:harness, :sandbox_transport, Harness.Mission.Sandbox.Fake)
-
     on_exit(fn ->
       Application.put_env(:harness, :sandbox_transport, transport)
       Application.put_env(:harness, :sandbox_checks, checks)
@@ -35,12 +35,22 @@ defmodule Harness.Mission.SandboxTest do
     %{root: root}
   end
 
+  defp mix_project!(root) do
+    commit!(root, "mix.exs", """
+    defmodule SandboxFixture.MixProject do
+      use Mix.Project
+      def project, do: [app: :sandbox_fixture, version: "0.1.0", deps: []]
+    end
+    """)
+
+    commit!(root, "test/test_helper.exs", "ExUnit.start()\n")
+  end
+
   defp commit!(root, file, text) do
     File.mkdir_p!(Path.dirname(Path.join(root, file)))
     File.write!(Path.join(root, file), text)
     System.cmd("git", ["-C", root, "add", "-A"], stderr_to_stdout: true)
-    # The identity flags: CI's git has none, and a silent commit failure leaves
-    # HEAD at the base, which the sandbox check then faithfully runs.
+
     System.cmd(
       "git",
       [
@@ -56,84 +66,93 @@ defmodule Harness.Mission.SandboxTest do
       ],
       stderr_to_stdout: true
     )
-
-    {sha, 0} = System.cmd("git", ["-C", root, "rev-parse", "HEAD"], stderr_to_stdout: true)
-    String.trim(sha)
   end
 
-  test "a named check runs against the commit the bundle proves, and records sandbox evidence",
+  test "the candidate carries uncommitted edits: a change that breaks a green base fails",
        %{root: root} do
-    # The contract's pass rule is report-shaped: a check passes when its suite ran
-    # with at least one passing test and no failures. The fixture is a tiny mix
-    # project whose suite proves the bundle's content.
-    commit!(root, "mix.exs", """
-    defmodule SandboxFixture.MixProject do
-      use Mix.Project
-      def project, do: [app: :sandbox_fixture, version: "0.1.0", deps: []]
-    end
-    """)
+    # A green base: the suite passes at HEAD.
+    mix_project!(root)
 
     commit!(root, "test/proof_test.exs", """
     defmodule ProofTest do
       use ExUnit.Case, async: true
-      test "the bundle's content is here", do: assert(File.exists?("lib/keep.txt"))
+      test "the base is sound", do: assert(File.exists?("lib/keep.txt"))
     end
     """)
 
-    commit!(root, "test/test_helper.exs", "ExUnit.start()\n")
+    Application.put_env(:harness, :sandbox_transport, Fake)
+    Application.put_env(:harness, :sandbox_checks, %{"suite" => "mix test"})
 
-    Application.put_env(:harness, :sandbox_checks, %{"proof" => "mix test"})
+    # The run's edits are UNCOMMITTED: they delete the file the suite checks,
+    # in the worktree only. The candidate commit must carry that deletion.
+    File.rm!(Path.join(root, "lib/keep.txt"))
 
-    record =
-      Sandbox.run_check(root, %{"id" => "sb-1", "check" => "proof", "deadline_s" => 120})
+    record = Sandbox.run_check(root, %{"id" => "sb-1", "check" => "suite", "deadline_s" => 120})
 
-    assert record["evidence"] == "sandbox"
-    assert record["kind"] == "sandbox"
+    # The candidate commit carried the uncommitted removal: the check FAILED,
+    # though the base was green. This is the false-pass regression (review 1).
+    assert record["sandbox"]["state"] == "failed"
+    assert record["exit"] != 0
+    assert record["sandbox"]["reported"]["failures"] >= 1
 
-    assert record["exit"] == 0,
-           "the suite failed in the sandbox clone: #{inspect(record, limit: 30)}"
+    # And the record names the tested tree, so the acceptance can be compared
+    # with what was tested.
+    assert is_binary(record["sandbox"]["tested_tree"])
 
-    assert record["sandbox"]["state"] == "passed"
-    assert record["sandbox"]["reported"]["tests"] >= 1
-    assert record["sandbox"]["runtime"] == "local"
-    assert record["sandbox"]["destroyed"] == true
+    # The agent's own index and branch are untouched: HEAD is where it was, and
+    # the tested tree is the private candidate's, not HEAD's.
+    {head_before, 0} =
+      System.cmd("git", ["-C", root, "rev-parse", "HEAD"], stderr_to_stdout: true)
 
-    head =
-      String.trim(
-        elem(System.cmd("git", ["-C", root, "rev-parse", "HEAD"], stderr_to_stdout: true), 0)
-      )
+    record = Sandbox.run_check(root, %{"id" => "sb-1b", "check" => "suite", "deadline_s" => 120})
 
-    assert String.contains?(record["command"], String.slice(head, 0, 12))
+    {head, 0} = System.cmd("git", ["-C", root, "rev-parse", "HEAD"], stderr_to_stdout: true)
+    assert String.trim(head) == String.trim(head_before)
+    assert String.trim(head_before) != record["sandbox"]["tested_tree"]
   end
 
-  test "a failing check is a failure with its report, never a pass without evidence",
+  test "the passing suite maps the runner's reported shape and names its evidence class",
        %{root: root} do
-    commit!(root, "mix.exs", """
-    defmodule SandboxFixture.MixProject do
-      use Mix.Project
-      def project, do: [app: :sandbox_fixture, version: "0.1.0", deps: []]
-    end
-    """)
+    mix_project!(root)
 
-    commit!(root, "test/failing_test.exs", """
-    defmodule FailingTest do
+    commit!(root, "test/proof_test.exs", """
+    defmodule ProofTest do
       use ExUnit.Case, async: true
-      test "nope", do: assert(false)
+      test "sound", do: assert(File.exists?("lib/keep.txt"))
     end
     """)
 
-    commit!(root, "test/test_helper.exs", "ExUnit.start()\n")
-
+    Application.put_env(:harness, :sandbox_transport, Fake)
     Application.put_env(:harness, :sandbox_checks, %{"suite" => "mix test"})
 
     record = Sandbox.run_check(root, %{"id" => "sb-2", "check" => "suite", "deadline_s" => 120})
 
-    assert record["sandbox"]["state"] == "failed"
-    assert record["exit"] != 0
-    assert record["sandbox"]["reported"]["failures"] >= 1
+    if record["sandbox"]["state"] != "passed" do
+      IO.inspect(record["output"], label: "DBG output")
+      IO.inspect(record["sandbox"], label: "DBG sandbox")
+    end
+
+    assert record["sandbox"]["state"] == "passed"
+    reported = record["sandbox"]["reported"]
+    assert reported["total"] >= 1 and reported["passed"] >= 1 and reported["failed"] == 0
+
+    # A local stand-in is not sandbox evidence: it names itself.
+    assert record["evidence"] == "local-fake"
+
+    # The request id is the contract's 32 hex digits.
+    assert byte_size(record["sandbox"]["request_id"]) == 32
+    assert record["sandbox"]["check_sha256"] =~ ~r/^[0-9a-f]{64}$/
   end
 
-  test "an unknown check name and an unknown state leave the check out", %{root: root} do
+  test "an unknown check and a missing transport leave the check out", %{root: root} do
+    Application.put_env(:harness, :sandbox_transport, Fake)
+    Application.put_env(:harness, :sandbox_checks, %{})
     assert Sandbox.run_check(root, %{"id" => "sb-3", "check" => "no-such-check"}) == nil
+
+    # No transport configured: the fake must never be the default, and nothing
+    # runs on the host.
+    Application.delete_env(:harness, :sandbox_transport)
+    Application.put_env(:harness, :sandbox_checks, %{"suite" => "mix test"})
+    assert Sandbox.run_check(root, %{"id" => "sb-4", "check" => "suite"}) == nil
   end
 end
