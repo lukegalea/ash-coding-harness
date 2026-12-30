@@ -9,7 +9,7 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `bf18e9e46` | `main` (head after #117, 2026-12-29: typed `AshAgent.Program` steps with declared tool outputs and checks between them, execution context for actions run as tools, and the ash 3.43.x lock) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `34681f1` | `main` (head after #115/#120/#121, 2026-12-30: the budget counts what the provider did not read from cache; a person can accept a run that completed, recorded once with the digest; a park can carry a typed payload) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `7ad43c9f21bfd2f37c89fb34c1601a98927555ad` | `master` (head after #72, 2026-12-23: optional modules declared, so a path dependency compiles quietly — closes ash_agent_tools#71) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
@@ -30,6 +30,11 @@ ontology asker, extracted from the fixture's first cut (Address with the per-typ
 Answer, Spend, Port.Ask). Host one is the fixture; the run machinery and the `AshAsker.Host`
 behaviour follow in phase 1b/2. Nothing in the harness imports it yet; the pin enables the
 fixture swap and the D7 extraction. Made public by the owner the same day.
+2026-12-30: ash_agent `bf18e9e4` → `34681f1` — the acceptance record (a person can accept a
+completed run, once, bound to the digest: `accepted_digest`/`accepted_by`/`accepted_at`), the
+typed park payload, and cached tokens leaving the budget — `ash_agent#115`, `#120`, `#121`.
+`Drive.decide(:accept)` records through it; landing requires the record (ONT-225).
+
 2026-12-29: ash_agent `737b3e7` → `bf18e9e4` — typed `AshAgent.Program` (declared tool outputs,
 checks between steps, `:actions` naming, preflight verdict) and the execution context for
 actions run as tools — `ash_agent#116` and `#117`. Read-only trial of `Program` is ONT-237.

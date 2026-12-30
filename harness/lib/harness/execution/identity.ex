@@ -47,6 +47,19 @@ defmodule Harness.Execution.Identity do
     %{id: owner_id(), type: :person, roles: ["owner"]}
   end
 
+  # What a non-person session acts as: a bench driver, an agent session driving
+  # Drive verbs, anything that is not the operator at their own terminal. The
+  # vendor's person-only actions (`accept`, `decide`) refuse this type, so what
+  # they record is a person's act by construction, not by naming. Acting as the
+  # owner identity remains possible and is recorded as such: "accepted through
+  # the owner identity" — that a person held it is that actor holder's own
+  # discipline, not something this record can prove.
+  @spec automation_actor(String.t()) :: %{id: binary(), roles: [binary()], type: :automation}
+
+  def automation_actor(id \\ "harness-session") do
+    %{id: id, type: :automation, roles: ["automation"]}
+  end
+
   @impl true
   def principal_for(%{type: :person, id: id}, _context) do
     {:ok, %{type: :person, id: id}}

@@ -77,7 +77,17 @@ defmodule Harness.Drive.Integration do
   defp landed_run(run_id) do
     case Ash.get(Harness.Execution.Run, run_id, actor: Identity.owner_actor()) do
       {:ok, %{status: :completed} = run} ->
-        if accepted?(run), do: {:ok, run}, else: {:error, "run #{run_id} was not accepted"}
+        case accepted?(run) do
+          true ->
+            {:ok, run}
+
+          {:error, reason} ->
+            {:error, reason}
+
+          false ->
+            {:error,
+             "run #{run_id} was not accepted: landing requires an acceptance recorded through the owner identity (decide :accept writes it, bound to the diff digest)"}
+        end
 
       {:ok, %{status: status}} ->
         {:error, "run #{run_id} is #{status}, not completed"}
@@ -87,12 +97,27 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  # A person's acceptance lands (`verdict["decision"]["decision"] == "accept"`, the shape
-  # AshAgent.Run.Changes.Decide writes). A run the checks found met does NOT land on its
-  # own: a met verdict is evidence, and the person's accept is the approval (the same
-  # posture as the sandbox checks' evidence_from). When ash_agent records the person's
-  # accept on completed runs with the diff digest, this check moves to that record.
-  defp accepted?(%{verdict: %{"decision" => %{"decision" => "accept"}}}), do: true
+  # A run the checks found met does NOT land on its own: a met verdict is evidence, and
+  # the acceptance is the approval. The record is the vendor's: `accepted_at` is set and
+  # `accepted_digest` is what `decide(:accept)` bound (the diff digest the caller read).
+  # Until the owner's own terminal holds the person identity, the record says who acted
+  # through the owner identity — it does not claim a person ran the command.
+  defp accepted?(%{accepted_at: at, accepted_digest: digest} = run)
+       when not is_nil(at) and is_binary(digest) do
+    case Harness.Drive.diff(run.id) do
+      {:ok, %{digest: ^digest}} ->
+        true
+
+      {:ok, %{digest: current}} ->
+        {:error,
+         "the accepted digest no longer matches: accepted #{digest}, the diff is now #{current}"}
+
+      {:error, reason} ->
+        {:error, "cannot read the accepted diff: #{inspect(reason)}"}
+    end
+  end
+
+  defp accepted?(%{accepted_at: nil}), do: false
   defp accepted?(_run), do: false
 
   defp checkout_of(%{subject_type: type, subject_id: id} = run)
