@@ -39,6 +39,7 @@ defmodule Harness.Drive.Integration do
   alias Harness.Drive.{Checkout, Setup}
   alias Harness.Drive.Task
   alias Harness.Execution.Identity
+  alias Harness.Mission.Catalogue
   alias Harness.Mission.Workspace
 
   @typedoc "The outcome of `land/2`."
@@ -62,6 +63,7 @@ defmodule Harness.Drive.Integration do
          {:ok, workspace, checkout} <- checkout_of(run),
          {:ok, task} <- task(opts[:task]),
          {:ok, landing_branch} <- landing_branch(workspace, checkout, opts[:base_branch]),
+         :ok <- refuse_symbolic_branch(workspace, landing_branch),
          :ok <- default_branch_landing(landing_branch) do
       scope = task.scope
 
@@ -202,7 +204,39 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  defp landing_branch(_workspace, _checkout, name) when is_binary(name), do: {:ok, name}
+  defp landing_branch(workspace, _checkout, name) when is_binary(name) do
+    cond do
+      String.trim(name) != name or name == "" ->
+        {:error,
+         "the landing branch name #{inspect(name)} is not a branch name (whitespace or empty)"}
+
+      true ->
+        case Checkout.git(workspace.path, ["check-ref-format", "--branch", name]) do
+          {:ok, _} ->
+            {:ok, name}
+
+          {:error, _} ->
+            {:error, "the landing branch name #{inspect(name)} is not a valid branch"}
+        end
+    end
+  end
+
+  # A symbolic branch (refs/heads/alias -> refs/heads/main) would let a landing
+  # name a branch that resolves to another one: every name comparison (the
+  # default-branch switch, the signed-acceptance requirement, the scope checks)
+  # would compare "alias", and the ref write would move main. Refused outright;
+  # the ref write also uses --no-deref so it can never follow a symbolic ref.
+  defp refuse_symbolic_branch(workspace, landing_branch) do
+    case Checkout.git(workspace.path, ["symbolic-ref", "-q", "refs/heads/" <> landing_branch]) do
+      {:ok, target} ->
+        {:error,
+         "the landing branch #{landing_branch} is a symbolic ref to #{String.trim(target)} — " <>
+           "land to a real branch"}
+
+      {:error, _} ->
+        :ok
+    end
+  end
 
   # The owner's flag: landing to the default branch is off by default and he turns
   # it on (HARNESS_LANDING_TO_MAIN=1, app env :harness, :landing_to_main). A landing
@@ -248,6 +282,7 @@ defmodule Harness.Drive.Integration do
       merge(
         workspace,
         run,
+        task,
         landing_branch,
         fresh,
         accepted,
@@ -275,6 +310,13 @@ defmodule Harness.Drive.Integration do
         else:
           {:error,
            "the judging test changed between submit and land: submitted #{inspect(submitted)}, land was handed #{inspect(task.test)}"}
+    end
+  end
+
+  defp mission_of!(run) do
+    case mission_of(run) do
+      {:ok, mission} -> mission
+      _ -> nil
     end
   end
 
@@ -495,6 +537,7 @@ defmodule Harness.Drive.Integration do
   defp merge(
          workspace,
          run,
+         task,
          landing_branch,
          fresh,
          accepted_commit,
@@ -523,7 +566,9 @@ defmodule Harness.Drive.Integration do
          :ok <- sandbox_tested_the_tree(run, workspace.path, String.trim(sha)),
          {:ok, added} <- added_paths(workspace, fresh, String.trim(sha)),
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
+         {:ok, fingerprint} <- require_signed_acceptance(run, workspace, landing_branch, sha),
          :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
+         {:ok, judged_files} <- judged_files_changed(workspace, task, fresh, String.trim(sha)),
          :ok <- advance_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
          # The receipt is written as soon as the branch moved: a landing whose
          # checkout sync fails afterwards still has its record (landing review,
@@ -534,9 +579,12 @@ defmodule Harness.Drive.Integration do
              accepted_commit,
              String.trim(sha),
              landing_branch,
+             fresh,
              gate_result,
              base_gate,
-             test_digest
+             test_digest,
+             fingerprint,
+             judged_files
            ) do
       # The change is in the landing branch; the task's checkout is done. release counts the
       # branch's commits against the landing head (none: they are the same commit) and deletes
@@ -660,6 +708,90 @@ defmodule Harness.Drive.Integration do
     end
   end
 
+  # Landing to the default branch carries the owner's signature: the acceptance
+  # row must exist, it must be the acceptance of THIS run's accepted digest,
+  # THIS landing branch and THIS reviewed base (an older signature for another
+  # version of the change, branch or base never applies), and the signature
+  # must verify again over the row's own recorded text. Landing to any other
+  # branch needs no signature. A base that moved does NOT refuse: the
+  # signature covers the reviewed change and the base it was reviewed against,
+  # the gate reruns on the rebased tree, and the receipt records the base the
+  # landing rebased onto (review of #248, points 2 and 5).
+  defp require_signed_acceptance(run, workspace, landing_branch, _sha) do
+    default = Application.get_env(:harness, :default_branch, "main")
+
+    if landing_branch == default do
+      case Harness.Drive.AcceptanceSignature.config() do
+        nil ->
+          {:error,
+           "landing to the default branch requires acceptance signing configuration — " <>
+             "nothing lands to main without it"}
+
+        _ ->
+          row = Harness.Drive.Acceptance.for_run(run.id)
+
+          if row == nil do
+            {:error,
+             "landing to the default branch requires the owner's signed acceptance — " <>
+               "none is recorded (decide :accept with signature: writes one)"}
+          else
+            verify_recorded(row, run, workspace, landing_branch)
+          end
+      end
+    else
+      {:ok, nil}
+    end
+  end
+
+  # The recorded acceptance must be this run's accepted digest, this landing
+  # branch and this reviewed base; the signature then verifies over the row's
+  # own recorded text. Answers {:ok, key_fingerprint} for the receipt.
+  defp verify_recorded(row, run, workspace, landing_branch) do
+    cond do
+      not is_binary(run.accepted_digest) or row.digest != run.accepted_digest ->
+        {:error,
+         "the recorded acceptance binds digest #{row.digest}, but the run's accepted " <>
+           "digest is #{inspect(run.accepted_digest)} — the signature must cover " <>
+           "exactly the accepted change"}
+
+      row.target_branch != landing_branch ->
+        {:error,
+         "the recorded acceptance is for landing to #{row.target_branch}, not " <>
+           landing_branch}
+
+      row.base_commit != workspace.base ->
+        {:error,
+         "the recorded acceptance is against base #{row.base_commit}, but the run's " <>
+           "workspace was based on #{workspace.base}"}
+
+      true ->
+        text =
+          Harness.Drive.AcceptanceSignature.text(
+            Harness.Drive.AcceptanceSignature.repo_identity(workspace),
+            run.id,
+            row.digest,
+            landing_branch,
+            row.base_commit
+          )
+
+        case Harness.Drive.AcceptanceSignature.verify(
+               text,
+               row.signature,
+               acceptance_principal(row)
+             ) do
+          {:ok, fingerprint} -> {:ok, fingerprint}
+          {:error, reason} -> {:error, "the recorded acceptance did not verify: " <> reason}
+        end
+    end
+  end
+
+  defp acceptance_principal(_row) do
+    case Harness.Drive.AcceptanceSignature.config() do
+      %{principal: p} -> p
+      _ -> "owner"
+    end
+  end
+
   # Move the landing branch to the rebased head. Nobody holds the branch:
   # compare-and-swap the ref (`update-ref` with the expected old value — it
   # applies only when the branch still sits where the rebase based it; a landing
@@ -672,35 +804,77 @@ defmodule Harness.Drive.Integration do
   # A sandbox check records the tree it tested (`tested_tree`). The landing must
   # carry that tree: evidence of a test on a different state is not evidence for
   # this landing. No sandbox checks — no constraint.
-  defp sandbox_tested_the_tree(run, worktree, sha) do
-    checks = get_in(run.verdict || %{}, ["checks"]) || []
+  # What a sandbox check tested must be what the landing carries: the evidence
+  # row's sandbox records name the tree they tested, and the landing refuses to
+  # carry a different one. Compared with what the mission DECLARES, not only
+  # with what was recorded: a declared sandbox check with no record — or a
+  # record without a tested tree — refuses too, because a lost row must never
+  # read as no constraint (review of #245). A rebase onto a moved base changes
+  # the tree by design: the refusal says the check has to run again, which the
+  # run's next done-condition evaluation does.
+  defp sandbox_tested_the_tree(run, workspace, sha) do
+    mission = mission_of!(run)
+    declared = declared_sandbox_specs(mission)
+    row = Harness.Mission.Evidence.latest(run.id)
 
-    trees =
-      for c <- checks,
-          c["kind"] == "sandbox",
-          tree = c["sandbox"]["tested_tree"],
-          is_binary(tree),
-          do: tree
-
-    with {:ok, landing_tree} <- tree_of_sha(worktree, sha) do
-      stale = Enum.filter(trees, &(&1 != landing_tree))
-
-      if stale == [] do
-        :ok
-      else
-        {:error,
-         "a sandbox check tested a different tree than the landing carries (" <>
-           Enum.join(Enum.uniq(stale), ", ") <> " vs " <> landing_tree <> ")"}
+    recorded =
+      case row do
+        nil -> []
+        row -> Enum.filter(row.checks || [], &(&1["kind"] == "sandbox"))
       end
-    else
+
+    with_trees = Enum.filter(recorded, &is_binary(&1["sandbox"]["tested_tree"]))
+
+    cond do
+      declared == [] and recorded == [] ->
+        :ok
+
+      recorded == [] ->
+        {:error,
+         "the mission declares a sandbox check and no evidence row records one — " <>
+           "it has to run again: the run's next done-condition evaluation runs it"}
+
+      length(with_trees) < length(recorded) ->
+        {:error,
+         "a sandbox record names no tested tree — it has to run again: the run's " <>
+           "next done-condition evaluation runs it"}
+
+      true ->
+        {:ok, carried} = landing_tree(workspace, sha)
+        stale = Enum.filter(with_trees, &(&1["sandbox"]["tested_tree"] != carried))
+
+        if stale == [] do
+          :ok
+        else
+          trees = stale |> Enum.map(& &1["sandbox"]["tested_tree"]) |> Enum.uniq()
+
+          {:error,
+           "a sandbox check tested a different tree than the landing carries (" <>
+             Enum.join(trees, ", ") <>
+             " vs " <>
+             carried <>
+             ") — it has to run " <>
+             "again: the run's next done-condition evaluation runs it"}
+        end
+    end
+  end
+
+  defp landing_tree(workspace, sha) do
+    case Checkout.git(workspace.path, ["rev-parse", String.trim(sha) <> "^{tree}"]) do
+      {:ok, out} -> {:ok, String.trim(out)}
       {:error, reason} -> {:error, "cannot read the landing's tree: " <> reason}
     end
   end
 
-  defp tree_of_sha(worktree, sha) do
-    case Checkout.git(worktree, ["rev-parse", sha <> "^{tree}"]) do
-      {:ok, out} -> {:ok, String.trim(out)}
-      {:error, reason} -> {:error, reason}
+  # The mission's own declared sandbox checks (`Harness.Mission.Catalogue`).
+  defp declared_sandbox_specs(nil), do: []
+
+  defp declared_sandbox_specs(mission) do
+    with {:ok, item} <- Catalogue.item(mission.goal_item) do
+      Catalogue.checks_for(item[:checks] || [], mission.criteria || [])
+      |> Enum.filter(&(&1["kind"] == "sandbox"))
+    else
+      _ -> []
     end
   end
 
@@ -740,6 +914,7 @@ defmodule Harness.Drive.Integration do
   defp move_branch(common, landing_branch, sha, fresh) do
     case Checkout.git(common, [
            "update-ref",
+           "--no-deref",
            "refs/heads/" <> landing_branch,
            sha,
            fresh
@@ -755,16 +930,34 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  @spec receipt(String.t(), String.t(), String.t(), String.t(), atom(), atom(), String.t() | nil) ::
+  @spec receipt(
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          atom(),
+          atom(),
+          String.t() | nil,
+          String.t() | nil,
+          String.t() | nil
+        ) ::
           Ash.Resource.record()
+  # The receipt is written once, at create: it carries the signing fingerprint
+  # (read from the recorded acceptance, never updated afterwards), the base the
+  # landing rebased onto, and any changed file the judging command names, so a
+  # reader sees at a glance what the test runs on (review of #248, 4, 5 and 13).
   defp receipt(
          run_id,
          accepted_commit,
          landed_commit,
          branch,
+         rebased_onto,
          gate_result,
          base_gate,
-         test_digest
+         test_digest,
+         signature_fingerprint,
+         judged_files_changed
        ) do
     Ash.create!(
       Harness.Drive.Landing,
@@ -773,12 +966,65 @@ defmodule Harness.Drive.Integration do
         accepted_commit: accepted_commit,
         landed_commit: landed_commit,
         branch: branch,
+        rebased_onto: rebased_onto,
         gate: to_string(gate_result),
         base_gate: to_string(base_gate),
-        test_digest: test_digest
+        test_digest: test_digest,
+        signature_fingerprint: signature_fingerprint,
+        judged_files_changed: judged_files_changed
       },
       domain: Harness.Domain,
       authorize?: false
     )
   end
+
+  # Changed files (base tree against the landing tree) that the judging command
+  # names as paths: the run editing its own judge is IN the reviewed diff, and
+  # the receipt names it (landing review, case E / K2 — the person saw it; the
+  # receipt makes it impossible to miss).
+  # {:ok, "a, b"} | {:ok, nil} | {:error, reason}. A git error REFUSES the
+  # landing: "could not read the changed files" must never read as "the run
+  # changed nothing the judge names" (review of #248, point C).
+  defp judged_files_changed(workspace, task, base, head) do
+    named = task |> Map.get(:test) |> judging_named_paths() |> MapSet.new()
+
+    if MapSet.size(named) == 0 do
+      {:ok, nil}
+    else
+      case Checkout.git(workspace.path, [
+             "diff",
+             "--name-only",
+             "--no-renames",
+             "-z",
+             base <> ".." <> head
+           ]) do
+        {:ok, out} ->
+          changed = out |> String.split("\0", trim: true) |> MapSet.new()
+
+          files =
+            changed
+            |> MapSet.intersection(named)
+            |> MapSet.to_list()
+            |> Enum.sort()
+
+          {:ok, if(files == [], do: nil, else: Enum.join(files, ", "))}
+
+        {:error, reason} ->
+          {:error,
+           "cannot read the changed files for the receipt (judging files named by the test): " <>
+             reason}
+      end
+    end
+  end
+
+  defp judging_named_paths(task) when is_binary(task) do
+    Regex.scan(
+      ~r{[A-Za-z0-9._][A-Za-z0-9._/-]*\.(ex|exs|sh|py|js|ts|json|yaml|yml|toml|lock)},
+      task
+    )
+    |> Enum.map(fn [p | _] -> p end)
+    |> Enum.uniq()
+  end
+
+  defp judging_named_paths(_task), do: []
 end
