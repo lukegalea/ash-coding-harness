@@ -55,19 +55,29 @@ defmodule Harness.Tools.Kit do
   """
   @spec execute(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def execute(root, tool, args) when tool in @serialized do
-    case ledger_key(root, args) do
-      nil ->
-        run(root, tool, args)
+    if strict_refusal = Harness.Execution.StrictProfile.refusal(tool) do
+      {:error, {:strict_profile, strict_refusal}}
+    else
+      case ledger_key(root, args) do
+        nil ->
+          run(root, tool, args)
 
-      {_root, abs} = key ->
-        PathLedger.with_lock(key, fn ->
-          before = file_digest(abs)
-          root |> run(tool, args) |> note_applied(before)
-        end)
+        {_root, abs} = key ->
+          PathLedger.with_lock(key, fn ->
+            before = file_digest(abs)
+            root |> run(tool, args) |> note_applied(before)
+          end)
+      end
     end
   end
 
-  def execute(root, tool, args), do: run(root, tool, args)
+  def execute(root, tool, args) do
+    if strict_refusal = Harness.Execution.StrictProfile.refusal(tool) do
+      {:error, {:strict_profile, strict_refusal}}
+    else
+      run(root, tool, args)
+    end
+  end
 
   # The digest of what the file held before the call, taken under the path's lock; nil when it
   # does not exist yet (a write that creates it).
