@@ -56,6 +56,6 @@ bench_dir? = File.dir?(Path.expand("../missions/m1-ash-bench", __DIR__))
 # `scripts/properties-nightly.sh`); `:engine` is the real-engine layer (docs/design/test-suite/engine.md,
 # `scripts/engine-tests.sh`). `:chaos` starts child BEAMs and kills them (docs/design/test-suite/chaos.md): minutes,
 # `scripts/chaos.sh`.
-on_demand = [nightly: true, engine: true, chaos: true]
+on_demand = [nightly: true, engine: true, chaos: true, live_sandbox: true]
 
 ExUnit.start(exclude: on_demand ++ if(bench_dir?, do: [], else: [needs_bench_dir: true]))
