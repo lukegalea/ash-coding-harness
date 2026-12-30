@@ -780,6 +780,129 @@ defmodule Harness.DriveTest do
                )
     end
 
+    test "a base gate that writes files strands nothing, and the landing proceeds (review B)",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      # The command writes the file the change commits if missing, then fails — the
+      # shape that used to strand HEAD on the base (finding 1). The base run now has
+      # a throwaway worktree of its own: whatever it leaves dies with it, the task
+      # worktree keeps its branch, and the landing proceeds on the candidate's own
+      # gate pass.
+      t =
+        String.replace(
+          @task,
+          "test: test -f lib/greeting.txt",
+          "test: test -f lib/greeting.txt || { echo generated > lib/greeting.txt; exit 1; }"
+        )
+
+      run_id = accepted_run!(repo, worktrees, key, t)
+      before = git!(repo, ["rev-parse", "main"])
+
+      assert {:ok, %{run_id: ^run_id, commit: sha, branch: "main"}} = Drive.land(run_id, task: t)
+      assert git!(repo, ["rev-parse", "main"]) == sha and sha != before
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+
+      # The task worktree was released, and no gate worktree was left behind.
+      refute File.dir?(Path.join(worktrees, key))
+      assert git!(repo, ["worktree", "list"]) =~ "land-gate-" == false
+
+      # The receipt: red on base (the base run wrote and failed), ran on the candidate.
+      assert [%{base_gate: "red", gate: "ran"}] = Harness.Drive.Landing.for_run(run_id)
+    end
+
+    test "a commit added after acceptance does not land (review A)",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      worktree = Path.join(worktrees, key)
+      File.write!(Path.join(worktree, "lib/evil.txt"), "never reviewed\n")
+      git!(worktree, ["add", "-A"])
+
+      git!(worktree, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "unreviewed"])
+
+      assert {:error, reason} = Drive.land(run_id, task: @task)
+      assert reason =~ "the accepted digest no longer matches"
+      refute String.contains?(git!(repo, ["ls-tree", "--name-only", "main"]), "evil")
+      assert File.dir?(worktree)
+    end
+
+    test "a conflict resolution nobody read does not land through the original run (review A2)",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      File.write!(Path.join(repo, "lib/greeting.txt"), "world\n")
+      git!(repo, ["add", "-A"])
+
+      git!(repo, [
+        "-c",
+        "user.name=o",
+        "-c",
+        "user.email=o@x",
+        "commit",
+        "-qm",
+        "owner moved main"
+      ])
+
+      assert {:conflict, %{continue_run_id: continue_id}} = Drive.land(run_id, task: @task)
+      assert is_binary(continue_id)
+
+      # The continuation "resolves" and commits — nobody accepted that resolution.
+      worktree = Path.join(worktrees, key)
+      git!(worktree, ["reset", "-q", "--hard", "main"])
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "agent resolution nobody read\n")
+      git!(worktree, ["add", "-A"])
+
+      git!(worktree, [
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@x",
+        "commit",
+        "-qm",
+        "the resolution"
+      ])
+
+      assert {:error, reason} = Drive.land(run_id, task: @task)
+      assert reason =~ "the accepted digest no longer matches"
+    end
+
+    test "a landing updates the owner's clean checkout of the landing branch, and refuses a dirty one (review H)",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      # The fixture repository IS the owner's checkout: main is checked out there.
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      assert {:ok, %{commit: sha}} = Drive.land(run_id, task: @task)
+      assert git!(repo, ["rev-parse", "main"]) == sha
+      assert git!(repo, ["rev-parse", "HEAD"]) == sha
+      assert git!(repo, ["status", "--porcelain"]) == ""
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+
+      # A dirty checkout of the landing branch refuses before anything moves: a
+      # second repository, its own main checked out, with the owner's uncommitted
+      # work in it.
+      second = git_repo!()
+      File.write!(Path.join(second, "lib/keep.txt"), "owner's uncommitted work\n")
+      File.mkdir_p!(Path.join(worktrees, "h2"))
+      System.put_env("HARNESS_DRIVE_WORKTREES", worktrees)
+
+      assert {:ok, %{run_id: run_id2}} =
+               Drive.submit(@task, repo: second, agent: key, key: key <> "-b")
+
+      worktree2 = Path.join(worktrees, key <> "-b")
+      File.mkdir_p!(Path.join(worktree2, "lib"))
+      File.write!(Path.join(worktree2, "lib/greeting.txt"), "hello\n")
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id2, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id2, actor: @owner)
+
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id2)
+      assert {:ok, %{status: :completed}} = Drive.decide(run_id2, :accept, digest: digest)
+
+      before = git!(second, ["rev-parse", "main"])
+
+      assert {:error, reason} = Drive.land(run_id2, task: @task)
+      assert reason =~ "is checked out at" and reason =~ "local changes"
+      assert git!(second, ["rev-parse", "main"]) == before
+      assert git!(second, ["status", "--porcelain"]) =~ "keep.txt"
+      File.rm_rf!(second)
+    end
+
     test "landing refuses work that is not committed, naming it, and leaves the worktree alone",
          %{repo: repo, key: key, worktrees: worktrees} do
       run_id = accepted_run!(repo, worktrees, key, @task)
