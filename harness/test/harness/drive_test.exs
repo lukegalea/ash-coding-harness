@@ -986,7 +986,16 @@ defmodule Harness.DriveTest do
       File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
       File.write!(Path.join(worktree, "lib/local/kept.txt"), "the run's copy\n")
       git!(worktree, ["add", "-A", "-f"])
-      git!(worktree, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "the run's work"])
+
+      git!(worktree, [
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@x",
+        "commit",
+        "-qm",
+        "the run's work"
+      ])
 
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
       assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
