@@ -44,11 +44,17 @@ defmodule Harness.DriveVariablesTest do
     roles = Harness.Dev.Seeds.seed_roles()
     repo = git_repo!()
     key = "drive-vars-#{System.unique_integer([:positive])}"
+    # The drive's worktree root: the same directory the checkouts land in, so
+    # "nothing was made" is asserted against the real root.
+    worktrees = Harness.TestTmp.dir("drive-vars-worktrees")
+    System.put_env("HARNESS_DRIVE_WORKTREES", worktrees)
 
     on_exit(fn ->
+      System.delete_env("HARNESS_DRIVE_WORKTREES")
       Application.put_env(:harness, Harness.AgentRuntime, runtime)
       cleanup_versions(Enum.map(roles, & &1.id))
       File.rm_rf!(repo)
+      File.rm_rf!(worktrees)
     end)
 
     %{repo: repo, key: key}
@@ -103,7 +109,7 @@ defmodule Harness.DriveVariablesTest do
     key: key
   } do
     before = git!(repo, ["branch", "--list"])
-    worktrees = Harness.TestTmp.dir("drive-vars-worktrees")
+    worktrees = Harness.Drive.Checkout.root()
     File.mkdir_p!(worktrees)
     worktrees_before = File.ls!(worktrees)
 
