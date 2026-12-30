@@ -11,8 +11,8 @@ github.com can bootstrap them.
 |---|---|---|---|---|
 | `ash_agent` | `3632f8c` | `main` (merge of #124, 2026-12-30: needs and fails on the effects declaration — the closed set, the read_only? interaction, digest stability; ash_agent_tools#75 consumes it) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
-| `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
-| `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
+| `ash_acceptance` | `5b82dcc83a263ba5a8f400d71d26acd0e98a065c` | `main` (head after #60, 2026-12-30: a certified band table states the minimum verdict confidence it admits; the verdict ask-again cascade records attempts/asks; agent-run state observations; `untranslated: except:`) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 | `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
@@ -25,6 +25,13 @@ checks) green on the new pin. A pin is never moved to a branch head that is not 
 
 ## Pin log
 
+2026-12-30: `ash_judgments` `a8db513` → `48e8631` and `ash_acceptance` `abc4cf22` → `5b82dcc` — the
+verdict question answers the instrument's confidence (`#85`) and a declared packet asks a companion
+extraction for its citations (`#82`), citations are asked as one choice per atom (`#83`); the verdict
+ask-again cascade records `attempts`/`asks` rows and a certified band table states the minimum
+confidence it admits (`#60`); agent-run state observations and `untranslated: except:`. Both
+packages move to `scoped_env` for configuration reads. The harness judge and its band tables move
+with them; `ash` 3.43.2, `ash_json_api` 1.9.0 and `mint` 1.12.2 were already in the harness lock.
 2026-12-23: `ash_asker` added at `3072dc8` — a new upstream package (roundtable D7 A): the shared
 ontology asker, extracted from the fixture's first cut (Address with the per-type id rules,
 Answer, Spend, Port.Ask). Host one is the fixture; the run machinery and the `AshAsker.Host`
