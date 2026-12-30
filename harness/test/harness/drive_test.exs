@@ -843,6 +843,73 @@ defmodule Harness.DriveTest do
       assert rows == [[Ecto.UUID.dump!(continue_run_id), "queued"]]
     end
 
+    test "a pre-existing judged test is denied to the run, a to-be-created one is not",
+         %{repo: repo, key: key} do
+      # The repo gains a test file the task will be judged by.
+      File.mkdir_p!(Path.join(repo, "test"))
+      File.write!(Path.join(repo, "test/guarded_test.exs"), "defmodule GuardedTest do\nend\n")
+      {_, 0} = System.cmd("git", ["-C", repo, "add", "."], stderr_to_stdout: true)
+
+      {_, 0} =
+        System.cmd(
+          "git",
+          [
+            "-C",
+            repo,
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-q",
+            "-m",
+            "tests"
+          ],
+          stderr_to_stdout: true
+        )
+
+      judged = """
+      ---
+      title: Add a greeting
+      test: mix test test/guarded_test.exs
+      scope:
+        - "**"
+      ---
+      Create lib/greeting.txt saying hello.
+      """
+
+      {:ok, %{run_id: run_id}} = Drive.submit(judged, repo: repo, agent: key, key: key)
+      {:ok, scope} = Harness.Mission.PathScope.for_run(run_id)
+
+      # In scope and not the judged file: writable.
+      assert :ok = Harness.Mission.PathScope.check(scope, ["lib/greeting.txt"])
+
+      # The judged file: refused even though the scope covers it.
+      assert {:error, {:out_of_scope, reason}} =
+               Harness.Mission.PathScope.check(scope, ["test/guarded_test.exs"])
+
+      assert reason =~ "judged by"
+      assert reason =~ "test/guarded_test.exs"
+
+      # A test the command names but that does not exist yet is a deliverable.
+      fresh = """
+      ---
+      title: Add a greeting
+      test: mix test test/new_test.exs
+      scope:
+        - "**"
+      ---
+      Create lib/greeting.txt saying hello.
+      """
+
+      second = git_repo!()
+
+      {:ok, %{run_id: run_id2}} = Drive.submit(fresh, repo: second, agent: key, key: key <> "-b")
+      {:ok, scope2} = Harness.Mission.PathScope.for_run(run_id2)
+      assert :ok = Harness.Mission.PathScope.check(scope2, ["test/new_test.exs"])
+      File.rm_rf!(second)
+    end
+
     test "a gate that fails after the rebase lands nothing and says so",
          %{repo: repo, key: key, worktrees: worktrees} do
       gate_task = """
