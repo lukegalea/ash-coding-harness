@@ -295,12 +295,14 @@ defmodule Harness.Execution do
     end
 
     effects do
-      # Starting a child writes only here, in the transaction of the call that asked.
+      # Starting a child writes only here, in the transaction of the call that asked,
+      # and enqueues the child's first step job (Oban) outside that transaction.
       action(:delegate,
         kind: :execute,
         destructive?: false,
         open_world?: false,
         intent: :execute,
+        needs: [:tasks],
         edits: [{Harness.Execution.Run, [:create, :update]}]
       )
 

@@ -9,8 +9,8 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `34681f1` | `main` (head after #115/#120/#121, 2026-12-30: the budget counts what the provider did not read from cache; a person can accept a run that completed, recorded once with the digest; a park can carry a typed payload) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
-| `ash_agent_tools` | `7ad43c9f21bfd2f37c89fb34c1601a98927555ad` | `master` (head after #72, 2026-12-23: optional modules declared, so a path dependency compiles quietly — closes ash_agent_tools#71) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
+| `ash_agent` | `3632f8c` | `main` (merge of #124, 2026-12-30: needs and fails on the effects declaration — the closed set, the read_only? interaction, digest stability; ash_agent_tools#75 consumes it) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `a8db513d03b04f6354549fd391bea6725d7063e9` | `main` (head after #71, 2026-12-18: a test that a certified band table admits the acceptance judge's answer) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `abc4cf22015c5e3f3cdf62f737ece02ee53d4b41` | `main` (head after #42, 2026-12-18: tests of agent-only and prose-only candidates) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 | `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
@@ -167,6 +167,22 @@ the package's own tests (its own tables and actor, the p2p item id rule). It fou
 shown to the model for a source key was the first host's whatever the host's `parts`; it now
 follows them, and is byte-identical for the fixture's. The fixture's ref moves with it. Upstream:
 lukegalea/ash_asker#2, CI green.
+
+2026-12-30: `ash_agent` moved `34681f1` → `3632f8c` — `needs` and `fails` on the
+effects declaration (ADR 0101, proposed): the closed set `[:clock, :random, :http, :llm, :fs, :tasks]`
+enforced by the option's schema, `read_only?` never needs `:fs`/`:tasks`, a `fails` entry defines
+`exception/1`, `to_map/1` writes both only when declared so digests hold. The harness's own
+declarations gain `needs:` where the action reaches outside (memory_search: `:http` to the
+embeddings service; delegate: `:tasks` — it enqueues the run's Oban steps). Upstream:
+lukegalea/ash_agent#124, CI green.
+
+2026-12-30: `ash_agent_tools` moved `7ad43c9` → `0ffe583` — `describe_action/2` reports the
+action's effects declaration (`effects` always present; `nil` is "no declaration or ash_agent not
+loaded", never "no effects"), legend entries for `effects.needs`/`effects.fails`, `ash_agent`
+behind the optional-concept gate (`Availability`), `scoped_env` loses its test-only restriction
+(coherence with ash_agent's own spec). Consumes ash_agent#124 (the ref pin dropped in
+ash_agent_tools master after the merge). Upstream: lukegalea/ash_agent_tools#75 + the
+ref-pin drop (CI green), CI green.
 
 2026-12-23: `ash_agent_tools` moved `dd0797a` → `7ad43c9` — the optional modules (`AshBpmn`,
 `AshDecisions`) are declared, so a path dependency no longer reprints their compile warnings on
