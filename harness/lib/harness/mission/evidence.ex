@@ -75,6 +75,22 @@ defmodule Harness.Mission.Evidence do
   def stamp(checks), do: Enum.map(checks, &Map.put(&1, "environment", environment_class()))
 
   @doc """
+  `checks` as an `AshAcceptance.AgentRun` carries them: the package's check kinds
+  are `compile`, `test` and `probe`, so a sandbox check record (`kind: "sandbox"`,
+  `Harness.Mission.Sandbox`) is given to it as a `probe` — its criterion reads it
+  by id, and its `evidence` and `sandbox` fields are kept. The recorded evidence
+  row (`record/3`) keeps the true kind, so a landing still matches the sandbox
+  check against what it tested.
+  """
+  @spec agent_run_checks([map()]) :: [map()]
+  def agent_run_checks(checks) do
+    Enum.map(checks, fn
+      %{"kind" => "sandbox"} = check -> Map.put(check, "kind", "probe")
+      check -> check
+    end)
+  end
+
+  @doc """
   The tree the checks ran on: `tree` (the worktree's HEAD) when `clean?`, else
   `nil`: uncommitted edits are code no tree SHA names.
   """
@@ -130,7 +146,7 @@ defmodule Harness.Mission.Evidence do
              "version" => run.agent_version_id,
              "status" => to_string(run.status),
              "tree" => tree,
-             "checks" => checks
+             "checks" => agent_run_checks(checks)
            }),
          verdict when is_binary(verdict) <- run.verdict["verdict"] do
       %{run: agent_run, verdict: verdict, decided_at: at}

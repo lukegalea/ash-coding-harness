@@ -567,6 +567,39 @@ defmodule Harness.Mission.Sandbox.SshTest do
     assert record["sandbox"]["tested_tree"] == diff.tree
   end
 
+  test "an SSH log with no head or tail reports its bytes_seen" do
+    ScriptedTransport.put(
+      result_extra: %{
+        "failures" => [],
+        "image_source" => nil,
+        "log" => %{"bytes_seen" => 123, "bytes_kept" => 123, "sha256" => "abcdef"}
+      },
+      sent: []
+    )
+
+    Application.put_env(:harness, :sandbox_transport, ScriptedTransport)
+    Application.put_env(:harness, :sandbox_checks, %{"suite" => "mix test"})
+
+    root = Harness.TestTmp.dir("sandbox-ssh-log")
+    File.mkdir_p!(Path.join(root, "lib"))
+    File.write!(Path.join(root, "lib/keep.txt"), "k\n")
+
+    for args <- [
+          ["init", "-q", "-b", "main"],
+          ["add", "."],
+          ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "base"]
+        ] do
+      {_, 0} = System.cmd("git", ["-C", root | args], stderr_to_stdout: true)
+    end
+
+    on_exit(fn -> File.rm_rf!(root) end)
+
+    record =
+      Sandbox.run_check(root, %{"id" => "sb-ssh-log", "check" => "suite", "deadline_s" => 60})
+
+    assert record["output"] == "log not fetched (123 bytes, sha256 abcdef)"
+  end
+
   test "no configuration is a runner_error, never a run" do
     Application.delete_env(:harness, :sandbox_ssh)
     req = request(String.duplicate("5", 32))

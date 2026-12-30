@@ -160,14 +160,34 @@ defmodule Harness.Mission.Catalogue do
   @doc """
   The check specs an ad-hoc mission's criteria carry: an observation with a `command` names the
   check it reads (`check`) and the command that makes it, so the command is part of the approved,
-  locked criterion (`Harness.Drive.Task`). Run as `command` checks (`Harness.Mission.Checks`).
+  locked criterion (`Harness.Drive.Task`). An observation with a `sandbox` map (`check`, and
+  `deadline_s` when given) names a sandbox check the same way. Run as `command` and `sandbox`
+  checks (`Harness.Mission.Checks`).
   """
   @spec checks_from_criteria([map()]) :: [map()]
   def checks_from_criteria(criteria) do
-    for c <- criteria,
-        o <- List.wrap(Criterion.normalize(c)["observe"]),
-        is_binary(o["command"]) and is_binary(o["check"]),
-        do: %{"id" => o["check"], "kind" => "command", "command" => o["command"]}
+    observations = for c <- criteria, o <- List.wrap(Criterion.normalize(c)["observe"]), do: o
+
+    commands =
+      for o <- observations,
+          is_binary(o["command"]) and is_binary(o["check"]),
+          do: %{"id" => o["check"], "kind" => "command", "command" => o["command"]}
+
+    sandboxes =
+      for o <- observations,
+          is_binary(o["check"]),
+          %{} = sandbox <- [o["sandbox"]],
+          check = sandbox["check"],
+          is_binary(check) and check != "" do
+        spec = %{"id" => o["check"], "kind" => "sandbox", "check" => check}
+
+        case sandbox["deadline_s"] do
+          n when is_integer(n) -> Map.put(spec, "deadline_s", n)
+          _ -> spec
+        end
+      end
+
+    commands ++ sandboxes
   end
 
   @self_check_clauses [

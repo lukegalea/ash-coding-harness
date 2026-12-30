@@ -1706,6 +1706,145 @@ defmodule Harness.DriveTest do
       on_exit(fn -> File.rm_rf!(dir) end)
     end
 
+    # A declared sandbox check on an ad-hoc Drive task: the landing reads the
+    # evidence row's sandbox record (its tested tree, its exit) and lands only a
+    # passed check whose tested tree is the tree the landing carries.
+    for mode <- [:none, :same, :other, :failed, :no_check_at_all] do
+      @mode mode
+
+      test "a declared sandbox check, record #{mode}: lands or refuses by the sandbox record",
+           %{repo: repo, key: key, worktrees: wts} do
+        mode = @mode
+        sandbox_checks!(mode)
+
+        task =
+          String.replace(
+            @task,
+            "test: test -f lib/greeting.txt\n",
+            "sandbox:\n  check: test\n  deadline_s: 60\ntest: test -f lib/greeting.txt\n"
+          )
+
+        run_id = sandbox_waiting!(repo, wts, key, task)
+
+        # The declared sandbox spec reached the checks runner with the workspace base.
+        assert_received {:specs, specs}
+
+        assert Enum.any?(specs, fn s ->
+                 s["kind"] == "sandbox" and s["id"] == "task-sandbox" and s["check"] == "test" and
+                   s["deadline_s"] == 60 and is_binary(s["base"])
+               end)
+
+        {:ok, verdict} = Drive.verdict(run_id)
+
+        case mode do
+          :failed ->
+            assert verdict.verdict == "not_met"
+            {:ok, %{digest: digest}} = Drive.diff(run_id)
+            sig = suite_sign!(run_id, digest)
+
+            assert {:error, _} =
+                     Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
+
+            refute has_greeting?(repo)
+
+          _ ->
+            assert verdict.verdict in ["met", "insufficient", "review"]
+
+            {:ok, %{digest: digest}} = Drive.diff(run_id)
+            sig = suite_sign!(run_id, digest)
+
+            assert {:ok, _} =
+                     Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
+
+            landed = Drive.land(run_id, task: task)
+
+            case mode do
+              :same ->
+                assert {:ok, %{branch: "main"}} = landed
+                assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+
+              :other ->
+                assert {:error, reason} = landed
+                assert reason =~ "tested a different tree"
+                assert reason =~ "has to run again"
+                refute has_greeting?(repo)
+
+              _ ->
+                assert {:error, reason} = landed
+                assert reason =~ "has to run again"
+                refute has_greeting?(repo)
+            end
+        end
+      end
+    end
+
+    # The done-condition's checks runner for the sandbox landing cases: the
+    # declared sandbox spec is recorded as the adapter records it (its tested
+    # tree from Diff.candidate_tree, the mode's exit/state), and a `task-test`
+    # probe stands in for the task's own command check.
+    defp sandbox_checks!(mode) do
+      me = self()
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn wt, specs ->
+          send(me, {:specs, specs})
+
+          sandbox =
+            for %{"kind" => "sandbox"} = s <- specs, mode not in [:none, :no_check_at_all] do
+              {:ok, tested} = Harness.Drive.Diff.candidate_tree(wt, s["base"])
+
+              %{
+                "id" => s["id"],
+                "kind" => "sandbox",
+                "command" => "sandbox:x",
+                "exit" => if(mode == :failed, do: 2, else: 0),
+                "output" => "",
+                "evidence" => "sandbox",
+                "sandbox" => %{
+                  "state" => if(mode == :failed, do: "failed", else: "passed"),
+                  "tested_tree" => if(mode == :other, do: String.duplicate("a", 40), else: tested)
+                }
+              }
+            end
+
+          other =
+            if mode == :no_check_at_all do
+              []
+            else
+              [
+                %{
+                  "id" => "task-test",
+                  "kind" => "probe",
+                  "command" => "x",
+                  "exit" => 0,
+                  "output" => ""
+                }
+              ]
+            end
+
+          sandbox ++ other
+        end
+      )
+    end
+
+    defp sandbox_waiting!(repo, worktrees, key, task) do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(task, repo: repo, agent: key, key: key)
+      worktree = Path.join(worktrees, key)
+      File.mkdir_p!(Path.join(worktree, "lib"))
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
+      run_id
+    end
+
+    defp has_greeting?(repo) do
+      "lib/greeting.txt" in String.split(
+        git!(repo, ["ls-tree", "-r", "--name-only", "main"]),
+        "\n"
+      )
+    end
+
     defp accepted_run!(repo, worktrees, key, task) do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
 

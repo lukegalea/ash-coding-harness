@@ -288,12 +288,14 @@ defmodule Harness.Mission.Sandbox do
   end
 
   # Over SSH the log is only its size and hash: say so, so an empty string does
-  # not read as "no output".
+  # not read as "no output". The runner's keys are `bytes_seen` and `bytes_kept`.
   defp log_of(%{"log" => log}) when is_map(log) do
     case {log["head"], log["tail"]} do
       {nil, nil} ->
-        if is_integer(log["bytes"]) or is_binary(log["sha256"]) do
-          "log not fetched (#{log["bytes"] || "?"} bytes, sha256 #{log["sha256"] || "?"})"
+        bytes = log["bytes_seen"] || log["bytes"]
+
+        if is_integer(bytes) or is_binary(log["sha256"]) do
+          "log not fetched (#{bytes || "?"} bytes, sha256 #{log["sha256"] || "?"})"
         else
           ""
         end
@@ -301,7 +303,7 @@ defmodule Harness.Mission.Sandbox do
       _ ->
         ((log["head"] || "") <>
            "\n…[truncated " <>
-           to_string(log["bytes"] || 0) <>
+           to_string(log["bytes_seen"] || log["bytes"] || 0) <>
            " bytes]…\n" <>
            (log["tail"] || ""))
         |> String.trim_trailing()

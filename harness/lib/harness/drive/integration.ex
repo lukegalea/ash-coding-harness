@@ -676,7 +676,7 @@ defmodule Harness.Drive.Integration do
          # candidate tree it recorded is compared with the tree about to move.
          # (The worktree checks re-run on the landing branch itself; this binds
          # only the sandbox evidence.)
-         :ok <- sandbox_tested_the_tree(run, workspace.path, rebased),
+         :ok <- sandbox_tested_the_tree(run, workspace, rebased),
          {:ok, added} <- added_paths(workspace, fresh, rebased),
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
          {:ok, fingerprint} <- require_signed_acceptance(run, workspace, landing_branch, rebased),
@@ -961,21 +961,27 @@ defmodule Harness.Drive.Integration do
            "next done-condition evaluation runs it"}
 
       true ->
-        {:ok, carried} = landing_tree(workspace, sha)
-        stale = Enum.filter(with_trees, &(&1["sandbox"]["tested_tree"] != carried))
+        # A tree that cannot be read is a refusal too, never a MatchError.
+        case landing_tree(workspace, sha) do
+          {:ok, carried} ->
+            stale = Enum.filter(with_trees, &(&1["sandbox"]["tested_tree"] != carried))
 
-        if stale == [] do
-          :ok
-        else
-          trees = stale |> Enum.map(& &1["sandbox"]["tested_tree"]) |> Enum.uniq()
+            if stale == [] do
+              :ok
+            else
+              trees = stale |> Enum.map(& &1["sandbox"]["tested_tree"]) |> Enum.uniq()
 
-          {:error,
-           "a sandbox check tested a different tree than the landing carries (" <>
-             Enum.join(trees, ", ") <>
-             " vs " <>
-             carried <>
-             ") — it has to run " <>
-             "again: the run's next done-condition evaluation runs it"}
+              {:error,
+               "a sandbox check tested a different tree than the landing carries (" <>
+                 Enum.join(trees, ", ") <>
+                 " vs " <>
+                 carried <>
+                 ") — it has to run " <>
+                 "again: the run's next done-condition evaluation runs it"}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
         end
     end
   end
@@ -987,16 +993,20 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  # The mission's own declared sandbox checks (`Harness.Mission.Catalogue`).
+  # The mission's own declared sandbox checks (`Harness.Mission.Catalogue`): from the
+  # catalogue item's checks when it names one, and from the criteria's `sandbox`
+  # observations, which is how an ad-hoc Drive task declares one (`Harness.Drive.Task`).
   defp declared_sandbox_specs(nil), do: []
 
   defp declared_sandbox_specs(mission) do
-    with {:ok, item} <- Catalogue.item(mission.goal_item) do
-      Catalogue.checks_for(item[:checks] || [], mission.criteria || [])
-      |> Enum.filter(&(&1["kind"] == "sandbox"))
-    else
-      _ -> []
-    end
+    item_specs =
+      case Catalogue.item(mission.goal_item) do
+        {:ok, item} -> Catalogue.checks_for(item[:checks] || [], mission.criteria || [])
+        _ -> []
+      end
+
+    (item_specs ++ Catalogue.checks_from_criteria(mission.criteria || []))
+    |> Enum.filter(&(&1["kind"] == "sandbox"))
   end
 
   defp advance_branch(common, landing_branch, sha, fresh) do

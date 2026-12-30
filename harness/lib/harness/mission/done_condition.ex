@@ -160,7 +160,9 @@ defmodule Harness.Mission.DoneCondition do
         _ = Evidence.record(run, checks, tree)
 
         [
-          checks: checks,
+          # The row records the checks as they ran (a sandbox check keeps its
+          # kind); the acceptance run reading them gets the package's kinds.
+          checks: Evidence.agent_run_checks(checks),
           changes: Checks.changes(workspace.path, workspace.base),
           tree: tree
         ]
