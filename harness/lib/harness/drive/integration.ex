@@ -63,7 +63,8 @@ defmodule Harness.Drive.Integration do
     with {:ok, run} <- landed_run(run_id),
          {:ok, workspace, checkout} <- checkout_of(run),
          {:ok, task} <- task(opts[:task]),
-         {:ok, landing_branch} <- landing_branch(workspace, checkout, opts[:base_branch]) do
+         {:ok, landing_branch} <- landing_branch(workspace, checkout, opts[:base_branch]),
+         :ok <- default_branch_landing(landing_branch) do
       scope = task.scope
 
       lock(workspace, checkout, scope, run_id, fn ->
@@ -204,6 +205,23 @@ defmodule Harness.Drive.Integration do
   end
 
   defp landing_branch(_workspace, _checkout, name) when is_binary(name), do: {:ok, name}
+
+  # The owner's flag: landing to the default branch is off by default and he turns
+  # it on (HARNESS_LANDING_TO_MAIN=1, app env :harness, :landing_to_main). A landing
+  # to any other branch is untouched. The review's posture: until findings 5-8 close,
+  # main-bound work lands only by the owner's choice.
+  defp default_branch_landing(landing_branch) do
+    default = Application.get_env(:harness, :default_branch, "main")
+
+    if landing_branch == default and not Application.get_env(:harness, :landing_to_main, false) do
+      {:error,
+       "landing to the default branch (" <>
+         default <>
+         ") is disabled by setting: the owner turns it on (HARNESS_LANDING_TO_MAIN=1); land to a task branch and merge"}
+    else
+      :ok
+    end
+  end
 
   # --- the lock -------------------------------------------------------------------------------
 
@@ -508,23 +526,31 @@ defmodule Harness.Drive.Integration do
              "--git-common-dir"
            ]),
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch),
-         :ok <- move_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
-         :ok <- sync_checkout(String.trim(common), landing_branch, String.trim(sha)) do
+         # The files the landing adds must not exist in a checked-out landing
+         # branch's tree — before anything moves: after the move the stale
+         # checkout lists them as deletions and the check would refuse every
+         # landing (landing review, fault D; found in this fix's own suite).
+         added = added_paths(String.trim(common), String.trim(sha)),
+         :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
+         :ok <- advance_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
+         # The receipt is written as soon as the branch moved: a landing whose
+         # checkout sync fails afterwards still has its record (landing review,
+         # fault F — main moved with no record).
+         _receipt =
+           receipt(
+             run_id,
+             accepted_commit,
+             String.trim(sha),
+             landing_branch,
+             gate_result,
+             base_gate,
+             test_digest
+           ) do
       # The change is in the landing branch; the task's checkout is done. release counts the
       # branch's commits against the landing head (none: they are the same commit) and deletes
       # the branch with the worktree; the workspace row is torn down after it.
       Checkout.release(workspace.path, workspace.branch, String.trim(sha))
       Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
-
-      receipt(
-        run_id,
-        accepted_commit,
-        String.trim(sha),
-        landing_branch,
-        gate_result,
-        base_gate,
-        test_digest
-      )
 
       {:ok, %{run_id: run_id, commit: String.trim(sha), branch: landing_branch}}
     else
@@ -593,24 +619,81 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  defp sync_checkout(common, landing_branch, sha) do
+  # A file the landing adds must not exist in a checked-out landing branch's tree,
+  # ignored or not: `status --porcelain` hides ignored files and any forced update
+  # would overwrite them (landing review, fault D — the owner's ignored file lost
+  # at a path the change adds). Checked before anything moves.
+  defp refuse_overwrites(common, landing_branch, added) do
     with {:ok, dir} <- checkout_of_branch(common, landing_branch) do
-      case Checkout.git(dir, ["reset", "--hard", sha]) do
-        {:ok, _} ->
-          :ok
+      lost = Enum.filter(added, &File.exists?(Path.join(dir, &1)))
 
-        {:error, reason} ->
-          {:error,
+      if lost == [] do
+        :ok
+      else
+        {:error,
+         "the landing adds " <>
+           Enum.join(lost, ", ") <>
+           ", and the checkout of " <>
            landing_branch <>
-             " holds " <>
-             sha <>
-             ", but its checkout at " <>
-             dir <>
-             " could not be updated: " <> reason <> " — run `git reset --hard` there"}
+           " already holds files there — move or delete them first"}
       end
     else
       :none -> :ok
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp added_paths(common, sha) do
+    case Checkout.git(common, [
+           "diff-tree",
+           "--no-commit-id",
+           "--name-only",
+           "-r",
+           "--diff-filter=A",
+           sha
+         ]) do
+      {:ok, out} -> String.split(out, "\n", trim: true)
+      {:error, _} -> []
+    end
+  end
+
+  # Move the landing branch to the rebased head. Nobody holds the branch:
+  # compare-and-swap the ref (`update-ref` with the expected old value — it
+  # applies only when the branch still sits where the rebase based it; a landing
+  # that raced another mover fails here instead of landing over what moved). The
+  # owner's own working tree holds it: fast-forward in place — the ref and the
+  # tree move together, and a `reset --hard` afterwards would be a no-op with a
+  # stale tree (landing review, fault D's lost file). The ff-only merge is its
+  # own compare-and-swap: it refuses unless the branch is still where the rebase
+  # based it.
+  defp advance_branch(common, landing_branch, sha, fresh) do
+    case checkout_of_branch(common, landing_branch) do
+      :none ->
+        move_branch(common, landing_branch, sha, fresh)
+
+      {:ok, dir} ->
+        case Checkout.git(dir, ["merge", "--ff-only", sha]) do
+          {:ok, _} ->
+            :ok
+
+          {:error, reason} ->
+            # A moved branch is the compare-and-swap's refusal, whatever git said
+            # about the merge (a racer's unrelated commit reads as unrelated
+            # histories): the branch is not where the rebase based it.
+            case Checkout.git(common, ["rev-parse", "--verify", "refs/heads/" <> landing_branch]) do
+              {:ok, current} ->
+                current = String.trim(current)
+
+                if current != fresh do
+                  {:moved, current}
+                else
+                  {:error, String.trim(reason)}
+                end
+
+              _ ->
+                {:error, String.trim(reason)}
+            end
+        end
     end
   end
 

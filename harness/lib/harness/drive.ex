@@ -669,7 +669,8 @@ defmodule Harness.Drive do
   def decide(run_id, decision, opts \\ [])
 
   def decide(run_id, :accept, opts) do
-    with {:ok, run} <- fetch(run_id),
+    with {:ok, _actor} <- accept_actor(opts),
+         {:ok, run} <- fetch(run_id),
          :ok <- bound_to_diff(run, opts[:digest]),
          {:ok, decided} <- accept(run, opts[:note], opts) do
       commit_accepted(run, decided)
@@ -711,7 +712,8 @@ defmodule Harness.Drive do
   defp accept(run, note, _opts), do: apply_decision(run, :accept, note)
 
   defp record_acceptance(run, opts) do
-    actor = opts[:actor] || Identity.owner_actor()
+    # decide(:accept) has validated the actor (accept_actor/1); nothing defaults here.
+    actor = Keyword.fetch!(opts, :actor)
 
     case Ash.update(run, %{digest: opts[:digest]},
            action: :accept,
@@ -751,6 +753,33 @@ defmodule Harness.Drive do
     do: String.starts_with?(branch, Checkout.branch_prefix())
 
   defp task_branch?(_workspace), do: false
+
+  # The actor is required — nothing defaults to the owner, so an agent session
+  # cannot accept by omission (landing review, fault C; the owner's rule). An
+  # automation actor is refused before anything is written: the vendor's `accept`
+  # would refuse it on a completed run anyway, and a waiting run's decision must
+  # not be half-written by an actor whose acceptance cannot be recorded (fault B).
+  # The owner's rule for throwaway work needs the vendor to admit a named
+  # automation principal; until that change, an agent session cannot accept at all.
+  defp accept_actor(opts) do
+    case opts[:actor] do
+      nil ->
+        {:error,
+         {:actor_required,
+          "decide :accept needs an actor: the owner identity accepts main-bound work; " <>
+            "automation identities are refused (pass actor: Harness.Execution.Identity.owner_actor() " <>
+            "or an automation actor for throwaway work once the vendor admits it)"}}
+
+      %{type: :automation} ->
+        {:error,
+         {:actor_refused,
+          "an automation identity cannot accept: a person records an acceptance, " <>
+            "through the owner identity"}}
+
+      actor ->
+        {:ok, actor}
+    end
+  end
 
   defp require_text(text, error) when is_binary(text) do
     if String.trim(text) == "", do: {:error, error}, else: :ok

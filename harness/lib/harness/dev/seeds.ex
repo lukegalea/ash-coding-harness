@@ -255,7 +255,7 @@ defmodule Harness.Dev.Seeds do
               max_steps: Map.get(spec, :max_steps, 100),
               max_tool_calls: Map.get(spec, :max_tool_calls, 100),
               deadline: deadline,
-              token_budget: Map.get(spec, :token_budget, 10_000_000),
+              token_budget: Map.get(spec, :token_budget, 2_000_000),
               max_repairs: 3
             },
             # `output_type` must name an Ash type whose atom exists

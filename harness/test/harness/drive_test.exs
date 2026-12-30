@@ -134,6 +134,10 @@ defmodule Harness.DriveTest do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)
 
+      # Landing to main is the owner's choice: the suites that land to main run
+      # with the flag on, and its refusal has its own test.
+      Application.put_env(:harness, :landing_to_main, true)
+
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
 
@@ -200,10 +204,12 @@ defmodule Harness.DriveTest do
 
       # A met run is completed already; accepting it is the person's act over the diff, bound to its digest.
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
-      assert {:error, {:diff_changed, ^digest}} = Drive.decide(run_id, :accept, digest: "0")
+
+      assert {:error, {:diff_changed, ^digest}} =
+               Drive.decide(run_id, :accept, digest: "0", actor: @owner)
 
       assert {:ok, %{status: :completed, decision: :accept}} =
-               Drive.decide(run_id, :accept, digest: digest)
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
     end
 
     test "a run the checks cannot decide waits for review; accept is bound to the diff the person read",
@@ -230,17 +236,26 @@ defmodule Harness.DriveTest do
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
 
       # No digest, a stale digest: refused, the run still waits.
-      assert {:error, :digest_required} = Drive.decide(run_id, :accept)
-      assert {:error, {:diff_changed, ^digest}} = Drive.decide(run_id, :accept, digest: "0")
+      assert {:error, {:actor_required, _}} = Drive.decide(run_id, :accept)
+
+      assert {:error, :digest_required} =
+               Drive.decide(run_id, :accept, actor: @owner)
+
+      assert {:error, {:diff_changed, ^digest}} =
+               Drive.decide(run_id, :accept, digest: "0", actor: @owner)
+
       assert {:ok, %{blocked_on: "review"}} = Drive.status(run_id)
 
       # The worktree moves after the person read the diff: the digest they hold no longer binds.
       File.write!(Path.join(repo, "lib/greeting.txt"), "hello, world\n")
-      assert {:error, {:diff_changed, new}} = Drive.decide(run_id, :accept, digest: digest)
+
+      assert {:error, {:diff_changed, new}} =
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+
       assert new != digest
 
       assert {:ok, %{status: :completed, decision: :accept}} =
-               Drive.decide(run_id, :accept, digest: new)
+               Drive.decide(run_id, :accept, digest: new, actor: @owner)
 
       assert {:ok, %{blocked_on: "none", status: :completed}} = Drive.status(run_id)
     end
@@ -362,6 +377,10 @@ defmodule Harness.DriveTest do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)
 
+      # Landing to main is the owner's choice: the suites that land to main run
+      # with the flag on, and its refusal has its own test.
+      Application.put_env(:harness, :landing_to_main, true)
+
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
 
@@ -482,7 +501,7 @@ defmodule Harness.DriveTest do
                Drive.diff(run_id)
 
       assert {:ok, %{status: :completed, branch: ^branch, commit: commit}} =
-               Drive.decide(run_id, :accept, digest: digest)
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
 
       assert is_binary(commit)
       assert git!(repo, ["rev-parse", "main"]) == main_before
@@ -518,7 +537,7 @@ defmodule Harness.DriveTest do
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
 
       assert {:ok, %{commit: commit, branch: ^branch}} =
-               Drive.decide(run_id, :accept, digest: digest)
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
 
       assert is_binary(commit)
       assert git!(repo, ["rev-list", "--count", workspace.base <> ".." <> branch]) == "1"
@@ -526,7 +545,7 @@ defmodule Harness.DriveTest do
       # An acceptance is recorded once: the second call is refused, same digest
       # included. A caller that may ask twice reads the record instead.
       assert {:error, {:acceptance_not_recorded, reason}} =
-               Drive.decide(run_id, :accept, digest: digest)
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
 
       assert reason =~ "recorded once"
     end
@@ -547,13 +566,19 @@ defmodule Harness.DriveTest do
 
       # What a bench driver or an agent session holds is refused: a person
       # records an acceptance, and an automation identity is not one.
-      assert {:error, {:acceptance_not_recorded, reason}} =
+      # Refused BEFORE anything is written: the waiting run's decision stays
+      # unwritten and no acceptance is recorded.
+      assert {:error, {:actor_refused, reason}} =
                Drive.decide(run_id, :accept,
                  digest: digest,
                  actor: Harness.Execution.Identity.automation_actor("bench-driver")
                )
 
-      assert reason =~ "refused"
+      assert reason =~ "automation identity cannot accept"
+
+      run = Ash.get!(Harness.Execution.Run, run_id, actor: @owner)
+      assert is_nil(run.accepted_at)
+      refute match?(%{verdict: %{"decision" => _}}, run)
 
       run = Ash.get!(Harness.Execution.Run, run_id, actor: @owner)
       assert is_nil(run.accepted_at)
@@ -609,6 +634,10 @@ defmodule Harness.DriveTest do
   describe "landing a change" do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)
+
+      # Landing to main is the owner's choice: the suites that land to main run
+      # with the flag on, and its refusal has its own test.
+      Application.put_env(:harness, :landing_to_main, true)
 
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
@@ -668,7 +697,9 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
       assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
-      assert {:ok, %{status: :completed}} = Drive.decide(run_id, :accept, digest: digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
 
       run_id
     end
@@ -743,7 +774,7 @@ defmodule Harness.DriveTest do
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
 
       assert {:ok, %{status: :completed, decision: :accept}} =
-               Drive.decide(run_id, :accept, digest: digest)
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
 
       run = Ash.get!(Harness.Execution.Run, run_id, actor: @owner)
       assert %{verdict: %{"verdict" => "met"}} = run
@@ -892,7 +923,9 @@ defmodule Harness.DriveTest do
       assert {:ok, :waiting} = Stepper.step(Run, run_id2, actor: @owner)
 
       assert {:ok, %{digest: digest}} = Drive.diff(run_id2)
-      assert {:ok, %{status: :completed}} = Drive.decide(run_id2, :accept, digest: digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id2, :accept, digest: digest, actor: @owner)
 
       before = git!(second, ["rev-parse", "main"])
 
@@ -901,6 +934,22 @@ defmodule Harness.DriveTest do
       assert git!(second, ["rev-parse", "main"]) == before
       assert git!(second, ["status", "--porcelain"]) =~ "keep.txt"
       File.rm_rf!(second)
+    end
+
+    test "landing to the default branch is off by setting until the owner turns it on",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      Application.put_env(:harness, :landing_to_main, false)
+
+      assert {:error, reason} = Drive.land(run_id, task: @task)
+      assert reason =~ "disabled by setting" and reason =~ "HARNESS_LANDING_TO_MAIN"
+
+      # Nothing moved, nothing recorded; the owner flips the setting and it lands.
+      refute String.contains?(git!(repo, ["ls-tree", "--name-only", "main"]), "greeting")
+      assert Harness.Drive.Landing.for_run(run_id) == []
+
+      Application.put_env(:harness, :landing_to_main, true)
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: @task)
     end
 
     test "landing refuses work that is not committed, naming it, and leaves the worktree alone",
@@ -1095,6 +1144,10 @@ defmodule Harness.DriveTest do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)
 
+      # Landing to main is the owner's choice: the suites that land to main run
+      # with the flag on, and its refusal has its own test.
+      Application.put_env(:harness, :landing_to_main, true)
+
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
 
@@ -1236,6 +1289,10 @@ defmodule Harness.DriveTest do
   describe "a task over staged data, with its setup, envelope and base" do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)
+
+      # Landing to main is the owner's choice: the suites that land to main run
+      # with the flag on, and its refusal has its own test.
+      Application.put_env(:harness, :landing_to_main, true)
 
       unless table?("agent_missions"),
         do: raise("harness test database is not migrated (agent_missions missing)")
