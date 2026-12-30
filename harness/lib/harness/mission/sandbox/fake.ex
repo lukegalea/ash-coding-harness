@@ -3,22 +3,26 @@
 # SPDX-License-Identifier: MIT
 defmodule Harness.Mission.Sandbox.Fake do
   @moduledoc """
-  The local stand-in for the sandbox runner: it honours the contract's shape —
-  clone from the bundle (which proves the commit rather than trusting the caller's
-  tree), check out the requested commit, run only a *named* check's command from
-  `:harness, :sandbox_checks`, write one result, destroy the checkout — so the
-  adapter's mapping is exercised end to end before a real runner exists.
+  The local stand-in for the sandbox runner — FOR TESTS ONLY; it is never the
+  default transport, and its results carry evidence `local-fake`, because
+  running candidate code on the host is not sandbox evidence.
 
-  What it does not pretend to be: isolation. It runs on the host, without gVisor,
-  and its limits are the local ones. It exists so no lane wires against the real
-  transport's address before the owner's key is enabled.
+  It honours the contract's shape: clone from the bundle (which proves the
+  commit rather than trusting the caller's tree), check out the requested
+  commit, run only a *named* check's command from `:harness, :sandbox_checks`
+  (the runner owns the check list; the fake keeps its own here), write one
+  result, destroy the checkout.
   """
 
   @behaviour Harness.Mission.Sandbox.Transport
 
   @impl true
+  def evidence, do: "local-fake"
+
+  @impl true
   def submit(request) do
-    command = Harness.Mission.Sandbox.checks()[request["check"]]
+    # The fake keeps its own named-check list: the runner owns the real one.
+    command = Application.get_env(:harness, :sandbox_checks, %{})[request["check"]]
 
     if command do
       with {:ok, dir} <- clone_from_bundle(request),
@@ -38,17 +42,22 @@ defmodule Harness.Mission.Sandbox.Fake do
   defp clone_from_bundle(request) do
     dir = Path.join(System.tmp_dir!(), "sandbox-fake-" <> request["request_id"])
 
-    case System.cmd("git", ["clone", "--quiet", request["bundle"], dir], stderr_to_stdout: true) do
-      {_, 0} ->
-        case System.cmd("git", ["-C", dir, "checkout", "--quiet", "--detach", request["commit"]],
-               stderr_to_stdout: true
-             ) do
-          {_, 0} -> {:ok, dir}
-          {out, _} -> {:error, {:commit_mismatch, String.trim(out)}}
-        end
-
-      {out, _} ->
-        {:error, {:bad_source, String.trim(out)}}
+    # A plain `clone` fetches only the bundle's HEAD branch; the candidate ref
+    # would not arrive. Fetch every ref, then check out the requested commit.
+    with {_, 0} <- System.cmd("git", ["init", "-q", dir]),
+         {_, 0} <-
+           System.cmd("git", ["-C", dir, "fetch", "--quiet", request["bundle"], "refs/*:refs/*"],
+             stderr_to_stdout: true
+           ),
+         {_, 0} <-
+           System.cmd(
+             "git",
+             ["-C", dir, "checkout", "-f", "--quiet", "--detach", request["commit"]],
+             stderr_to_stdout: true
+           ) do
+      {:ok, dir}
+    else
+      {out, _} -> {:error, {:bad_source, String.trim(out)}}
     end
   end
 
@@ -71,6 +80,10 @@ defmodule Harness.Mission.Sandbox.Fake do
          %{
            "state" => "timed_out",
            "exit_code" => nil,
+           "check" => request["check"],
+           "request_id" => request["request_id"],
+           "commit" => request["commit"],
+           "check_sha256" => check_sha(command),
            "log" => %{},
            "runtime" => "local",
            "image" => "fake"
@@ -78,17 +91,20 @@ defmodule Harness.Mission.Sandbox.Fake do
 
       {out, code} ->
         report = Harness.Tools.TestReport.parse(out)
+
+        # The contract's pass rule, on the runner's reported shape: exit 0 AND a
+        # well-formed report with at least one passed test and none failed.
         passed = code == 0 and report.summary_found and report.total >= 1 and report.failed == 0
 
         {:ok,
          %{
            "state" => if(passed, do: "passed", else: "failed"),
            "exit_code" => code,
-           "reported" =>
-             if(report.summary_found,
-               do: %{"tests" => report.total, "failures" => report.failed},
-               else: %{}
-             ),
+           "check" => request["check"],
+           "request_id" => request["request_id"],
+           "commit" => request["commit"],
+           "check_sha256" => check_sha(command),
+           "reported" => reported(report),
            "log" => %{
              "head" => "preflight: " <> preflight <> "\n" <> first(out, 4000),
              "tail" => last(out, 4000),
@@ -100,11 +116,25 @@ defmodule Harness.Mission.Sandbox.Fake do
     end
   end
 
+  # The runner's reported shape: total, passed, failed, skipped, excluded, invalid.
+  defp reported(report) do
+    %{
+      "total" => report.total,
+      "passed" => report.passed,
+      "failed" => report.failed,
+      "skipped" => report.skipped,
+      "excluded" => report.excluded,
+      "invalid" => 0
+    }
+  end
+
   defp first(text, n) when byte_size(text) <= n, do: text
   defp first(text, n), do: binary_part(text, 0, n)
 
   defp last(text, n) when byte_size(text) <= n, do: ""
   defp last(text, n), do: binary_part(text, byte_size(text) - n, n)
+
+  defp check_sha(command), do: Base.encode16(:crypto.hash(:sha256, command), case: :lower)
 
   defp destroy(dir), do: File.rm_rf!(dir)
 end

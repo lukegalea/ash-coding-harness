@@ -7,6 +7,10 @@ defmodule Harness.Mission.Sandbox.Transport do
   result out, written after the sandbox is gone. The request and result fields
   are the runner contract's (schema 2); anything beyond them is refused by the
   runner, not interpreted here.
+
+  `evidence/0` is the class the check record carries: a real runner answers
+  `"sandbox"`; a local stand-in answers with its own name, because running
+  candidate code on the host is not sandbox evidence.
   """
 
   @doc """
@@ -17,4 +21,7 @@ defmodule Harness.Mission.Sandbox.Transport do
   `resource_exceeded`, `cancelled`, `error`; a refusal is `{:error, {:kind, message}}`.
   """
   @callback submit(map()) :: {:ok, map()} | {:error, term()}
+
+  @doc "The evidence class the transport's results carry."
+  @callback evidence() :: String.t()
 end
