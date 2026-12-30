@@ -249,6 +249,7 @@ defmodule Harness.Drive.Integration do
       merge(
         workspace,
         run,
+        task,
         landing_branch,
         fresh,
         accepted,
@@ -503,6 +504,7 @@ defmodule Harness.Drive.Integration do
   defp merge(
          workspace,
          run,
+         task,
          landing_branch,
          fresh,
          accepted_commit,
@@ -531,7 +533,7 @@ defmodule Harness.Drive.Integration do
          :ok <- sandbox_tested_the_tree(run, workspace.path, String.trim(sha)),
          {:ok, added} <- added_paths(workspace, fresh, String.trim(sha)),
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
-         :ok <- require_signed_acceptance(run, workspace, landing_branch, sha),
+         {:ok, fingerprint} <- require_signed_acceptance(run, workspace, landing_branch, sha),
          :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
          :ok <- advance_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
          # The receipt is written as soon as the branch moved: a landing whose
@@ -543,9 +545,12 @@ defmodule Harness.Drive.Integration do
              accepted_commit,
              String.trim(sha),
              landing_branch,
+             fresh,
              gate_result,
              base_gate,
-             test_digest
+             test_digest,
+             fingerprint,
+             judged_files_changed(run, task, fresh, String.trim(sha))
            ) do
       # The change is in the landing branch; the task's checkout is done. release counts the
       # branch's commits against the landing head (none: they are the same commit) and deletes
@@ -670,12 +675,15 @@ defmodule Harness.Drive.Integration do
   end
 
   # Landing to the default branch carries the owner's signature: the acceptance
-  # row must exist, its recorded text must be exactly what the landing rebuilds
-  # (repository, run, digest, branch, reviewed base), the signature must verify
-  # again, and the accepted digest must be the digest the signature binds. A
-  # base that moved is a refusal: the signature covers the reviewed base; the
-  # landing after a moved base needs a new acceptance (landing re-test message).
-  defp require_signed_acceptance(run, workspace, landing_branch, sha) do
+  # row must exist, it must be the acceptance of THIS run's accepted digest,
+  # THIS landing branch and THIS reviewed base (an older signature for another
+  # version of the change, branch or base never applies), and the signature
+  # must verify again over the row's own recorded text. Landing to any other
+  # branch needs no signature. A base that moved does NOT refuse: the
+  # signature covers the reviewed change and the base it was reviewed against,
+  # the gate reruns on the rebased tree, and the receipt records the base the
+  # landing rebased onto (review of #248, points 2 and 5).
+  defp require_signed_acceptance(run, workspace, landing_branch, _sha) do
     default = Application.get_env(:harness, :default_branch, "main")
 
     if landing_branch == default do
@@ -693,40 +701,53 @@ defmodule Harness.Drive.Integration do
              "landing to the default branch requires the owner's signed acceptance — " <>
                "none is recorded (decide :accept with signature: writes one)"}
           else
-            verify_recorded(row, run, workspace, landing_branch, sha)
+            verify_recorded(row, run, workspace, landing_branch)
           end
       end
+    else
+      {:ok, nil}
     end
   end
 
-  defp verify_recorded(row, run, workspace, landing_branch, sha) do
-    with {:ok, carried} <- landing_tree(workspace, sha) do
-      # The signature binds the reviewed change: the accepted digest, the
-      # reviewed base and the target branch are re-read from the row, and the
-      # text is rebuilt from what the landing is about to carry. A base that
-      # moved changes the rebuilt text and the verification refuses; the
-      # receipt records both bases.
-      text =
-        Harness.Drive.AcceptanceSignature.text(
-          Harness.Drive.AcceptanceSignature.repo_identity(workspace),
-          run.id,
-          row.digest,
-          landing_branch,
-          row.base_commit
-        )
+  # The recorded acceptance must be this run's accepted digest, this landing
+  # branch and this reviewed base; the signature then verifies over the row's
+  # own recorded text. Answers {:ok, key_fingerprint} for the receipt.
+  defp verify_recorded(row, run, workspace, landing_branch) do
+    cond do
+      not is_binary(run.accepted_digest) or row.digest != run.accepted_digest ->
+        {:error,
+         "the recorded acceptance binds digest #{row.digest}, but the run's accepted " <>
+           "digest is #{inspect(run.accepted_digest)} — the signature must cover " <>
+           "exactly the accepted change"}
 
-      principal = acceptance_principal(row)
+      row.target_branch != landing_branch ->
+        {:error,
+         "the recorded acceptance is for landing to #{row.target_branch}, not " <>
+           landing_branch}
 
-      case Harness.Drive.AcceptanceSignature.verify(text, row.signature, principal) do
-        {:ok, fingerprint} ->
-          stamp_signature(run.id, fingerprint)
-          :ok
+      row.base_commit != workspace.base ->
+        {:error,
+         "the recorded acceptance is against base #{row.base_commit}, but the run's " <>
+           "workspace was based on #{workspace.base}"}
 
-        {:error, reason} ->
-          {:error, "the recorded acceptance did not verify: " <> reason}
-      end
-    else
-      {:error, reason} -> {:error, reason}
+      true ->
+        text =
+          Harness.Drive.AcceptanceSignature.text(
+            Harness.Drive.AcceptanceSignature.repo_identity(workspace),
+            run.id,
+            row.digest,
+            landing_branch,
+            row.base_commit
+          )
+
+        case Harness.Drive.AcceptanceSignature.verify(
+               text,
+               row.signature,
+               acceptance_principal(row)
+             ) do
+          {:ok, fingerprint} -> {:ok, fingerprint}
+          {:error, reason} -> {:error, "the recorded acceptance did not verify: " <> reason}
+        end
     end
   end
 
@@ -734,18 +755,6 @@ defmodule Harness.Drive.Integration do
     case Harness.Drive.AcceptanceSignature.config() do
       %{principal: p} -> p
       _ -> "owner"
-    end
-  end
-
-  # The receipt records the signing fingerprint: a reader finds the key the
-  # owner signed with without opening the acceptance row.
-  defp stamp_signature(run_id, fingerprint) do
-    case Harness.Drive.Landing.for_run(run_id) do
-      [receipt | _] ->
-        Ash.update!(receipt, %{signature_fingerprint: fingerprint}, action: :update)
-
-      [] ->
-        :ok
     end
   end
 
@@ -886,16 +895,34 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  @spec receipt(String.t(), String.t(), String.t(), String.t(), atom(), atom(), String.t() | nil) ::
+  @spec receipt(
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          atom(),
+          atom(),
+          String.t() | nil,
+          String.t() | nil,
+          String.t() | nil
+        ) ::
           Ash.Resource.record()
+  # The receipt is written once, at create: it carries the signing fingerprint
+  # (read from the recorded acceptance, never updated afterwards), the base the
+  # landing rebased onto, and any changed file the judging command names, so a
+  # reader sees at a glance what the test runs on (review of #248, 4, 5 and 13).
   defp receipt(
          run_id,
          accepted_commit,
          landed_commit,
          branch,
+         rebased_onto,
          gate_result,
          base_gate,
-         test_digest
+         test_digest,
+         signature_fingerprint,
+         judged_files_changed
        ) do
     Ash.create!(
       Harness.Drive.Landing,
@@ -904,12 +931,63 @@ defmodule Harness.Drive.Integration do
         accepted_commit: accepted_commit,
         landed_commit: landed_commit,
         branch: branch,
+        rebased_onto: rebased_onto,
         gate: to_string(gate_result),
         base_gate: to_string(base_gate),
-        test_digest: test_digest
+        test_digest: test_digest,
+        signature_fingerprint: signature_fingerprint,
+        judged_files_changed: judged_files_changed
       },
       domain: Harness.Domain,
       authorize?: false
     )
+  end
+
+  # Changed files (base tree against the landing tree) that the judging command
+  # names as paths: the run editing its own judge is IN the reviewed diff, and
+  # the receipt names it (landing review, case E / K2 — the person saw it; the
+  # receipt makes it impossible to miss).
+  defp judged_files_changed(run, task, base, head) do
+    named = task |> judging_named_paths() |> MapSet.new()
+
+    if MapSet.size(named) == 0 do
+      nil
+    else
+      changed =
+        case Checkout.git(workspace_of(run), [
+               "diff",
+               "--name-only",
+               "--no-renames",
+               "-z",
+               base <> ".." <> head
+             ]) do
+          {:ok, out} -> out |> String.split("\0", trim: true) |> MapSet.new()
+          _ -> MapSet.new()
+        end
+
+      changed
+      |> MapSet.intersection(named)
+      |> MapSet.to_list()
+      |> Enum.sort()
+      |> case do
+        [] -> nil
+        files -> Enum.join(files, ", ")
+      end
+    end
+  end
+
+  defp judging_named_paths(task) when is_binary(task) do
+    Regex.scan(
+      ~r{[A-Za-z0-9._][A-Za-z0-9._/-]*\.(ex|exs|sh|py|js|ts|json|yaml|yml|toml|lock)},
+      task
+    )
+    |> Enum.map(fn [p | _] -> p end)
+    |> Enum.uniq()
+  end
+
+  defp judging_named_paths(_task), do: []
+
+  defp workspace_of(run) do
+    run.subject_id
   end
 end

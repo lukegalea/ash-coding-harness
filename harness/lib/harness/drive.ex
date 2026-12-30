@@ -681,9 +681,16 @@ defmodule Harness.Drive do
   def decide(run_id, :accept, opts) do
     with {:ok, _actor} <- accept_actor(opts),
          {:ok, run} <- fetch(run_id),
+         {:ok, workspace} <- run_workspace(run),
          :ok <- bound_to_diff(run, opts[:digest]),
-         :ok <- AcceptanceSignature.check(run, run_workspace(run), opts[:digest], opts),
-         {:ok, decided} <- accept(run, opts[:note], opts) do
+         # The signature verifies first and the row is written only after the
+         # vendor's accept succeeded: a refused accept leaves no acceptance row
+         # behind, so no older signature can later carry a change nobody
+         # accepted, and the run can be signed again (review of #248, 2 and 3).
+         {:ok, fingerprint} <-
+           AcceptanceSignature.verify_acceptance(run, {:ok, workspace}, opts[:digest], opts),
+         {:ok, decided} <- accept(run, opts[:note], opts),
+         :ok <- AcceptanceSignature.record(run, workspace, opts[:digest], fingerprint, opts) do
       commit_accepted(run, decided)
     end
   end
@@ -916,7 +923,8 @@ defmodule Harness.Drive do
 
   # Only a missing run is `:not_found`; a database that cannot be read is `:unavailable`, so a caller
   # does not conclude a run does not exist from a runtime that cannot see its rows.
-  defp fetch(run_id) do
+  @doc "One run by id, for the owner-facing CLI (mix harness.acceptance)."
+  def fetch(run_id) do
     case Ash.get(Run, run_id, actor: Identity.owner_actor()) do
       {:ok, run} ->
         {:ok, run}

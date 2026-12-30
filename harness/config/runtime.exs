@@ -501,3 +501,28 @@ config :harness,
 config :harness,
        :strict_profile,
        config_env() != :test and System.get_env("HARNESS_STRICT_PROFILE") in ~w(1 true)
+
+# Acceptance signing (the landing-to-default-branch boundary): the host's
+# allowed-signers file at ONE fixed path, read from the filesystem rather than
+# the environment — an agent controls its own environment and must not be able
+# to point the boundary anywhere else (review of #248, point 6). The principal
+# comes from a sibling file (one line); the namespace is fixed. The signature
+# module refuses a file or directory the harness user can write, so a
+# mis-installed boundary is no boundary: nothing lands to the default branch.
+# The owner installs both files as root:
+#   install -m 0444 -o root allowed_signers /etc/ash-coding-harness/allowed_signers
+#   install -m 0444 -o root acceptance_principal /etc/ash-coding-harness/acceptance_principal
+#   chown root:root /etc/ash-coding-harness && chmod 0555 /etc/ash-coding-harness
+signing_dir = "/etc/ash-coding-harness"
+
+if File.exists?(Path.join(signing_dir, "allowed_signers")) and
+     File.exists?(Path.join(signing_dir, "acceptance_principal")) do
+  {:ok, principal_text} = File.read(Path.join(signing_dir, "acceptance_principal"))
+  principal = String.trim(principal_text)
+
+  config :harness, :acceptance_signing, %{
+    allowed_signers: Path.join(signing_dir, "allowed_signers"),
+    principal: principal,
+    namespace: "harness-landing"
+  }
+end
