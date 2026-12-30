@@ -76,17 +76,21 @@ defmodule Harness.Drive.Checkout do
   """
   @spec commit_all(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, String.t()}
   def commit_all(path, message) do
-    with {:ok, _} <- git(path, ["add", "-A"]),
-         # The test-runner caches are not committed: they are kept out of the
-         # candidate tree too (landing review, point 11).
-         {:ok, _} <-
-           git(
-             path,
-             ["rm", "-r", "--cached", "--ignore-unmatch", "-q", "--"] ++
-               Harness.Mission.Checks.cache_pathspecs()
-           ),
-         {:ok, status} <- git(path, ["status", "--porcelain"]) do
-      if String.trim(status) == "" do
+    with {:ok, base} <- tracked_at_head(path),
+         {:ok, _} <- git(path, ["add", "-A"]),
+         :ok <- drop_new_caches(path, base),
+         {:ok, status} <- git(path, ["status", "--porcelain", "--untracked-files=all"]) do
+      visible =
+        status
+        |> String.split("\n", trim: true)
+        |> Enum.reject(fn line ->
+          Harness.Mission.Checks.cache_untracked?(
+            String.slice(line, 0, 2),
+            String.slice(line, 3..-1//1)
+          )
+        end)
+
+      if visible == [] do
         {:ok, nil}
       else
         with {:ok, _} <-
@@ -103,6 +107,36 @@ defmodule Harness.Drive.Checkout do
              {:ok, sha} <- git(path, ["rev-parse", "HEAD"]) do
           {:ok, String.trim(sha)}
         end
+      end
+    end
+  end
+
+  defp tracked_at_head(path) do
+    case git(path, ["ls-tree", "-r", "-z", "--name-only", "HEAD"]) do
+      {:ok, out} -> {:ok, out |> String.split("\0", trim: true) |> MapSet.new()}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Only cache paths that are not already tracked at HEAD are dropped: a file
+  # the repository tracks under a cache name stays tracked (landing review, D).
+  defp drop_new_caches(path, base) do
+    with {:ok, listed} <-
+           git(path, ["ls-files", "-z", "--"] ++ Harness.Mission.Checks.cache_pathspecs()) do
+      drop =
+        listed
+        |> String.split("\0", trim: true)
+        |> Enum.reject(&(MapSet.member?(base, &1) or not Harness.Mission.Checks.cache_path?(&1)))
+
+      case drop do
+        [] ->
+          :ok
+
+        paths ->
+          case git(path, ["rm", "--cached", "--ignore-unmatch", "-q", "--" | paths]) do
+            {:ok, _} -> :ok
+            {:error, reason} -> {:error, reason}
+          end
       end
     end
   end

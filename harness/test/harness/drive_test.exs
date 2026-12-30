@@ -770,6 +770,50 @@ defmodule Harness.DriveTest do
       refute String.contains?(files_in_head, "secret/")
     end
 
+    # Landing review, point D: files the repository already tracks under a cache
+    # name are not deleted when the run adds a cache of its own; and an
+    # untracked folder holding only caches does not read as uncommitted work (F).
+    test "tracked cache-named files stay in the landing; new caches never reach it", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      File.mkdir_p!(Path.join(repo, "lib/__pycache__"))
+      File.write!(Path.join(repo, "lib/__pycache__/fixture.txt"), "tracked fixture\n")
+      File.write!(Path.join(repo, "lib/legacy.pyc"), "tracked legacy\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "tracked caches"])
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      File.mkdir_p!(Path.join(wt, "secret/__pycache__"))
+      File.write!(Path.join(wt, "secret/__pycache__/run.sh"), "x\n")
+      File.write!(Path.join(wt, "lib/legacy.pyc"), "changed legacy\n")
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+
+      # The diff lists the tracked legacy file as modified and the greeting as
+      # added — no cache-shaped delete, and the new cache folder never appears.
+      assert {:ok, %{files: files, digest: digest}} = Drive.diff(id)
+      paths = Enum.map(files, & &1["path"])
+      assert "lib/greeting.txt" in paths
+      assert "lib/legacy.pyc" in paths
+      refute Enum.any?(files, &(&1["op"] == "delete"))
+      refute Enum.any?(paths, &String.contains?(&1, "secret/"))
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(id, :accept, digest: digest, actor: @owner)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: @task)
+      main_tree = git!(repo, ["ls-tree", "-r", "--name-only", "main"])
+      assert main_tree =~ "lib/__pycache__/fixture.txt"
+      assert main_tree =~ "lib/legacy.pyc"
+      refute String.contains?(main_tree, "secret/")
+    end
+
     # Submit, run the scripted run to its end, and accept the diff; the accepted run is what
     # land/2 lands. The run's change is made directly in its worktree (the scripted model
     # makes no tool calls), so the diff, the gate and the conflict all see it.

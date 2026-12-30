@@ -7,6 +7,11 @@ defmodule Harness.Drive.Integration do
   task's check (the repository's gate as the task declares it), then move the landing branch to
   the rebased head — one change at a time, and a failing gate is never merged.
 
+  History note: a file the run committed under a cache name, or added and then
+  deleted between commits, is not in the landed tree but remains in the branch
+  history; the reviewer sees it only in the commits. Squashing at accept would
+  remove it and is not done.
+
   The landing branch is where the change goes back to: `opts[:base_branch]`, or, when unnamed,
   the one local branch whose tip is the checkout's base commit (refused when none or several
   carry it, so a change never lands to a guess). The move is a `git update-ref` of that branch
@@ -404,7 +409,14 @@ defmodule Harness.Drive.Integration do
   # rebase or a branch move, and a landing tears the worktree down — an
   # untracked file would be deleted with it. Refuse before anything moves.
   defp refuse_dirty(workspace) do
-    case Checkout.git(workspace.path, ["status", "--porcelain"]) do
+    # --untracked-files=all: a new folder holding only caches shows as
+    # "?? secret/" without it, which the cache filter cannot recognise
+    # (landing review, F).
+    case Checkout.git(workspace.path, [
+           "status",
+           "--porcelain",
+           "--untracked-files=all"
+         ]) do
       {:ok, ""} ->
         :ok
 

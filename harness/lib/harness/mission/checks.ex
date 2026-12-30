@@ -258,6 +258,12 @@ defmodule Harness.Mission.Checks do
   def cache_untracked?("??", path), do: byproduct?("??", path)
   def cache_untracked?(_code, _path), do: false
 
+  @doc "Whether a path is under a test-runner cache name (the pathspec set)."
+  def cache_path?(path) do
+    parts = Path.split(path)
+    Enum.any?(parts, &(&1 in @byproduct_dirs)) or String.ends_with?(path, ".pyc")
+  end
+
   defp byproduct?("??", path) do
     parts = path |> String.trim("\"") |> Path.split()
     Enum.any?(parts, &(&1 in @byproduct_dirs)) or String.ends_with?(List.last(parts), ".pyc")
