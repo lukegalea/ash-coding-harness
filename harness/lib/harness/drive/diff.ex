@@ -28,7 +28,7 @@ defmodule Harness.Drive.Diff do
     # the changes a run tried to hide from git — are Checks' synthetic rows and
     # stay in the digest; test-runner caches are excluded by the same rule the
     # worktree footprint applies.
-    with {:ok, candidate} <- worktree_tree(worktree, base || "HEAD"),
+    with {:ok, candidate} <- candidate_tree(worktree, base),
          {:ok, base_tree} <- tree_of(worktree, base || "HEAD"),
          {:ok, patch} <- tree_patch(worktree, base_tree, candidate),
          {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
@@ -70,6 +70,24 @@ defmodule Harness.Drive.Diff do
   # The test-runner caches (Checks.cache_pathspecs/0) are removed from the
   # cached entries, so they are never in the tree, the patch, the list or the
   # digest — they are never committed either (Checkout.commit_all).
+  @doc """
+  The worktree's candidate tree for `base` (nil for HEAD): the tree `read/2`'s
+  digest and patch cover, built on a private index — a copy of the agent's own
+  index when there is one, plus `add -A`, with test-runner caches not in the
+  base tree removed. ONE function for both the reviewed diff and the sandbox
+  candidate commit, so the tree the sandbox tests is the tree that lands.
+  """
+  @spec candidate_tree(String.t(), String.t() | nil) ::
+          {:ok, String.t()} | {:error, :git_unreadable}
+  def candidate_tree(worktree, base \\ nil) do
+    base_ref = if base == :no_base, do: :no_base, else: base || "HEAD"
+
+    case worktree_tree(worktree, base_ref) do
+      {:ok, tree} -> {:ok, String.trim(tree)}
+      _ -> {:error, :git_unreadable}
+    end
+  end
+
   defp worktree_tree(worktree, base_ref) do
     index = Path.join(System.tmp_dir!(), "diff-index-" <> random_hex(8))
     env = %{"GIT_INDEX_FILE" => index}
@@ -105,7 +123,12 @@ defmodule Harness.Drive.Diff do
   # __pycache__/fixture.txt, a legacy .pyc) stays exactly as tracked, and only
   # the caches the run itself produced are kept out (landing review, D).
   defp drop_new_caches(worktree, env, base_ref) do
-    with {:ok, tracked} <- git_out(worktree, ["ls-tree", "-r", "-z", "--name-only", base_ref]),
+    base_tree =
+      if base_ref == :no_base,
+        do: {:ok, ""},
+        else: git_out(worktree, ["ls-tree", "-r", "-z", "--name-only", base_ref])
+
+    with {:ok, tracked} <- base_tree,
          {:ok, listed} <-
            git_env_out(worktree, env, ["ls-files", "-z", "--" | Checks.cache_pathspecs()]) do
       base = tracked |> String.split("\0", trim: true) |> MapSet.new()

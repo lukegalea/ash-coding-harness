@@ -152,7 +152,7 @@ defmodule Harness.Mission.DoneCondition do
         # is uncommitted at this moment.
         clean? = Checks.clean?(workspace.path)
         tree = Evidence.tree(Checks.tree(workspace.path), clean?)
-        checks = Evidence.stamp(runner().(workspace.path, specs))
+        checks = Evidence.stamp(runner().(workspace.path, with_base(specs, workspace.base)))
 
         # Recorded before the verdict uses it, so the run's trace holds what it
         # was decided on (`Harness.Mission.Evidence`). A failed write loses only
@@ -166,6 +166,17 @@ defmodule Harness.Mission.DoneCondition do
         ]
         |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     end
+  end
+
+  # The sandbox check builds its candidate tree the way the reviewed diff does
+  # (Harness.Drive.Diff), so it needs the workspace's base commit: without it a
+  # cache the agent committed would count as tracked and the tested tree would
+  # differ from the one that lands.
+  defp with_base(specs, base) do
+    Enum.map(specs, fn
+      %{"kind" => "sandbox"} = spec when is_binary(base) -> Map.put_new(spec, "base", base)
+      spec -> spec
+    end)
   end
 
   defp specs(mission) do

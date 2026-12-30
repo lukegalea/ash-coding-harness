@@ -24,4 +24,17 @@ defmodule Harness.Mission.Sandbox.Transport do
 
   @doc "The evidence class the transport's results carry."
   @callback evidence() :: String.t()
+
+  @doc """
+  Optional. The runner's check catalogue (`checks`): `{:ok, %{name => info}}`
+  with each info `%{"check_sha256", "image", "image_source", "max_deadline_s"}`
+  — `image_source` is `%{"repository", "commit"}` or `nil`, the commit the
+  image's dependencies were built from — or `:unknown` when the runner does not
+  answer the command (older runners refuse it). The adapter uses it, before
+  uploading anything, to refuse a deadline over the check's maximum and a
+  commit whose `mix.lock` differs from the image source commit's; `:unknown`
+  means the check runs without that pre-check and the runner answers instead.
+  """
+  @callback checks() :: {:ok, %{String.t() => map()}} | :unknown
+  @optional_callbacks checks: 0
 end

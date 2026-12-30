@@ -526,3 +526,20 @@ if File.exists?(Path.join(signing_dir, "allowed_signers")) and
     namespace: "harness-landing"
   }
 end
+
+# The sandbox SSH transport: host config only — the runner's address, key
+# file and known_hosts file come from the environment, never the repository.
+# Without them no sandbox transport is configured and sandbox checks are left
+# out (Harness.Mission.Sandbox: no transport, no sandbox).
+if System.get_env("HARNESS_SANDBOX_SSH_HOST") not in [nil, ""] do
+  config :harness, :sandbox_ssh, %{
+    host: System.get_env("HARNESS_SANDBOX_SSH_HOST"),
+    port: String.to_integer(System.get_env("HARNESS_SANDBOX_SSH_PORT") || "22"),
+    user: System.get_env("HARNESS_SANDBOX_SSH_USER") || "sbx-gate",
+    identity_file: System.get_env("HARNESS_SANDBOX_SSH_KEY"),
+    known_hosts_file: System.get_env("HARNESS_SANDBOX_SSH_KNOWN_HOSTS"),
+    live_repo: System.get_env("HARNESS_SANDBOX_LIVE_REPO")
+  }
+
+  config :harness, :sandbox_transport, Harness.Mission.Sandbox.Ssh
+end
