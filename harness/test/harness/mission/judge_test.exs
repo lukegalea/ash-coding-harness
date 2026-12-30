@@ -9,28 +9,58 @@ defmodule Harness.Mission.JudgeTest.Wire do
   """
 
   def evaluate(_model, state, questions, _opts) do
-    answer =
-      case state do
-        %{"shortlist" => [%{"id" => first} | _]} ->
-          verdict = Application.get_env(:harness, :judge_test_verdict, "supports")
-
-          %{
-            "choice" => verdict,
-            "probabilities" => %{verdict => 1.0},
-            "confidence" => 1.0,
-            "source_ids" => if(verdict == "not_applicable", do: [], else: [first])
-          }
-
-        _decision ->
-          %{
-            "choice" => "supports",
-            "probabilities" => %{"supports" => 0.9, "contradicts" => 0.05, "irrelevant" => 0.05},
-            "confidence" => 0.9
-          }
-      end
-
-    {:ok, %{object: Map.new(questions, fn {key, _q} -> {key, answer} end)}}
+    {:ok, %{object: Map.new(questions, fn {key, question} -> {key, answer(question, state)} end)}}
   end
+
+  # One reply per question of the request: a decision (a choice whose options
+  # include `irrelevant`), a verdict (the evidence choice), and the verdict's
+  # per-atom companion choice (options `bears`/`does_not_bear`), which is how the
+  # instrument reports its citations since ash_judgments#82.
+  defp answer(question, state) do
+    options = for {option, _description} <- question[:criteria] || %{}, do: to_string(option)
+
+    cond do
+      "irrelevant" in options ->
+        %{
+          "choice" => "supports",
+          "probabilities" => %{"supports" => 0.9, "contradicts" => 0.05, "irrelevant" => 0.05},
+          "confidence" => 0.9
+        }
+
+      "bears" in options ->
+        citation(question[:instructions], state)
+
+      true ->
+        verdict = Application.get_env(:harness, :judge_test_verdict, "supports")
+
+        %{
+          "choice" => verdict,
+          "probabilities" => %{verdict => 1.0},
+          "confidence" => 1.0,
+          "source_ids" =>
+            if(verdict == "not_applicable", do: [], else: [first_shortlisted(state)])
+        }
+    end
+  end
+
+  defp citation(instructions, state) do
+    [_, id] = Regex.run(~r/with id (\S+)\./, instructions || "")
+
+    if id == first_shortlisted(state),
+      do: %{
+        "choice" => "bears",
+        "probabilities" => %{"bears" => 0.9, "does_not_bear" => 0.1},
+        "confidence" => 0.9
+      },
+      else: %{
+        "choice" => "does_not_bear",
+        "probabilities" => %{"bears" => 0.1, "does_not_bear" => 0.9},
+        "confidence" => 0.9
+      }
+  end
+
+  defp first_shortlisted(%{"shortlist" => [%{"id" => id} | _]}), do: id
+  defp first_shortlisted(_state), do: nil
 end
 
 defmodule Harness.Mission.JudgeTest do
@@ -171,7 +201,11 @@ defmodule Harness.Mission.JudgeTest do
 
   test "the done-condition's judged stage is this judge, over the evidence the package passes" do
     configure(
-      band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+      band_table: %AshAcceptance.Bands{
+        version: "synthetic-bt-1",
+        certified_by: "a person",
+        min_confidence: 0.5
+      }
     )
 
     assert %{"verdict" => "met", "kind" => "judged"} =
@@ -183,7 +217,11 @@ defmodule Harness.Mission.JudgeTest do
 
   test "a certified band admits the instrument's answer: met, or not_met for contradicts" do
     configure(
-      band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+      band_table: %AshAcceptance.Bands{
+        version: "synthetic-bt-1",
+        certified_by: "a person",
+        min_confidence: 0.5
+      }
     )
 
     assert %{"verdict" => "met"} =
@@ -199,7 +237,11 @@ defmodule Harness.Mission.JudgeTest do
 
   test "not_applicable never passes" do
     configure(
-      band_table: %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+      band_table: %AshAcceptance.Bands{
+        version: "synthetic-bt-1",
+        certified_by: "a person",
+        min_confidence: 0.5
+      }
     )
 
     Application.put_env(:harness, :judge_test_verdict, "not_applicable")

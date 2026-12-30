@@ -132,10 +132,22 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert Enum.any?(entry["reasons"], &(&1 =~ "the model said supports"))
   end
 
-  test "with a certified band, supports is met and contradicts (against a supporting decision) waits on a person" do
-    band = %AshAcceptance.Bands{version: "synthetic-bt-1", certified_by: "a person"}
+  test "with a certified band, the chat judge's verdict waits on a person: it states no measured confidence" do
+    # The chat-completions verdicter is the package's schema-constrained verdict
+    # adapter, which reports no instrument confidence; a certified table needs
+    # one, and a verdict without it is never admitted (AshAcceptance.Bands).
+    band = %AshAcceptance.Bands{
+      version: "synthetic-bt-1",
+      certified_by: "a person",
+      min_confidence: 0.5
+    }
+
     configure(stub(), band_table: band)
-    assert %{"verdict" => "met"} = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+    entry = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+    assert %{"verdict" => "review", "judged" => [judged]} = entry
+    assert judged["band"] == "review"
+    assert judged["band_reason"] =~ "no usable confidence"
+    assert Enum.any?(entry["reasons"], &(&1 =~ "confidence"))
   end
 
   test "a model that cannot answer in the schema stops the judge: insufficient, never met" do
