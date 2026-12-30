@@ -306,7 +306,7 @@ defmodule Harness.Drive.Integration do
          {:ok, base_gate} <- gate_on_base(workspace, fresh, task) do
       merge(
         workspace,
-        run.id,
+        run,
         landing_branch,
         fresh,
         accepted,
@@ -553,7 +553,7 @@ defmodule Harness.Drive.Integration do
   # worktree is left alone, and a later land/2 re-reads and tries again.
   defp merge(
          workspace,
-         run_id,
+         run,
          landing_branch,
          fresh,
          accepted_commit,
@@ -575,6 +575,11 @@ defmodule Harness.Drive.Integration do
          # The whole branch history is read, not just the last commit, and a
          # git failure is a refusal, never an empty list that reads as nothing
          # to protect (landing re-test, faults 2 and D).
+         # What a sandbox check tested must be what the landing carries: the
+         # candidate tree it recorded is compared with the tree about to move.
+         # (The worktree checks re-run on the landing branch itself; this binds
+         # only the sandbox evidence.)
+         :ok <- sandbox_tested_the_tree(run, workspace.path, String.trim(sha)),
          {:ok, added} <- added_paths(workspace, fresh, String.trim(sha)),
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
          :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
@@ -584,7 +589,7 @@ defmodule Harness.Drive.Integration do
          # fault F — main moved with no record).
          _receipt =
            receipt(
-             run_id,
+             run.id,
              accepted_commit,
              String.trim(sha),
              landing_branch,
@@ -598,7 +603,7 @@ defmodule Harness.Drive.Integration do
       Checkout.release(workspace.path, workspace.branch, String.trim(sha))
       Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
 
-      {:ok, %{run_id: run_id, commit: String.trim(sha), branch: landing_branch}}
+      {:ok, %{run_id: run.id, commit: String.trim(sha), branch: landing_branch}}
     else
       {:moved, current} ->
         {:error,
@@ -725,6 +730,41 @@ defmodule Harness.Drive.Integration do
   # stale tree (landing review, fault D's lost file). The ff-only merge is its
   # own compare-and-swap: it refuses unless the branch is still where the rebase
   # based it.
+  # A sandbox check records the tree it tested (`tested_tree`). The landing must
+  # carry that tree: evidence of a test on a different state is not evidence for
+  # this landing. No sandbox checks — no constraint.
+  defp sandbox_tested_the_tree(run, worktree, sha) do
+    checks = get_in(run.verdict || %{}, ["checks"]) || []
+
+    trees =
+      for c <- checks,
+          c["kind"] == "sandbox",
+          tree = c["sandbox"]["tested_tree"],
+          is_binary(tree),
+          do: tree
+
+    with {:ok, landing_tree} <- tree_of_sha(worktree, sha) do
+      stale = Enum.filter(trees, &(&1 != landing_tree))
+
+      if stale == [] do
+        :ok
+      else
+        {:error,
+         "a sandbox check tested a different tree than the landing carries (" <>
+           Enum.join(Enum.uniq(stale), ", ") <> " vs " <> landing_tree <> ")"}
+      end
+    else
+      {:error, reason} -> {:error, "cannot read the landing's tree: " <> reason}
+    end
+  end
+
+  defp tree_of_sha(worktree, sha) do
+    case Checkout.git(worktree, ["rev-parse", sha <> "^{tree}"]) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   defp advance_branch(common, landing_branch, sha, fresh) do
     case checkout_of_branch(common, landing_branch) do
       :none ->
