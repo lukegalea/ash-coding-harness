@@ -575,19 +575,10 @@ defmodule Harness.Drive.Integration do
   end
 
   defp rebase_scratch(workspace, scratch, fresh, run) do
-    # An explicit committer identity: the harness makes the rebased commit on
-    # a host that has no git user configured (the accept commit passes its own
-    # the same way), so the rebase cannot depend on the machine's git config.
-    args = [
-      "-c",
-      "user.name=Ash Coding Harness",
-      "-c",
-      "user.email=harness@localhost",
-      "rebase",
-      fresh
-    ]
-
-    case Checkout.git(scratch, args) do
+    # The same committer identity the accept commit carries (one shared list):
+    # the harness makes the rebased commit on a host that has no git user
+    # configured, so the rebase cannot depend on the machine's git config.
+    case Checkout.git(scratch, Checkout.committer_args() ++ ["rebase", fresh]) do
       {:ok, _} ->
         :ok
 
@@ -604,9 +595,7 @@ defmodule Harness.Drive.Integration do
           # A rebase that failed without unmerged entries is not a conflict:
           # starting a continuation run for it would spend model turns on a git
           # failure. Refuse and carry git's own message instead.
-          {:error,
-           "the rebase in the throwaway worktree failed without conflicted files: " <>
-             String.trim(out)}
+          {:error, "the rebase could not run: " <> String.trim(out)}
         else
           start_continue(workspace, run.id, files, fresh)
         end

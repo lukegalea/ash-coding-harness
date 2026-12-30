@@ -763,6 +763,14 @@ defmodule Harness.DriveTest do
     setup do
       {:ok, _} = Application.ensure_all_started(:harness)
 
+      # The suite must never depend on the machine's git identity: the harness
+      # commits (accept commit, landing rebase) carry their own committer, and
+      # these make sure nothing else quietly does.
+      prior_global = System.get_env("GIT_CONFIG_GLOBAL")
+      prior_system = System.get_env("GIT_CONFIG_SYSTEM")
+      System.put_env("GIT_CONFIG_GLOBAL", "/dev/null")
+      System.put_env("GIT_CONFIG_SYSTEM", "/dev/null")
+
       # Landing to main is the owner's choice: the suites that land to main run
       # with the flag on, and its refusal has its own test. Landing to main is
       # signature-verified: the host's signing boundary is configured against
@@ -840,6 +848,14 @@ defmodule Harness.DriveTest do
         if done,
           do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
           else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+
+        if prior_global,
+          do: System.put_env("GIT_CONFIG_GLOBAL", prior_global),
+          else: System.delete_env("GIT_CONFIG_GLOBAL")
+
+        if prior_system,
+          do: System.put_env("GIT_CONFIG_SYSTEM", prior_system),
+          else: System.delete_env("GIT_CONFIG_SYSTEM")
 
         cleanup_repo_task(version.id)
         File.rm_rf!(repo)
@@ -1160,6 +1176,42 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{branch: "main"}} = Drive.land(id, task: task)
       assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    # Landing review follow-up: a rebase that fails WITHOUT unmerged entries is
+    # not a conflict — it is an error carrying git's own message, and no
+    # continuation run is started (it would spend model turns on a git/host
+    # failure).
+    test "a rebase that fails without a conflict is an error, with no continuation run", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      hook = Path.join(repo, ".git/hooks/pre-rebase")
+      File.mkdir_p!(Path.dirname(hook))
+      File.write!(hook, "#!/bin/sh\necho 'no rebase for you' >&2\nexit 1\n")
+      File.chmod!(hook, 0o755)
+
+      id = accepted_run!(repo, wts, key, @task)
+      wt = Path.join(wts, key)
+      accepted_head = git!(wt, ["rev-parse", "HEAD"])
+
+      # Main moves so the rebase has a commit to replay (and the hook fires).
+      File.write!(Path.join(repo, "lib/other.txt"), "x\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=o", "-c", "user.email=o@x", "commit", "-qm", "other"])
+
+      {:ok, %{rows: [[before]]}} = Ecto.Adapters.SQL.query(Repo, "SELECT count(*) FROM runs")
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "the rebase could not run"
+      assert reason =~ "no rebase for you"
+
+      {:ok, %{rows: [[after_count]]}} =
+        Ecto.Adapters.SQL.query(Repo, "SELECT count(*) FROM runs")
+
+      assert after_count == before
+      assert git!(wt, ["rev-parse", "HEAD"]) == accepted_head
     end
 
     # Landing review follow-up: landing a run a second time after it landed
