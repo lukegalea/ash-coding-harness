@@ -64,6 +64,17 @@ defmodule Harness.Drive.Integration do
   """
   @spec land(String.t(), keyword()) :: outcome()
   def land(run_id, opts \\ []) do
+    case Harness.Drive.Landing.for_run(run_id) do
+      [receipt | _] ->
+        {:error,
+         "run #{run_id} has already landed at #{receipt.landed_commit} on #{receipt.branch}"}
+
+      [] ->
+        land_unlanded(run_id, opts)
+    end
+  end
+
+  defp land_unlanded(run_id, opts) do
     with {:ok, run} <- landed_run(run_id),
          {:ok, workspace, checkout} <- checkout_of(run),
          {:ok, task} <- task(opts[:task]),
@@ -276,26 +287,53 @@ defmodule Harness.Drive.Integration do
 
   # --- the landing ---------------------------------------------------------------------------
 
+  # The rebase happens in a THROWAWAY worktree of the accepted commit, never in
+  # the task's own checkout (landing review follow-up): a landing that stops
+  # after the rebase — gate red, base gate, setup failure, signature, a moved
+  # branch, the owner's checkout in the way — used to leave the task worktree
+  # on the rebased commit, after which the accepted digest no longer matched
+  # and the run could not be accepted again. With the throwaway, the task's
+  # checkout stays on its accepted commit whatever happens (a crash halfway
+  # leaves only a land-gate-* directory under the drive's worktree root to
+  # remove), and a second land/2 after the cause is fixed lands the same
+  # accepted change. The gate runs in that same throwaway — the tree the
+  # acceptance digested and the branch move carries.
   defp land_checkout(workspace, _checkout, run, task, landing_branch) do
     with :ok <- refuse_dirty(workspace),
          {:ok, accepted} <- accepted_commit(workspace),
          :ok <- accepted_head_matches(run, accepted),
          {:ok, fresh} <- fresh_base(workspace, landing_branch),
          :ok <- judging_test_unchanged(run, task),
-         :ok <- rebase(workspace, fresh, run),
-         {:ok, gate_result} <- gate(workspace, task),
-         {:ok, base_gate} <- gate_on_base(workspace, fresh, task) do
-      merge(
-        workspace,
-        run,
-        task,
-        landing_branch,
-        fresh,
-        accepted,
-        gate_result,
-        base_gate,
-        test_digest(task.test)
-      )
+         {:ok, common} <- common_dir(workspace),
+         {:ok, scratch} <- worktree_at(String.trim(common), String.trim(accepted)) do
+      try do
+        with :ok <- rebase_scratch(workspace, scratch, fresh, run),
+             {:ok, rebased} <- scratch_head(scratch),
+             {:ok, gate_result} <- gate_in(scratch, task),
+             {:ok, base_gate} <- gate_on_base(workspace, fresh, task) do
+          merge(
+            workspace,
+            run,
+            task,
+            landing_branch,
+            fresh,
+            accepted,
+            rebased,
+            gate_result,
+            base_gate,
+            test_digest(task.test)
+          )
+        end
+      after
+        drop_worktree(String.trim(common), scratch)
+      end
+    end
+  end
+
+  defp scratch_head(scratch) do
+    case Checkout.git(scratch, ["rev-parse", "HEAD"]) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, "cannot read the rebased commit: " <> reason}
     end
   end
 
@@ -509,7 +547,9 @@ defmodule Harness.Drive.Integration do
   defp accepted_head_matches(%{accepted_commit: nil}, _head) do
     {:error,
      "this run has no accepted commit recorded (accepted before records were kept, " <>
-       "or the acceptance was refused) — it cannot land; accept it again to record it"}
+       "or the acceptance was refused at the tree guard) — it cannot land; accept is " <>
+       "once per run, so start a new run for the change (or, when a landing ended in a " <>
+       "conflict, land its continuation run)"}
   end
 
   defp accepted_head_matches(%{accepted_commit: stored}, head) do
@@ -519,7 +559,8 @@ defmodule Harness.Drive.Integration do
       {:error,
        "the worktree's HEAD (#{String.trim(head)}) is not the accepted commit (" <>
          "#{String.trim(stored)}) — a commit was added or the history changed after " <>
-         "acceptance; accept the current change before landing"}
+         "acceptance; acceptance is once per run, so start a new run for the current " <>
+         "change (a continuation run exists only after a landing conflict)"}
     end
   end
 
@@ -533,27 +574,42 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  defp rebase(workspace, fresh, run) do
-    case Checkout.git(workspace.path, ["rebase", fresh]) do
+  defp rebase_scratch(workspace, scratch, fresh, run) do
+    # An explicit committer identity: the harness makes the rebased commit on
+    # a host that has no git user configured (the accept commit passes its own
+    # the same way), so the rebase cannot depend on the machine's git config.
+    args = [
+      "-c",
+      "user.name=Ash Coding Harness",
+      "-c",
+      "user.email=harness@localhost",
+      "rebase",
+      fresh
+    ]
+
+    case Checkout.git(scratch, args) do
       {:ok, _} ->
         :ok
 
-      {:error, _out} ->
+      {:error, out} ->
         files =
-          case Checkout.git(workspace.path, ["diff", "--name-only", "--diff-filter=U"]) do
+          case Checkout.git(scratch, ["diff", "--name-only", "--diff-filter=U"]) do
             {:ok, listed} -> String.split(listed, "\n", trim: true)
             {:error, _} -> []
           end
 
-        Checkout.git(workspace.path, ["rebase", "--abort"])
+        Checkout.git(scratch, ["rebase", "--abort"])
 
-        files =
-          case files do
-            [] -> ["(git did not list the conflicted files)"]
-            files -> files
-          end
-
-        start_continue(workspace, run.id, files, fresh)
+        if files == [] do
+          # A rebase that failed without unmerged entries is not a conflict:
+          # starting a continuation run for it would spend model turns on a git
+          # failure. Refuse and carry git's own message instead.
+          {:error,
+           "the rebase in the throwaway worktree failed without conflicted files: " <>
+             String.trim(out)}
+        else
+          start_continue(workspace, run.id, files, fresh)
+        end
     end
   end
 
@@ -576,32 +632,21 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  defp gate(_workspace, nil), do: {:ok, :skipped}
+  # The gate runs in the throwaway tree of the rebased head (the caller's
+  # scratch worktree): never in the agent's own worktree, and the tree it
+  # judges is the one the acceptance digested and the branch move carries.
+  defp gate_in(_dir, %{test: nil}), do: {:ok, :skipped}
 
-  # The gate runs in a THROWAWAY worktree of the rebased head, never in the
-  # agent's own worktree (landing review, finding 6/4a): an ignored file in the
-  # agent's worktree could satisfy the check without being landed, and a run
-  # that rewrote its own judging script (finding 7/4b) was graded by its own
-  # rewrite. The throwaway tree is exactly the tree the acceptance digest binds
-  # and the branch move carries, so what is judged is what lands.
-  defp gate(workspace, task) do
-    with {:ok, sha} <- Checkout.git(workspace.path, ["rev-parse", "HEAD"]),
-         {:ok, common} <- common_dir(workspace),
-         {:ok, dir} <- worktree_at(String.trim(common), String.trim(sha)) do
-      try do
-        case setup_for_gate(dir, task) do
-          :ok ->
-            case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
-              :ok -> {:ok, :ran}
-              {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
-            end
-
-          {:error, reason} ->
-            {:error, reason}
+  defp gate_in(dir, task) do
+    case setup_for_gate(dir, task) do
+      :ok ->
+        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+          :ok -> {:ok, :ran}
+          {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
         end
-      after
-        drop_worktree(String.trim(common), dir)
-      end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -620,12 +665,12 @@ defmodule Harness.Drive.Integration do
          landing_branch,
          fresh,
          accepted_commit,
+         rebased,
          gate_result,
          base_gate,
          test_digest
        ) do
-    with {:ok, sha} <- Checkout.git(workspace.path, ["rev-parse", "HEAD"]),
-         {:ok, common} <-
+    with {:ok, common} <-
            Checkout.git(workspace.path, [
              "rev-parse",
              "--path-format=absolute",
@@ -642,13 +687,13 @@ defmodule Harness.Drive.Integration do
          # candidate tree it recorded is compared with the tree about to move.
          # (The worktree checks re-run on the landing branch itself; this binds
          # only the sandbox evidence.)
-         :ok <- sandbox_tested_the_tree(run, workspace.path, String.trim(sha)),
-         {:ok, added} <- added_paths(workspace, fresh, String.trim(sha)),
+         :ok <- sandbox_tested_the_tree(run, workspace.path, rebased),
+         {:ok, added} <- added_paths(workspace, fresh, rebased),
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
-         {:ok, fingerprint} <- require_signed_acceptance(run, workspace, landing_branch, sha),
+         {:ok, fingerprint} <- require_signed_acceptance(run, workspace, landing_branch, rebased),
          :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
-         {:ok, judged_files} <- judged_files_changed(workspace, task, fresh, String.trim(sha)),
-         :ok <- advance_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
+         {:ok, judged_files} <- judged_files_changed(workspace, task, fresh, rebased),
+         :ok <- advance_branch(String.trim(common), landing_branch, rebased, fresh),
          # The receipt is written as soon as the branch moved: a landing whose
          # checkout sync fails afterwards still has its record (landing review,
          # fault F — main moved with no record).
@@ -656,7 +701,7 @@ defmodule Harness.Drive.Integration do
            receipt(
              run.id,
              accepted_commit,
-             String.trim(sha),
+             rebased,
              landing_branch,
              fresh,
              gate_result,
@@ -665,13 +710,21 @@ defmodule Harness.Drive.Integration do
              fingerprint,
              judged_files
            ) do
-      # The change is in the landing branch; the task's checkout is done. release counts the
-      # branch's commits against the landing head (none: they are the same commit) and deletes
-      # the branch with the worktree; the workspace row is torn down after it.
-      Checkout.release(workspace.path, workspace.branch, String.trim(sha))
+      # The change is in the landing branch; the task's checkout is done. The
+      # task branch still sits on the accepted commit (the rebase was in the
+      # throwaway): point it at the landed commit so release sees no commits
+      # ahead and deletes it with its worktree; the workspace row is torn down
+      # after it.
+      Checkout.git(String.trim(common), [
+        "update-ref",
+        "refs/heads/" <> workspace.branch,
+        rebased
+      ])
+
+      Checkout.release(workspace.path, workspace.branch, rebased)
       Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
 
-      {:ok, %{run_id: run.id, commit: String.trim(sha), branch: landing_branch}}
+      {:ok, %{run_id: run.id, commit: rebased, branch: landing_branch}}
     else
       {:moved, current} ->
         {:error,
