@@ -19,6 +19,11 @@ defmodule Harness.Model.Select do
   for example `openrouter`). The refusal names what is missing. Local entries
   never need it. The key itself is read only from the variable the entry
   names, and a missing key is reported by variable name, never by value.
+
+  **The local gate.** A local model is served on this machine or on the local
+  network. For a cloud model, set HARNESS_MODEL_KEY to a cloud entry and
+  acknowledge it with HARNESS_CLOUD_APPROVED. A local entry's URL is checked
+  to name this machine or a private network; a cloud entry is never checked.
   """
 
   defmodule Selection do
@@ -78,7 +83,8 @@ defmodule Harness.Model.Select do
   def resolve(key, env, entries) do
     with {:ok, entry} <- fetch(entries, key),
          :ok <- gate(entry, key, env),
-         {:ok, api_key} <- api_key(entry, env) do
+         {:ok, api_key} <- api_key(entry, env),
+         :ok <- local_transport(entry, key, base_url(entry, env)) do
       {:ok,
        %Selection{
          key: key,
@@ -101,6 +107,34 @@ defmodule Harness.Model.Select do
     |> String.split(",", trim: true)
     |> Enum.map(&String.trim/1)
     |> Enum.member?(provider)
+  end
+
+  @local_refusal "A local model is served on this machine or on the local network. For a cloud model, set HARNESS_MODEL_KEY to a cloud entry and acknowledge it with HARNESS_CLOUD_APPROVED."
+
+  @doc "`:ok` when a local entry's URL names this machine or a private network; a cloud entry is never checked."
+  @spec local_transport(map(), String.t(), String.t() | nil) :: :ok | {:error, String.t()}
+  def local_transport(%{cloud?: true}, _key, _url), do: :ok
+
+  def local_transport(entry, key, url) do
+    if private_host?(host_of(url)),
+      do: :ok,
+      else:
+        {:error,
+         "model registry: model #{inspect(key)} is local, but #{entry.base_url_env} names a public host (#{inspect(host_of(url))}). " <>
+           @local_refusal}
+  end
+
+  @doc "`url` when it names this machine or a private network, else `ArgumentError` naming `var` and the host."
+  @spec local_url!(String.t() | nil, String.t()) :: String.t()
+  def local_url!(url, var) do
+    if private_host?(host_of(url)),
+      do: url,
+      else:
+        raise(
+          ArgumentError,
+          "model registry: #{var} names a public host (#{inspect(host_of(url))}). " <>
+            @local_refusal
+        )
   end
 
   # --- private ---------------------------------------------------------------
@@ -160,6 +194,31 @@ defmodule Harness.Model.Select do
   defp base_url(entry, env) do
     blank_to_nil(env[Map.get(entry, :base_url_env)]) || Map.get(entry, :base_url_default)
   end
+
+  defp host_of(url), do: url && URI.parse(url).host
+
+  # `localhost`, a name under `.local`, or an address literal in the loopback, RFC 1918, RFC 6598 or
+  # link-local range (IPv4 or IPv6). Any other name or address is public.
+  defp private_host?(nil), do: false
+
+  defp private_host?(host) when is_binary(host) do
+    host == "localhost" or String.ends_with?(host, ".local") or
+      case :inet.parse_strict_address(String.to_charlist(host)) do
+        {:ok, address} -> private_address?(address)
+        _error -> false
+      end
+  end
+
+  defp private_address?({127, _, _, _}), do: true
+  defp private_address?({10, _, _, _}), do: true
+  defp private_address?({172, b, _, _}) when b in 16..31, do: true
+  defp private_address?({192, 168, _, _}), do: true
+  defp private_address?({169, 254, _, _}), do: true
+  defp private_address?({100, b, _, _}) when b in 64..127, do: true
+  defp private_address?({0, 0, 0, 0, 0, 0, 0, last}) when last in [0, 1], do: true
+  defp private_address?({a, _, _, _, _, _, _, _}) when a in 0xFE80..0xFEBF, do: true
+  defp private_address?({a, _, _, _, _, _, _, _}) when a in 0xFC00..0xFDFF, do: true
+  defp private_address?(_address), do: false
 
   defp provider_order(entry, env) do
     case blank_to_nil(env["HARNESS_PROVIDER_ORDER"]) do
