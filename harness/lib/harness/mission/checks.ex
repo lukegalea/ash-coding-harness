@@ -9,6 +9,7 @@ defmodule Harness.Mission.Checks do
   | `compile` | `mix compile` in the worktree's `harness/` | `warnings`: the diagnostics `Harness.Edit.Diagnostics` keeps (vendor/deps baseline dropped) |
   | `test` | `mix test <argv>` in the worktree's `harness/` | `tests`, `failures` (`Harness.Tools.TestReport`) |
   | `probe` | `mix run <script>`, with a scratch database when `db` is set (the A/B evaluator's recipe) | none |
+  | `sandbox` | a named check on the sandbox runner (schema 2): the bundle proves the commit, the result carries `evidence: sandbox` (`Harness.Mission.Sandbox`) |
   | `command` | `sh -c <command>` in the worktree (or a directory under it), recorded as a `probe`: exit status only | none |
 
   A check that cannot be run (no shell, a timeout) is left out, not recorded
@@ -20,6 +21,7 @@ defmodule Harness.Mission.Checks do
   """
 
   alias Harness.Edit.Diagnostics
+  alias Harness.Mission.Sandbox
   alias Harness.Tools.TestReport
 
   @cap_s 900
@@ -114,6 +116,13 @@ defmodule Harness.Mission.Checks do
         :error -> nil
       end
     end
+  end
+
+  # The sandbox runner as a second backend (`Harness.Mission.Sandbox`): the contract's
+  # named check over the bundle, the result carried with evidence `sandbox`. A refused
+  # or errored sandbox run is left out by the adapter itself (unknown never passes).
+  defp run_one(worktree, %{"kind" => "sandbox", "id" => id, "check" => _name} = spec) do
+    Sandbox.run_check(worktree, Map.put(spec, "id", id))
   end
 
   defp run_one(_worktree, _spec), do: nil
