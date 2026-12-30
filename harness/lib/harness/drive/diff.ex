@@ -21,27 +21,34 @@ defmodule Harness.Drive.Diff do
   """
   @spec read(String.t(), String.t() | nil) :: {:ok, map()} | {:error, :git_unreadable}
   def read(worktree, base) do
-    case Checks.changes(worktree, base) do
-      nil ->
-        {:error, :git_unreadable}
+    # The file list comes from the SAME tree diff as the patch: one source, so
+    # the list cannot change shape when the change is committed (a rename read
+    # as rename before and delete-plus-add after was the landing re-test's
+    # finding 3, and a quoted non-ASCII name the finding 1). Tamper entries —
+    # the changes a run tried to hide from git — are Checks' synthetic rows and
+    # stay in the digest; test-runner caches are excluded by the same rule the
+    # worktree footprint applies.
+    with {:ok, candidate} <- worktree_tree(worktree),
+         {:ok, base_tree} <- tree_of(worktree, base || "HEAD"),
+         {:ok, patch} <- tree_patch(worktree, base_tree, candidate),
+         {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
+      files =
+        entries
+        |> Enum.reject(fn {path, op} -> Checks.cache_byproduct?(op, path) end)
+        |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
+        |> Enum.concat(Checks.tamper_entries(worktree))
+        |> Enum.sort_by(& &1["path"])
 
-      files ->
-        files = Enum.sort_by(files, & &1["path"])
+      digest =
+        :sha256
+        |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
+        |> Base.encode16(case: :lower)
 
-        with {:ok, candidate} <- worktree_tree(worktree),
-             {:ok, base_tree} <- tree_of(worktree, base || "HEAD"),
-             {:ok, patch} <- tree_patch(worktree, base_tree, candidate) do
-          digest =
-            :sha256
-            |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
-            |> Base.encode16(case: :lower)
-
-          {:ok, %{files: files, patch: patch, digest: digest}}
-        else
-          {:error, reason} = error ->
-            IO.warn("the diff could not be read from trees: " <> reason)
-            error
-        end
+      {:ok, %{files: files, patch: patch, digest: digest}}
+    else
+      {:error, reason} = error ->
+        IO.warn("the diff could not be read from trees: " <> reason)
+        error
     end
   end
 
@@ -81,6 +88,7 @@ defmodule Harness.Drive.Diff do
       "-c",
       "core.quotePath=false",
       "diff-tree",
+      "-r",
       "--no-renames",
       "--binary",
       base_tree,
@@ -92,6 +100,43 @@ defmodule Harness.Drive.Diff do
       {:error, reason} -> {:error, "cannot diff the trees: " <> reason}
     end
   end
+
+  # The same diff as the patch, as name-status pairs over NUL-separated raw
+  # paths: the file list the digest and the scope check read, identical before
+  # and after the change is committed.
+  defp tree_entries(worktree, base_tree, candidate_tree) do
+    args = [
+      "-c",
+      "core.quotePath=false",
+      "diff-tree",
+      "-r",
+      "--no-renames",
+      "--name-status",
+      "-z",
+      base_tree,
+      candidate_tree
+    ]
+
+    case git_out(worktree, args) do
+      {:ok, out} -> parse_name_status(String.split(out, "\0", trim: true), [])
+      {:error, reason} -> {:error, "cannot list the tree diff's paths: " <> reason}
+    end
+  end
+
+  defp parse_name_status([], acc), do: {:ok, Enum.reverse(acc)}
+
+  defp parse_name_status([code, path | rest], acc) do
+    op =
+      case String.first(code) do
+        "A" -> "add"
+        "D" -> "delete"
+        _ -> "modify"
+      end
+
+    parse_name_status(rest, [{path, op} | acc])
+  end
+
+  defp parse_name_status(_tokens, _acc), do: {:error, "git's -z name-status output is malformed"}
 
   defp git_env(worktree, env, args) do
     case System.cmd("git", ["-C", worktree | args], env: env, stderr_to_stdout: true) do

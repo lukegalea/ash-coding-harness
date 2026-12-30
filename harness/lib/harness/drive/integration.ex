@@ -477,10 +477,24 @@ defmodule Harness.Drive.Integration do
 
   defp gate(_workspace, nil), do: {:ok, :skipped}
 
+  # The gate runs in a THROWAWAY worktree of the rebased head, never in the
+  # agent's own worktree (landing review, finding 6/4a): an ignored file in the
+  # agent's worktree could satisfy the check without being landed, and a run
+  # that rewrote its own judging script (finding 7/4b) was graded by its own
+  # rewrite. The throwaway tree is exactly the tree the acceptance digest binds
+  # and the branch move carries, so what is judged is what lands.
   defp gate(workspace, task) do
-    case Setup.run(workspace.path, task.test, Harness.Drive.Contract.default_timeout()) do
-      :ok -> {:ok, :ran}
-      {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+    with {:ok, sha} <- Checkout.git(workspace.path, ["rev-parse", "HEAD"]),
+         {:ok, common} <- common_dir(workspace),
+         {:ok, dir} <- worktree_at(String.trim(common), String.trim(sha)) do
+      try do
+        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+          :ok -> {:ok, :ran}
+          {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+        end
+      after
+        drop_worktree(String.trim(common), dir)
+      end
     end
   end
 

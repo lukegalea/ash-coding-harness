@@ -958,6 +958,46 @@ defmodule Harness.DriveTest do
       assert reason =~ "the accepted digest no longer matches"
     end
 
+    # Landing re-test finding 3: the change contains a REAL rename. The digest
+    # must be identical across the accept's commit (the tree diff reads a
+    # rename as delete plus add both sides), or the person's acceptance stops
+    # matching what the landing carries.
+    test "a real rename lands with the acceptance made before the commit", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      git!(wt, ["mv", "lib/keep.txt", "lib/kept.txt"])
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+
+      assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
+      assert %{"path" => "lib/keep.txt", "op" => "delete"} in files
+      assert %{"path" => "lib/kept.txt", "op" => "add"} in files
+
+      git!(wt, ["add", "-A"])
+      git!(wt, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "renamed"])
+
+      assert {:ok, %{digest: committed_digest}} = Drive.diff(run_id)
+      assert committed_digest == digest
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+
+      assert {:ok, %{commit: sha, branch: "main"}} = Drive.land(run_id, task: @task)
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/kept.txt"
+
+      refute String.contains?(
+               git!(repo, ["ls-tree", "-r", "--name-only", "main"]),
+               "lib/keep.txt\n"
+             )
+    end
+
     test "a multi-commit branch protects the owner's ignored file at an added path (review re-test 2)",
          %{repo: repo, key: key, worktrees: worktrees} do
       second = git_repo!()
@@ -1117,6 +1157,56 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: @task)
       assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    # A scope that shares only the directory prefix (`lib/a.ex` vs `lib/**`) is
+    # one scope, though the literal text differs (review, the smaller note).
+    test "a landing whose scope overlaps only by a glob's prefix is refused with the run to follow",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      base = git!(repo, ["rev-parse", "main"])
+      table = lock_table!()
+      :ets.insert(table, {"other-run", base, ["lib/a.ex"], "other-run"})
+
+      assert {:busy, follow: "other-run"} = Drive.land(run_id, task: @task)
+      :ets.delete(table, "other-run")
+    end
+
+    # Landing review, fault 10: the lock's row key is the run id, so a second
+    # land/2 of the SAME run used to overwrite the first claim's row, both
+    # landings ran, and whichever finished first deleted the row the other held.
+    # `insert_new` makes one run's landing exclusive: the loser answers busy
+    # naming the winner, and exactly one receipt exists.
+    test "the same run cannot land twice at once; one landing answers busy naming it",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      # A gate slow enough that the second land/2 starts while the first holds
+      # the claim.
+      task =
+        String.replace(
+          @task,
+          "test: test -f lib/greeting.txt",
+          "test: sh -c 'sleep 2; test -f lib/greeting.txt'"
+        )
+
+      id = accepted_run!(repo, worktrees, key, task)
+      before = git!(repo, ["rev-parse", "main"])
+
+      lander = fn ->
+        try do
+          Drive.land(id, task: task)
+        rescue
+          e -> {:raised, Exception.message(e)}
+        end
+      end
+
+      first = Elixir.Task.async(lander)
+      Process.sleep(300)
+      second = Elixir.Task.async(lander)
+
+      assert {:ok, _} = Elixir.Task.await(first, 60_000)
+      assert {:busy, follow: ^id} = Elixir.Task.await(second, 60_000)
+      assert git!(repo, ["rev-parse", "main"]) != before
+      assert [%{}] = Harness.Drive.Landing.for_run(id)
     end
 
     test "a conflicting rebase aborts, leaves the checkout, and starts one continue run",
