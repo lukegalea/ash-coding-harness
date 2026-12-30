@@ -56,8 +56,7 @@ defmodule Harness.Mission.SandboxTest do
     end
     """)
 
-    commit =
-      commit!(root, "test/proof_test.exs", """
+    commit!(root, "test/proof_test.exs", """
       defmodule ProofTest do
         use ExUnit.Case, async: true
         test "the bundle's content is here", do: assert(File.exists?("lib/keep.txt"))
@@ -73,7 +72,9 @@ defmodule Harness.Mission.SandboxTest do
 
     assert record["evidence"] == "sandbox"
     assert record["kind"] == "sandbox"
-    assert record["exit"] == 0
+
+    assert record["exit"] == 0,
+           "the suite failed in the sandbox clone: #{inspect(record, limit: 30)}"
     assert record["sandbox"]["state"] == "passed"
     assert record["sandbox"]["reported"]["tests"] >= 1
     assert record["sandbox"]["runtime"] == "local"
