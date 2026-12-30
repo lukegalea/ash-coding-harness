@@ -108,11 +108,22 @@ defmodule Harness.Action.Run do
   # path rule and policy gate as if the model had sent the canonical name (`Catalog.normalize/2`).
   defp decide(args, scope) do
     with {:ok, decl} <- contract(Catalog.fetch(args["verb"])),
+         :ok <- strict_admission(decl.name),
          {params, aliased} = Catalog.normalize(decl, args["params"] || %{}),
          {:ok, clean} <- contract(Catalog.validate(decl, params)),
          :ok <- contract(Catalog.authorize(decl, clean, scope)),
          {:ok, command} <- Catalog.compose(decl, clean) do
       {:ok, decl, command, aliased}
+    end
+  end
+
+  # Per-command admission (ONT-230): under the strict profile a verb that evaluates
+  # arbitrary code is refused, however well-formed its parameters.
+  defp strict_admission(verb) do
+    if refusal = Harness.Execution.StrictProfile.verb_refusal(verb) do
+      {:error, {:run_contract, refusal}}
+    else
+      :ok
     end
   end
 
@@ -181,7 +192,16 @@ defmodule Harness.Action.Run do
         _ -> raise ArgumentError, "could not parse the command"
       end
 
-    {code, out} = Kit.sh(cwd, words, timeout, env)
+    # Under the strict profile the child runs `env -i` with exactly the composed
+    # variables — the harness session's environment does not reach it. The vendor's
+    # `sh` merges `env` additions onto the caller's environment, which is exactly
+    # the leak strict closes, so the cleaning happens in the composed words instead.
+    {code, out} =
+      if Harness.Execution.StrictProfile.enabled?() do
+        Kit.sh(cwd, Harness.Execution.StrictProfile.clean_words(bare, env), timeout, [])
+      else
+        Kit.sh(cwd, words, timeout, env)
+      end
 
     lines = String.split(out, "\n")
     lines = if List.last(lines) == "", do: Enum.drop(lines, -1), else: lines

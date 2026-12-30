@@ -492,3 +492,12 @@ config :harness,
 config :harness,
        :action_catalog,
        config_env() != :test and System.get_env("HARNESS_ACTION_CATALOG") not in ~w(0 false)
+
+# The strict tool lane (ONT-230): catalog verbs only, `mix eval` refused, and
+# child processes in a cleaned environment (`env -i`, the session's variables
+# kept out). Off by default; HARNESS_STRICT_PROFILE=1 turns it on — what a
+# bench arm sets as its single variable. Test ignores the variable: the suite
+# is hermetic, and tests that exercise the profile set the config explicitly.
+config :harness,
+       :strict_profile,
+       config_env() != :test and System.get_env("HARNESS_STRICT_PROFILE") in ~w(1 true)
