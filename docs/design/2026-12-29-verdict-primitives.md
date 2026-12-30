@@ -70,11 +70,30 @@ must change; mutate an undeclared path and it must not. Whether to build the cac
   `verify.breaks` mutation gate, allocation contract and caching).
 - [ADR 0057](https://github.com/lukegalea/ash_enterprise/blob/main/docs/adr/0057-actions-declare-their-effects.md):
   every exposed action declares its effects — the record `needs`/`fails` extend.
+
 - [ADR 0080](https://github.com/lukegalea/ash_enterprise/blob/main/docs/adr/0080-what-if-is-a-scenario-on-the-simulation-twin.md):
   four execution contexts, set by machinery, never widened; outside `:live` a declared stub or a typed refusal —
   the seam `provide` plugs into.
 - [ADR 0101](https://github.com/lukegalea/ash_enterprise/blob/main/docs/adr/0101-actions-declare-the-resources-they-need-and-the-failures-they-raise.md):
   the declaration itself — proposed; its acceptance gates the engines above.
+
+## Provided worlds: the spike's answer
+
+The question this note left open: do the harness's mission checks run through `AshAgent.Invocation` (so a
+scoped `provide` reaches them), or directly through `System.cmd` in the worktree (so it does not)?
+Answered by reading `harness/lib/harness/mission/checks.ex` and
+`harness/lib/harness/mission/done_condition.ex`: **the checks run directly** — `Checks.run/2` executes its
+check scripts with `System.cmd("/bin/sh", ["-c", …])` in the worktree, and the done-condition calls
+`Checks.run/2` — no invocation seam anywhere in the path. Outcome **(B)**:
+
+- `Provide.with/2` in `ash_agent` would NOT reach mission checks. A deterministic simulation of a mission's
+  checks at a fixed clock (`Harness.Mission.Simulate.run(mission, as_of: dt)`) is not a small wrapper; it
+  needs the checks to run somewhere the clock is a declared need.
+- The prerequisite for any simulation or cache here is a **`Harness.Mission.Checks` declaration**: each
+  check declares `needs: []` (a shell check touches no provider outside the worktree) and
+  `inputs: [paths]` (the worktree files its verdict reads). Only then is the check's verdict a function of
+  declared inputs — simulatable, and cacheable by `(check_id, inputs_digest)` in principle.
+- Built in this wave: nothing further. The declaration is the next move when the mission arm adopts it.
 
 ## Status
 
