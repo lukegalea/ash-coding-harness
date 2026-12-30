@@ -39,7 +39,13 @@ defmodule Harness.Mission.SandboxTest do
     File.mkdir_p!(Path.dirname(Path.join(root, file)))
     File.write!(Path.join(root, file), text)
     System.cmd("git", ["-C", root, "add", "-A"], stderr_to_stdout: true)
-    System.cmd("git", ["-C", root, "commit", "-qm", "x " <> file], stderr_to_stdout: true)
+    # The identity flags: CI's git has none, and a silent commit failure leaves
+    # HEAD at the base, which the sandbox check then faithfully runs.
+    System.cmd(
+      "git",
+      ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x " <> file],
+      stderr_to_stdout: true
+    )
     {sha, 0} = System.cmd("git", ["-C", root, "rev-parse", "HEAD"], stderr_to_stdout: true)
     String.trim(sha)
   end
