@@ -43,9 +43,20 @@ defmodule Harness.Mission.SandboxTest do
     # HEAD at the base, which the sandbox check then faithfully runs.
     System.cmd(
       "git",
-      ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x " <> file],
+      [
+        "-C",
+        root,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "x " <> file
+      ],
       stderr_to_stdout: true
     )
+
     {sha, 0} = System.cmd("git", ["-C", root, "rev-parse", "HEAD"], stderr_to_stdout: true)
     String.trim(sha)
   end
