@@ -835,8 +835,9 @@ defmodule Harness.Drive do
 
       with {:ok, base} <- commit_base(workspace),
            {:ok, sha} <- commit_all(workspace, message, base),
-           :ok <- same_tree(workspace.path, sha, candidate_tree) do
-        {:ok, Map.merge(decided, %{branch: workspace.branch, commit: sha})}
+           :ok <- same_tree(workspace.path, sha, candidate_tree),
+           {:ok, commit_sha} <- record_accepted_commit(run, workspace.path, sha, candidate_tree) do
+        {:ok, Map.merge(decided, %{branch: workspace.branch, commit: commit_sha})}
       end
     else
       _not_a_task_checkout -> {:ok, decided}
@@ -863,6 +864,37 @@ defmodule Harness.Drive do
       {:error, reason} -> {:error, {:accepted_not_committed, reason}}
     end
   end
+
+  # Stores the accepted commit and its tree id on the run's record (signed or
+  # unsigned): landing refuses unless the worktree's HEAD is exactly this
+  # commit (review of #250, the landing-time tree guard).
+  defp record_accepted_commit(run, path, sha, candidate_tree) do
+    with {:ok, commit_sha} <- head_or(sha, path),
+         {:ok, stored} <-
+           Ash.update(
+             Ash.get!(Harness.Execution.Run, run.id, actor: Identity.owner_actor()),
+             %{accepted_commit: commit_sha, accepted_tree: candidate_tree},
+             action: :record_accepted_commit,
+             actor: Identity.owner_actor()
+           ) do
+      {:ok, stored.accepted_commit}
+    else
+      {:error, %{__exception__: true} = error} ->
+        {:error, {:accepted_not_committed, Exception.message(error)}}
+
+      {:error, reason} ->
+        {:error, {:accepted_not_committed, reason}}
+    end
+  end
+
+  defp head_or(nil, path) do
+    case Checkout.git(path, ["rev-parse", "HEAD"]) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp head_or(sha, _path), do: {:ok, sha}
 
   # The general guard (review of #250, part 2): the tree of the commit the
   # acceptance made must equal the candidate tree the accepted digest was taken

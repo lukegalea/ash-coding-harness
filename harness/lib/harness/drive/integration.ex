@@ -279,6 +279,7 @@ defmodule Harness.Drive.Integration do
   defp land_checkout(workspace, _checkout, run, task, landing_branch) do
     with :ok <- refuse_dirty(workspace),
          {:ok, accepted} <- accepted_commit(workspace),
+         :ok <- accepted_head_matches(run, accepted),
          {:ok, fresh} <- fresh_base(workspace, landing_branch),
          :ok <- judging_test_unchanged(run, task),
          :ok <- rebase(workspace, fresh, run),
@@ -496,6 +497,29 @@ defmodule Harness.Drive.Integration do
     case Checkout.git(workspace.path, ["rev-parse", "HEAD"]) do
       {:ok, sha} -> {:ok, String.trim(sha)}
       {:error, reason} -> {:error, "cannot read the accepted commit: #{reason}"}
+    end
+  end
+
+  # The landing-time tree guard (review of #250): the worktree's HEAD must be
+  # exactly the commit the acceptance made (recorded at decide, signed or
+  # not). A commit added after acceptance — whatever its path, cache or not —
+  # refuses here, before the rebase; a run accepted before the record existed
+  # (or whose acceptance was refused) has nothing recorded and cannot land
+  # until it is accepted again.
+  defp accepted_head_matches(%{accepted_commit: nil}, _head) do
+    {:error,
+     "this run has no accepted commit recorded (accepted before records were kept, " <>
+       "or the acceptance was refused) — it cannot land; accept it again to record it"}
+  end
+
+  defp accepted_head_matches(%{accepted_commit: stored}, head) do
+    if String.trim(stored) == String.trim(head) do
+      :ok
+    else
+      {:error,
+       "the worktree's HEAD (#{String.trim(head)}) is not the accepted commit (" <>
+         "#{String.trim(stored)}) — a commit was added or the history changed after " <>
+         "acceptance; accept the current change before landing"}
     end
   end
 

@@ -1009,6 +1009,71 @@ defmodule Harness.DriveTest do
       assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) == "lib/keep.txt"
     end
 
+    # Landing review, the landing-time tree guard: a commit added AFTER
+    # acceptance never lands, whatever its path — the worktree's HEAD must be
+    # the commit the acceptance recorded.
+    test "a commit added after acceptance does not land, cache path or not", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      id = accepted_run!(repo, wts, key, @task)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib/__pycache__"))
+      File.write!(Path.join(wt, "lib/__pycache__/late.sh"), "late\n")
+      git!(wt, ["add", "-A"])
+      git!(wt, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "late commit"])
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "not the accepted commit"
+      refute String.contains?(git!(repo, ["ls-tree", "-r", "--name-only", "main"]), "late")
+    end
+
+    # Landing review, case 2: main tracks a cache-named file in its last
+    # commit, the run rewinds its branch (reset --soft HEAD~1): the accept
+    # commit's tree differs from the accepted candidate tree, decide refuses
+    # with decided_tree_mismatch, nothing is stored, and land says so.
+    test "a rewound history refuses at accept and stores no accepted commit", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      File.mkdir_p!(Path.join(repo, "lib/__pycache__"))
+      File.write!(Path.join(repo, "lib/__pycache__/fixture.txt"), "fixture\n")
+      git!(repo, ["add", "-A"])
+
+      git!(repo, [
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@x",
+        "commit",
+        "-qm",
+        "tracked fixture"
+      ])
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      git!(wt, ["reset", "--soft", "HEAD~1"])
+
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(id)
+      sig = suite_sign!(id, digest)
+
+      assert {:error, {:decided_tree_mismatch, msg}} =
+               Drive.decide(id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert msg =~ "not the accepted candidate tree"
+
+      assert {:error, reason} = Drive.land(id, task: @task)
+      assert reason =~ "no accepted commit recorded"
+      assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/__pycache__/fixture.txt"
+    end
+
     # Landing review, point D: files the repository already tracks under a cache
     # name are not deleted when the run adds a cache of its own; and an
     # untracked folder holding only caches does not read as uncommitted work (F).
