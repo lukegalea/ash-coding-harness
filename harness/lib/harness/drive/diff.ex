@@ -17,7 +17,23 @@ defmodule Harness.Drive.Diff do
 
       files ->
         files = Enum.sort_by(files, & &1["path"])
-        patch = tracked(worktree, base) <> untracked(worktree)
+
+        # Per-file patches in sorted path order. The digest must not move when the
+        # same change goes from untracked to committed: `git diff` lists tracked
+        # paths in its own order and the untracked set used to be appended after,
+        # so accepting (which commits) reordered keep/greeting into greeting/keep
+        # and the accepted digest no longer matched the diff it had just bound
+        # (landing review, fault A — ordinary work was refused).
+        others = untracked_paths(worktree)
+
+        patch =
+          files
+          |> Enum.map(fn %{"path" => path} ->
+            if path in others,
+              do: untracked_patch(worktree, path),
+              else: tracked_patch(worktree, base, path)
+          end)
+          |> Enum.join()
 
         digest =
           :sha256
@@ -51,18 +67,19 @@ defmodule Harness.Drive.Diff do
   defp glob_source([c | rest], acc), do: glob_source(rest, [Regex.escape(c) | acc])
   defp glob_source([], acc), do: acc |> Enum.reverse() |> Enum.join()
 
-  defp tracked(worktree, base) do
-    git(worktree, ["diff", "--no-ext-diff", "--binary", base || "HEAD", "--"])
-  end
-
-  defp untracked(worktree) do
+  defp untracked_paths(worktree) do
     worktree
     |> git(["ls-files", "--others", "--exclude-standard", "-z"])
     |> String.split(<<0>>, trim: true)
     |> Enum.sort()
-    |> Enum.map_join(fn path ->
-      git(worktree, ["diff", "--no-ext-diff", "--binary", "--no-index", "--", "/dev/null", path])
-    end)
+  end
+
+  defp tracked_patch(worktree, base, path) do
+    git(worktree, ["diff", "--no-ext-diff", "--binary", base || "HEAD", "--", path])
+  end
+
+  defp untracked_patch(worktree, path) do
+    git(worktree, ["diff", "--no-ext-diff", "--binary", "--no-index", "--", "/dev/null", path])
   end
 
   defp git(worktree, args) do

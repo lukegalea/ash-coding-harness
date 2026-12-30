@@ -78,8 +78,6 @@ defmodule Harness.Execution.StrictProfile do
     end
   end
 
-  def verb_refusal(_verb), do: nil
-
   @doc """
   The command words a strict run executes, cleaned: `env -i` with exactly the composed
   variables, then the command's own leading NAME=value words folded in. The harness
