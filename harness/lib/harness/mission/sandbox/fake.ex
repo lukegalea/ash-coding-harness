@@ -59,6 +59,12 @@ defmodule Harness.Mission.Sandbox.Fake do
       "cd #{AshAgentTools.Kit.shq(dir)} 2>/dev/null && timeout -k 10 #{deadline} sh -c " <>
         AshAgentTools.Kit.shq(command) <> " 2>&1"
 
+    # Diagnostic: the clone's shape travels with a failure, so a host-specific
+    # miss (a checkout that did not take, a cwd that did not change) is visible
+    # in the record instead of guessed at.
+    {preflight, _} =
+      System.cmd("/bin/sh", ["-c", "pwd && ls mix.exs 2>&1"], cd: dir, stderr_to_stdout: true)
+
     case System.cmd("/bin/sh", ["-c", full], env: Harness.Mission.Checks.child_env()) do
       {_out, 124} ->
         {:ok,
@@ -84,7 +90,7 @@ defmodule Harness.Mission.Sandbox.Fake do
                else: %{}
              ),
            "log" => %{
-             "head" => first(out, 4000),
+             "head" => "preflight: " <> preflight <> "\n" <> first(out, 4000),
              "tail" => last(out, 4000),
              "bytes" => byte_size(out)
            },
