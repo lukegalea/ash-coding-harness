@@ -63,6 +63,7 @@ defmodule Harness.Drive.Integration do
          {:ok, workspace, checkout} <- checkout_of(run),
          {:ok, task} <- task(opts[:task]),
          {:ok, landing_branch} <- landing_branch(workspace, checkout, opts[:base_branch]),
+         :ok <- refuse_symbolic_branch(workspace, landing_branch),
          :ok <- default_branch_landing(landing_branch) do
       scope = task.scope
 
@@ -203,7 +204,39 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  defp landing_branch(_workspace, _checkout, name) when is_binary(name), do: {:ok, name}
+  defp landing_branch(workspace, _checkout, name) when is_binary(name) do
+    cond do
+      String.trim(name) != name or name == "" ->
+        {:error,
+         "the landing branch name #{inspect(name)} is not a branch name (whitespace or empty)"}
+
+      true ->
+        case Checkout.git(workspace.path, ["check-ref-format", "--branch", name]) do
+          {:ok, _} ->
+            {:ok, name}
+
+          {:error, _} ->
+            {:error, "the landing branch name #{inspect(name)} is not a valid branch"}
+        end
+    end
+  end
+
+  # A symbolic branch (refs/heads/alias -> refs/heads/main) would let a landing
+  # name a branch that resolves to another one: every name comparison (the
+  # default-branch switch, the signed-acceptance requirement, the scope checks)
+  # would compare "alias", and the ref write would move main. Refused outright;
+  # the ref write also uses --no-deref so it can never follow a symbolic ref.
+  defp refuse_symbolic_branch(workspace, landing_branch) do
+    case Checkout.git(workspace.path, ["symbolic-ref", "-q", "refs/heads/" <> landing_branch]) do
+      {:ok, target} ->
+        {:error,
+         "the landing branch #{landing_branch} is a symbolic ref to #{String.trim(target)} — " <>
+           "land to a real branch"}
+
+      {:error, _} ->
+        :ok
+    end
+  end
 
   # The owner's flag: landing to the default branch is off by default and he turns
   # it on (HARNESS_LANDING_TO_MAIN=1, app env :harness, :landing_to_main). A landing
@@ -535,6 +568,7 @@ defmodule Harness.Drive.Integration do
          :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
          {:ok, fingerprint} <- require_signed_acceptance(run, workspace, landing_branch, sha),
          :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
+         {:ok, judged_files} <- judged_files_changed(workspace, task, fresh, String.trim(sha)),
          :ok <- advance_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
          # The receipt is written as soon as the branch moved: a landing whose
          # checkout sync fails afterwards still has its record (landing review,
@@ -550,7 +584,7 @@ defmodule Harness.Drive.Integration do
              base_gate,
              test_digest,
              fingerprint,
-             judged_files_changed(run, task, fresh, String.trim(sha))
+             judged_files
            ) do
       # The change is in the landing branch; the task's checkout is done. release counts the
       # branch's commits against the landing head (none: they are the same commit) and deletes
@@ -880,6 +914,7 @@ defmodule Harness.Drive.Integration do
   defp move_branch(common, landing_branch, sha, fresh) do
     case Checkout.git(common, [
            "update-ref",
+           "--no-deref",
            "refs/heads/" <> landing_branch,
            sha,
            fresh
@@ -947,38 +982,44 @@ defmodule Harness.Drive.Integration do
   # names as paths: the run editing its own judge is IN the reviewed diff, and
   # the receipt names it (landing review, case E / K2 — the person saw it; the
   # receipt makes it impossible to miss).
-  defp judged_files_changed(run, task, base, head) do
-    named = task |> judging_named_paths() |> MapSet.new()
+  # {:ok, "a, b"} | {:ok, nil} | {:error, reason}. A git error REFUSES the
+  # landing: "could not read the changed files" must never read as "the run
+  # changed nothing the judge names" (review of #248, point C).
+  defp judged_files_changed(workspace, task, base, head) do
+    named = task |> Map.get(:test) |> judging_named_paths() |> MapSet.new()
 
     if MapSet.size(named) == 0 do
-      nil
+      {:ok, nil}
     else
-      changed =
-        case Checkout.git(workspace_of(run), [
-               "diff",
-               "--name-only",
-               "--no-renames",
-               "-z",
-               base <> ".." <> head
-             ]) do
-          {:ok, out} -> out |> String.split("\0", trim: true) |> MapSet.new()
-          _ -> MapSet.new()
-        end
+      case Checkout.git(workspace.path, [
+             "diff",
+             "--name-only",
+             "--no-renames",
+             "-z",
+             base <> ".." <> head
+           ]) do
+        {:ok, out} ->
+          changed = out |> String.split("\0", trim: true) |> MapSet.new()
 
-      changed
-      |> MapSet.intersection(named)
-      |> MapSet.to_list()
-      |> Enum.sort()
-      |> case do
-        [] -> nil
-        files -> Enum.join(files, ", ")
+          files =
+            changed
+            |> MapSet.intersection(named)
+            |> MapSet.to_list()
+            |> Enum.sort()
+
+          {:ok, if(files == [], do: nil, else: Enum.join(files, ", "))}
+
+        {:error, reason} ->
+          {:error,
+           "cannot read the changed files for the receipt (judging files named by the test): " <>
+             reason}
       end
     end
   end
 
   defp judging_named_paths(task) when is_binary(task) do
     Regex.scan(
-      ~r{[A-Za-z0-9._][A-Za-z0-9._/-]*\.(ex|exs|sh|py|js|ts|json|yaml|yml|toml|lock)},
+      ~r{[A-Za-z0-9._][A-Za-z0-9._/-]*\.(ex|exs|sh|py|js|ts|json|yaml|yml|toml|lock)},
       task
     )
     |> Enum.map(fn [p | _] -> p end)
@@ -986,8 +1027,4 @@ defmodule Harness.Drive.Integration do
   end
 
   defp judging_named_paths(_task), do: []
-
-  defp workspace_of(run) do
-    run.subject_id
-  end
 end

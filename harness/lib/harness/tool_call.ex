@@ -582,7 +582,7 @@ defmodule Harness.ToolCall do
     action(:list_files, kind: :read, idempotent?: true, open_world?: true)
     action(:run_tests, kind: :read, read_only?: false, open_world?: true)
     action(:ash_edit, kind: :edit, destructive?: false, open_world?: true, edits: @journal_writes)
-    action(:memory_search, kind: :read, idempotent?: true, open_world?: true)
+    action(:memory_search, kind: :read, idempotent?: true, open_world?: true, needs: [:http])
     action(:kit_read, kind: :read, idempotent?: true, open_world?: true)
     action(:kit_grep, kind: :search, idempotent?: true, open_world?: true)
     action(:kit_glob, kind: :search, idempotent?: true, open_world?: true)

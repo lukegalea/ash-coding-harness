@@ -968,8 +968,196 @@ defmodule Harness.DriveTest do
       run_id
     end
 
-    # Landing to a NON-default branch needs no signature (review of #248, point
-    # 1: the missing else turned every such landing into a crash).
+    # Review of #248, point A: a symbolic branch (refs/heads/alias -> main) let
+    # a landing to "alias" move main with no signature and with the switch off.
+    # Refused outright, in all three states, and the ref write is --no-deref.
+    test "a symbolic landing branch is refused unsigned, signed and with the switch off", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      git!(repo, ["symbolic-ref", "refs/heads/alias", "refs/heads/main"])
+      before = git!(repo, ["rev-parse", "main"])
+
+      # Signed: an acceptance for main, a landing to the alias — refused.
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      signed_key = key <> "-signed"
+
+      assert {:ok, %{run_id: signed}} =
+               Drive.submit(@task, repo: repo, agent: key, key: signed_key)
+
+      swt = Path.join(wts, signed_key)
+      File.mkdir_p!(Path.join(swt, "lib"))
+      File.write!(Path.join(swt, "lib/greeting.txt"), "hello\n")
+      assert {:ok, :queued} = Stepper.step(Run, signed, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, signed, actor: @owner)
+      assert {:ok, %{digest: sdigest}} = Drive.diff(signed)
+      ssig = suite_sign!(signed, sdigest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(signed, :accept, digest: sdigest, signature: ssig, actor: @owner)
+
+      assert {:error, reason} = Drive.land(signed, task: @task, base_branch: "alias")
+      assert reason =~ "symbolic"
+      assert git!(repo, ["rev-parse", "main"]) == before
+
+      # Unsigned, on the default branch by name only — refused too.
+      unsigned = accepted_run_unsigned!(repo, wts, key, @task)
+
+      assert {:error, reason} = Drive.land(unsigned, task: @task, base_branch: "alias")
+      assert reason =~ "symbolic"
+      assert git!(repo, ["rev-parse", "main"]) == before
+
+      # With the default-branch switch off, still refused.
+      Application.put_env(:harness, :landing_to_main, false)
+
+      try do
+        assert {:error, reason} = Drive.land(unsigned, task: @task, base_branch: "alias")
+        assert reason =~ "symbolic"
+        assert git!(repo, ["rev-parse", "main"]) == before
+      after
+        Application.put_env(:harness, :landing_to_main, true)
+      end
+    end
+
+    # Review of #248, point A: a branch name with whitespace is an error, not a crash.
+    test "a landing branch name with whitespace is refused, not raised", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      id = accepted_run!(repo, wts, key, @task)
+      before = git!(repo, ["rev-parse", "main"])
+
+      assert {:error, reason} = Drive.land(id, task: @task, base_branch: "main ")
+      assert reason =~ "not a branch name"
+      assert git!(repo, ["rev-parse", "main"]) == before
+    end
+
+    # Review of #248, point C: the receipt names the changed files the judging
+    # command names — judge rewritten by the run, receipt says so.
+    test "the receipt names a judging file the run changed", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      File.mkdir_p!(Path.join(repo, "test"))
+      File.write!(Path.join(repo, "test/check.sh"), "#!/bin/sh\nexit 1\n")
+      git!(repo, ["add", "-A"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "judge"])
+
+      task =
+        String.replace(@task, "test: test -f lib/greeting.txt", "test: sh test/check.sh")
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      # The run rewrites its own judge to pass.
+      File.write!(Path.join(wt, "test/check.sh"), "#!/bin/sh\nexit 0\n")
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(id)
+      sig = suite_sign!(id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: task)
+      [receipt | _] = Harness.Drive.Landing.for_run(id)
+      assert receipt.judged_files_changed == "test/check.sh"
+    end
+
+    # Review of #248, point B: the owner-facing task prints exactly the bytes to
+    # sign (stdout; the note on stderr), and takes the signature back by option.
+    test "the acceptance task prints the exact signed text and accepts its signature", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: id}} = Drive.submit(@task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+      File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
+      assert {:ok, :queued} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(id)
+
+      {stdout, stderr} =
+        capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", id]) end)
+
+      # stdout is exactly the signed bytes: it ends with the last text line's
+      # newline and carries no comment.
+      assert String.starts_with?(stdout, "Ash coding harness acceptance\n")
+      refute String.contains?(stdout, "# digest")
+      assert stderr =~ "# digest: #{digest}"
+
+      text_file =
+        Path.join(
+          System.tmp_dir!(),
+          "accept-text-" <> Base.encode16(:crypto.strong_rand_bytes(6))
+        )
+
+      File.write!(text_file, stdout)
+      dir = System.get_env("HARNESS_SIGNING_DIR")
+
+      {_, 0} =
+        System.cmd(
+          "ssh-keygen",
+          [
+            "-Y",
+            "sign",
+            "-n",
+            "harness-landing",
+            "-f",
+            Path.join(dir, "owner_ed25519"),
+            text_file
+          ],
+          stderr_to_stdout: true
+        )
+
+      sig_file = text_file <> ".sig"
+
+      ExUnit.CaptureIO.capture_io(fn ->
+        Mix.Tasks.Harness.Acceptance.run([
+          "accept",
+          id,
+          "--digest",
+          digest,
+          "--signature-file",
+          sig_file
+        ])
+      end)
+
+      assert %{key_fingerprint: fp} = Harness.Drive.Acceptance.for_run(id)
+      assert is_binary(fp) and String.starts_with?(fp, "SHA256:")
+
+      assert {:ok, %{branch: "main"}} = Drive.land(id, task: @task)
+    end
+
+    # Captures stdout and stderr of `fun` separately: the outer capture takes
+    # stderr, the inner one stdout, which is sent back to the test process.
+    defp capture_both(fun) do
+      parent = self()
+
+      stderr =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          stdout = ExUnit.CaptureIO.capture_io(fun)
+          send(parent, {:captured_stdout, stdout})
+        end)
+
+      stdout =
+        receive do
+          {:captured_stdout, out} -> out
+        after
+          0 -> ""
+        end
+
+      {stdout, stderr}
+    end
+
     test "a landing to another branch lands without a signature", %{
       repo: repo,
       key: key,

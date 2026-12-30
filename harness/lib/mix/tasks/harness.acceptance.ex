@@ -16,15 +16,15 @@ defmodule Mix.Tasks.Harness.Acceptance do
       ssh-keygen -Y sign -n harness-landing -f ~/.signing/acceptance \
         acceptance-RUN_ID.txt
 
-  Take the signature (the paste, or the .sig file's contents):
+  Standard output is exactly the bytes to sign (no trailing comment); the
+  digest/branch/base note goes to standard error.
+
+  Take the signature:
 
       mix harness.acceptance accept RUN_ID --digest DIGEST --signature-file FILE \
         [--branch main]
 
-  `accept` verifies the signature over the same canonical text and records it
-  with the acceptance; an unsigned accept of a non-default-branch landing stays
-  available through `Drive.decide/3` directly. The configured signing
-  fingerprint is printable at any time:
+  The configured signing fingerprint is printable at any time:
 
       mix harness.acceptance fingerprint
   """
@@ -36,18 +36,43 @@ defmodule Mix.Tasks.Harness.Acceptance do
     Mix.Task.run("app.start", [])
 
     case args do
-      ["text", run_id | rest] -> text(run_id, rest)
-      ["accept", run_id | rest] -> accept(run_id, rest)
-      ["fingerprint"] -> fingerprint()
-      _ -> Mix.raise("usage: mix harness.acceptance text|accept RUN_ID [...] | fingerprint")
+      ["text", run_id | rest] ->
+        text(run_id, parse(rest, branch: :string, base: :string))
+
+      ["accept", run_id | rest] ->
+        accept(
+          run_id,
+          parse(rest, digest: :string, signature_file: :string, branch: :string)
+        )
+
+      ["fingerprint"] ->
+        fingerprint()
+
+      _ ->
+        Mix.raise("usage: mix harness.acceptance text|accept RUN_ID [...] | fingerprint")
+    end
+  end
+
+  # Strict options only: an unknown switch is refused, never silently ignored.
+  defp parse(rest, switches) do
+    {opts, positional, invalid} = OptionParser.parse(rest, strict: switches)
+
+    cond do
+      invalid != [] ->
+        Mix.raise("unknown or malformed options: " <> inspect(invalid))
+
+      positional != [] ->
+        Mix.raise("unexpected arguments: " <> inspect(positional))
+
+      true ->
+        opts
     end
   end
 
   defp text(run_id, opts) do
     with {:ok, run} <- Harness.Drive.fetch(run_id),
-         {:ok, workspace} <- workspace_of(run),
-         {:ok, run} <- re_fetch(run) do
-      branch = branch_of(opts)
+         {:ok, workspace} <- workspace_of(run) do
+      branch = Keyword.get(opts, :branch, "main")
       base = Keyword.get(opts, :base) || workspace.base
       {:ok, %{digest: digest}} = Harness.Drive.diff(run.id)
 
@@ -60,21 +85,23 @@ defmodule Mix.Tasks.Harness.Acceptance do
           base
         )
 
-      IO.puts(text)
-      IO.puts("# digest: #{digest}  branch: #{branch}  base: #{base}")
+      # Exactly the signed bytes on stdout; the note goes to stderr.
+      IO.write(text)
+      IO.puts(:stderr, "# digest: #{digest}  branch: #{branch}  base: #{base}")
     else
       {:error, reason} -> Mix.raise(inspect(reason))
     end
   end
 
   defp accept(run_id, opts) do
-    with {:ok, file} <- fetch_opt(opts, "--signature-file"),
-         {:ok, signature} <- read_file(file),
-         digest <- Keyword.get(opts, :digest) || Mix.raise("--digest is required") do
+    with {:ok, digest} <- fetch_opt(opts, :digest, "--digest"),
+         {:ok, file} <- fetch_opt(opts, :signature_file, "--signature-file"),
+         {:ok, signature} <- read_file(file) do
       case Harness.Drive.decide(run_id, :accept,
              digest: digest,
              signature: signature,
-             target_branch: branch_of(opts)
+             target_branch: Keyword.get(opts, :branch, "main"),
+             actor: Harness.Execution.Identity.owner_actor()
            ) do
         {:ok, decided} ->
           Mix.shell().info("accepted: #{inspect(decided)}")
@@ -83,7 +110,7 @@ defmodule Mix.Tasks.Harness.Acceptance do
           Mix.raise("accept refused: " <> inspect(reason))
       end
     else
-      {:error, reason} -> Mix.raise(inspect(reason))
+      {:error, reason} -> Mix.raise(reason)
     end
   end
 
@@ -94,19 +121,12 @@ defmodule Mix.Tasks.Harness.Acceptance do
     end
   end
 
-  defp branch_of(opts), do: Keyword.get(opts, :branch, "main")
-
-  defp fetch_opt(opts, flag) do
-    case Keyword.get(opts, option_key(flag)) do
+  defp fetch_opt(opts, key, flag) do
+    case Keyword.get(opts, key) do
       nil -> {:error, flag <> " is required"}
       value -> {:ok, value}
     end
   end
-
-  defp option_key("--signature-file"), do: :signature_file
-  defp option_key("--digest"), do: :digest
-  defp option_key("--branch"), do: :branch
-  defp option_key("--base"), do: :base
 
   defp read_file(path) do
     case File.read(String.trim(path)) do
@@ -116,13 +136,13 @@ defmodule Mix.Tasks.Harness.Acceptance do
   end
 
   defp workspace_of(run) do
-    case Ash.get(Harness.Mission.Workspace, run.subject_id,
+    case Ash.get(
+           Harness.Mission.Workspace,
+           run.subject_id,
            actor: Harness.Execution.Identity.owner_actor()
          ) do
       {:ok, workspace} -> {:ok, workspace}
       {:error, reason} -> {:error, reason}
     end
   end
-
-  defp re_fetch(run), do: Harness.Drive.fetch(run.id)
 end

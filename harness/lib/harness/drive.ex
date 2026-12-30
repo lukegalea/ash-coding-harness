@@ -46,7 +46,7 @@ defmodule Harness.Drive do
     Task
   }
 
-  alias Harness.Execution.{Identity, Run, RunReadings}
+  alias Harness.Execution.{AgentVersion, Identity, Run, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
 
@@ -90,6 +90,7 @@ defmodule Harness.Drive do
          :ok <- check_model(task),
          {:ok, opts} <- check_base(task, opts),
          :ok <- check_data_given(task, opts),
+         {:ok, opts} <- check_variables(task, opts),
          {:ok, workspace, checkout} <- workspace(opts, key, actor) do
       item = Task.to_item(task, key)
 
@@ -102,7 +103,8 @@ defmodule Harness.Drive do
 
       with :ok <- prepare(task, workspace, opts),
            {:ok, mission} <- Missions.define_and_approve_item(item, mission_opts),
-           {:ok, run} <- start(mission, task, workspace, key, actor) do
+           {:ok, run} <-
+             start(mission, task, workspace, key, actor, Keyword.get(opts, :variables, %{})) do
         {:ok,
          %{
            run_id: run.id,
@@ -121,6 +123,66 @@ defmodule Harness.Drive do
   defp parse(%{goal: _} = task), do: {:ok, task}
 
   defp parse(text) when is_binary(text), do: Task.parse(text)
+
+  # A run whose agent's instructions name `{{variables}}` starts only with a
+  # value for each (the vendor's own rule, checked here first so a missing name
+  # is refused BEFORE the worktree and the mission are made). The caller gives
+  # them in `variables:` (a string-keyed map); `goal` defaults to the task's
+  # own goal, and nothing else is derived — a reviewer told only a title
+  # reviews nothing. The set of names is the published version's instructions.
+  defp check_variables(task, opts) do
+    variables = Keyword.get(opts, :variables, %{})
+
+    cond do
+      not is_map(variables) or Enum.any?(Map.keys(variables), &(not is_binary(&1))) ->
+        {:error, ["variables must be a map with string keys (got #{inspect(variables)})"]}
+
+      true ->
+        key = Keyword.get(opts, :agent, "coder")
+
+        case latest_instructions(key, Keyword.get(opts, :envelope, [])) do
+          nil ->
+            # No published version exists: the vendor refuses the start with
+            # its own message about the agent; nothing to check here.
+            {:ok, Keyword.put(opts, :variables, variables)}
+
+          instructions ->
+            names = AshAgent.AgentVersion.Definition.variables(instructions)
+
+            values =
+              if "goal" in names do
+                Map.put_new(variables, "goal", task.goal)
+              else
+                variables
+              end
+
+            case AshAgent.AgentVersion.Definition.missing_variables(instructions, values) do
+              [] ->
+                {:ok, Keyword.put(opts, :variables, values)}
+
+              missing ->
+                {:error,
+                 [
+                   "the agent #{key} needs variables with no value: " <>
+                     Enum.join(missing, ", ") <>
+                     " — give them as variables: %{" <>
+                     Enum.map_join(missing, ", ", &"#{inspect(&1)} => ...") <>
+                     "} (goal defaults to the task's goal, nothing else is derived)"
+                 ]}
+            end
+        end
+    end
+  end
+
+  defp latest_instructions(key, _envelope) do
+    AgentVersion
+    |> Ash.Query.for_read(:latest_published, %{key: key})
+    |> Ash.read_one(authorize?: false)
+    |> case do
+      {:ok, %{instructions: instructions}} -> instructions
+      _ -> nil
+    end
+  end
 
   defp check_model(%{model: nil}), do: :ok
 
@@ -419,13 +481,14 @@ defmodule Harness.Drive do
     Ash.update(workspace, %{}, action: :tear_down, actor: Identity.owner_actor())
   end
 
-  defp start(mission, task, workspace, key, actor) do
+  defp start(mission, task, workspace, key, actor, variables) do
     Ash.create(
       Run,
       %{
         agent: mission.agent_key,
         run_key: "drive-" <> key,
         input: task.goal,
+        variables: variables,
         subject_type: "Harness.Mission.Workspace",
         subject_id: workspace.id,
         mission_id: mission.id
