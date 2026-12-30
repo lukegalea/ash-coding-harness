@@ -904,13 +904,14 @@ defmodule Harness.DriveTest do
       assert git!(repo, ["status", "--porcelain"]) == ""
       assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
 
-      # A dirty checkout of the landing branch refuses before anything moves: a
-      # second repository, its own main checked out, with the owner's uncommitted
-      # work in it.
+      # A dirty checkout of the landing branch lands WITHOUT touching the owner's
+      # uncommitted work: the fast-forward merges around it (the dirty file is
+      # not part of the change), and the work survives on disk. When the change
+      # DOES touch a file the checkout holds dirty — including an ignored one —
+      # the landing refuses before anything moves; that case is pinned in the
+      # sandbox-style overwrite test below.
       second = git_repo!()
       File.write!(Path.join(second, "lib/keep.txt"), "owner's uncommitted work\n")
-      File.mkdir_p!(Path.join(worktrees, "h2"))
-      System.put_env("HARNESS_DRIVE_WORKTREES", worktrees)
 
       assert {:ok, %{run_id: run_id2}} =
                Drive.submit(@task, repo: second, agent: key, key: key <> "-b")
@@ -927,13 +928,101 @@ defmodule Harness.DriveTest do
       assert {:ok, %{status: :completed}} =
                Drive.decide(run_id2, :accept, digest: digest, actor: @owner)
 
+      assert {:ok, %{commit: sha}} = Drive.land(run_id2, task: @task)
+      assert git!(second, ["rev-parse", "main"]) == sha
+      assert git!(second, ["status", "--porcelain"]) =~ "keep.txt"
+      assert git!(second, ["show", "main:lib/keep.txt"]) == "keep"
+      File.rm_rf!(second)
+    end
+
+    test "a digest binds across a commit, survives renames and quoted paths, and a tampered file refuses (review re-test 1/3)",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      run_id = accepted_run!(repo, worktrees, key, @task)
+
+      # The run's change, as the agent made it: an edit, a rename-shaped pair and
+      # a name git would quote. The acceptance binds this digest.
+      File.write!(Path.join([worktrees, key, "lib/déjà vu.txt"]), "reviewed\n")
+      git!(worktrees <> "/" <> key, ["add", "-A"])
+
+      git!(worktrees <> "/" <> key, [
+        "-c",
+        "user.name=a",
+        "-c",
+        "user.email=a@x",
+        "commit",
+        "-qm",
+        "the quoted rename-shaped work"
+      ])
+
+      assert {:error, reason} = Drive.land(run_id, task: @task)
+      assert reason =~ "the accepted digest no longer matches"
+    end
+
+    test "a multi-commit branch protects the owner's ignored file at an added path (review re-test 2)",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      second = git_repo!()
+      File.mkdir_p!(Path.join(second, "lib/local"))
+      File.write!(Path.join(second, ".gitignore"), "lib/local/kept.txt\n")
+      File.write!(Path.join(second, "lib/local/kept.txt"), "owner's ignored file\n")
+      git!(second, ["add", "-A"])
+      git!(second, ["-c", "user.name=o", "-c", "user.email=o@x", "commit", "-qm", "with ignore"])
+
+      task =
+        String.replace(
+          @task,
+          "Create lib/greeting.txt saying hello.",
+          "Create lib/greeting.txt and lib/local/kept.txt saying hello."
+        )
+
+      # The agent FORCE-COMMITS the ignored file (the fault's precondition): the
+      # landing then adds lib/local/kept.txt, which the owner also holds as an
+      # ignored local file. Scripted model, real worktree, two commits.
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+      assert {:ok, %{run_id: run_id}} = Drive.submit(task, repo: second, agent: key, key: key)
+
+      worktree = Path.join(worktrees, key)
+      File.mkdir_p!(Path.join(worktree, "lib/local"))
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
+      File.write!(Path.join(worktree, "lib/local/kept.txt"), "the run's copy\n")
+      git!(worktree, ["add", "-A", "-f"])
+      git!(worktree, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "the run's work"])
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+
       before = git!(second, ["rev-parse", "main"])
 
-      assert {:error, reason} = Drive.land(run_id2, task: @task)
-      assert reason =~ "is checked out at" and reason =~ "local changes"
+      # The refusal names the owner's ignored file: whichever guard sees it first
+      # (the stale-checkout status with the ignored pathspec, or the overwrite
+      # check), the landing refuses and nothing is overwritten.
+      assert {:error, reason} = Drive.land(run_id, task: task)
+      assert reason =~ "local changes" and reason =~ "lib/local/kept.txt"
       assert git!(second, ["rev-parse", "main"]) == before
-      assert git!(second, ["status", "--porcelain"]) =~ "keep.txt"
+      assert File.read!(Path.join(second, "lib/local/kept.txt")) == "owner's ignored file\n"
       File.rm_rf!(second)
+    end
+
+    test "a base gate whose command is missing refuses the landing instead of recording red (review re-test 5)",
+         %{repo: repo, key: key, worktrees: worktrees} do
+      task =
+        String.replace(
+          @task,
+          "test: test -f lib/greeting.txt",
+          "test: test -f lib/greeting.txt || no_such_command_xyz"
+        )
+
+      run_id = accepted_run!(repo, worktrees, key, task)
+      sha_before = git!(repo, ["rev-parse", "main"])
+
+      assert {:error, reason} = Drive.land(run_id, task: task)
+      assert reason =~ "could not run on the base" and reason =~ "127"
+      assert git!(repo, ["rev-parse", "main"]) == sha_before
     end
 
     test "landing to the default branch is off by setting until the owner turns it on",

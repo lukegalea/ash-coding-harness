@@ -231,6 +231,25 @@ defmodule Harness.Drive.Integration do
   # the process that runs it, so rows are removed in `after` and nothing needs a sweeper.
   defp lock(_workspace, checkout, scope, run_id, fun) do
     start_table()
+
+    # The named table dies with its owner; a landing that walks into the corpse
+    # rebuilds the table and answers, instead of raising after another landing
+    # already moved (landing re-test, fault 5).
+    try do
+      claim(checkout, scope, run_id, fun)
+    rescue
+      ArgumentError ->
+        start_table()
+
+        try do
+          claim(checkout, scope, run_id, fun)
+        after
+          :ets.delete(@table, run_id)
+        end
+    end
+  end
+
+  defp claim(checkout, scope, run_id, fun) do
     :ets.insert(@table, {run_id, checkout.base, scope, run_id})
 
     try do
@@ -337,10 +356,20 @@ defmodule Harness.Drive.Integration do
   # behind; the worktree is removed before land/2 moves anything.
   defp gate_on_base(workspace, fresh, task) do
     with {:ok, common} <- common_dir(workspace),
-         {:ok, base_dir} <- worktree_at(common, fresh),
-         result = base_gate_result(base_dir, task, workspace.path),
-         :ok <- drop_worktree(common, base_dir) do
-      {:ok, result}
+         {:ok, base_dir} <- worktree_at(common, fresh) do
+      # The worktree is removed whatever the gate did: a crash or a refusal
+      # still leaves nothing behind (landing re-test, fault E).
+      try do
+        case base_gate_result(base_dir, task, workspace.path) do
+          {:error, reason} ->
+            {:error, "cannot run the judging test on the base: " <> reason}
+
+          other ->
+            {:ok, other}
+        end
+      after
+        drop_worktree(common, base_dir)
+      end
     else
       {:error, reason} -> {:error, "cannot run the judging test on the base: " <> reason}
     end
@@ -353,10 +382,19 @@ defmodule Harness.Drive.Integration do
     copy_build(dir, workspace_path)
 
     # The gate failing at the base is the red the design wants: it fails without
-    # the change. Passing at the base is green — it proves nothing.
+    # the change. Passing at the base is green — it proves nothing. A command
+    # that could not RUN (exit 127: missing) is not a red; the landing refuses
+    # rather than record a red nobody can trust (landing re-test, fault 5).
     case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
-      :ok -> :green
-      {:error, _reason} -> :red
+      :ok ->
+        :green
+
+      {:error, reason} ->
+        if String.contains?(reason, "exited 127") do
+          {:error, "the judging test could not run on the base (exit 127): " <> reason}
+        else
+          :red
+        end
     end
   end
 
@@ -381,10 +419,15 @@ defmodule Harness.Drive.Integration do
     end
   end
 
+  # Under the drive worktrees root (`Checkout.root/0` — the same directory the
+  # task worktrees live under), NOT beside the common dir: beside `.git` is
+  # inside the owner's checkout, where the gate worktree showed as untracked
+  # work and a concurrent landing refused (landing re-test, fault E — an env
+  # fallback made it host-dependent; the root is the one canonical source).
   defp worktree_at(common, commit) do
     dir =
       Path.join(
-        Path.dirname(common),
+        Checkout.root(),
         "land-gate-" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
       )
 
@@ -525,12 +568,15 @@ defmodule Harness.Drive.Integration do
              "--path-format=absolute",
              "--git-common-dir"
            ]),
-         :ok <- refuse_stale_checkout(String.trim(common), landing_branch),
          # The files the landing adds must not exist in a checked-out landing
          # branch's tree — before anything moves: after the move the stale
          # checkout lists them as deletions and the check would refuse every
          # landing (landing review, fault D; found in this fix's own suite).
-         added = added_paths(String.trim(common), String.trim(sha)),
+         # The whole branch history is read, not just the last commit, and a
+         # git failure is a refusal, never an empty list that reads as nothing
+         # to protect (landing re-test, faults 2 and D).
+         {:ok, added} <- added_paths(workspace, fresh, String.trim(sha)),
+         :ok <- refuse_stale_checkout(String.trim(common), landing_branch, added),
          :ok <- refuse_overwrites(String.trim(common), landing_branch, added),
          :ok <- advance_branch(String.trim(common), landing_branch, String.trim(sha), fresh),
          # The receipt is written as soon as the branch moved: a landing whose
@@ -573,9 +619,13 @@ defmodule Harness.Drive.Integration do
   # changes refuses (the landing would sit behind it the moment they are committed);
   # a clean one is updated to the landed commit right after the move, which is what a
   # fast-forward pull would have done.
-  defp refuse_stale_checkout(common, landing_branch) do
+  # --ignored=matching with the landing's added paths as the pathspec: an ignored
+  # file at a path the landing adds is invisible to plain status and the
+  # fast-forward would overwrite it silently (landing re-test, fault D).
+  defp refuse_stale_checkout(common, landing_branch, added) do
     with {:ok, dir} <- checkout_of_branch(common, landing_branch),
-         {:ok, listed} <- Checkout.git(dir, ["status", "--porcelain"]) do
+         {:ok, listed} <-
+           Checkout.git(dir, ["status", "--porcelain", "--ignored=matching"] ++ added) do
       if String.trim(listed) == "" do
         :ok
       else
@@ -588,8 +638,7 @@ defmodule Harness.Drive.Integration do
            dir <>
            " with local changes (" <>
            files <>
-           ") — commit, stash or move them first, " <>
-           "or name another branch with :base_branch"}
+           ") — commit, stash or move them first, or name another branch with :base_branch"}
       end
     else
       :none -> :ok
@@ -626,6 +675,8 @@ defmodule Harness.Drive.Integration do
   defp refuse_overwrites(common, landing_branch, added) do
     with {:ok, dir} <- checkout_of_branch(common, landing_branch) do
       lost = Enum.filter(added, &File.exists?(Path.join(dir, &1)))
+      IO.inspect(added, label: "DBG_ADDED")
+      IO.inspect(lost, label: "DBG_LOST")
 
       if lost == [] do
         :ok
@@ -643,17 +694,25 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  defp added_paths(common, sha) do
-    case Checkout.git(common, [
-           "diff-tree",
-           "--no-commit-id",
-           "--name-only",
-           "-r",
-           "--diff-filter=A",
-           sha
-         ]) do
-      {:ok, out} -> String.split(out, "\n", trim: true)
-      {:error, _} -> []
+  # Every path the landing ADDS across the branch's whole history — the last
+  # commit alone missed the run's earlier commits (landing re-test, fault 2) —
+  # with --no-renames so a rename target counts as added, and -z so a quoted
+  # path never garbles. A git failure here is a refusal, never an empty list
+  # that reads as nothing to protect.
+  defp added_paths(workspace, fresh, sha) do
+    with {:ok, listed} <-
+           Checkout.git(workspace.path, [
+             "diff",
+             "--name-only",
+             "-z",
+             "--no-renames",
+             "--diff-filter=A",
+             fresh,
+             sha
+           ]) do
+      {:ok, String.split(listed, <<0>>, trim: true)}
+    else
+      {:error, reason} -> {:error, "cannot read the landing's added paths: " <> reason}
     end
   end
 
