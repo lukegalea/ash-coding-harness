@@ -35,7 +35,15 @@ for v in ash_agent ash_agent_tools ash_judgments ash_acceptance; do
   # A vendor the main checkout does not have yet (pinned first on a branch).
   [ -d /workspace/vendor/$v/.git ] || git clone -q "$url" /workspace/vendor/$v
   cur=$(git -C /workspace/vendor/$v rev-parse HEAD)
-  [ "${#pin}" -lt 40 ] && pin=$(git -C /workspace/vendor/$v fetch -q origin "$pin" 2>/dev/null; git -C /workspace/vendor/$v rev-parse "$pin^{commit}" 2>/dev/null || printf '%s' "$pin")
+  # A short pin resolves only if the object is already local: remotes refuse
+  # fetch-by-short-SHA, so fall back to a full fetch of the default branch,
+  # then verify. An unresolved pin stays short and fails the worktree add
+  # cleanly below (no half-resolved junk echoing into the pin).
+  if [ "${#pin}" -lt 40 ]; then
+    git -C /workspace/vendor/$v fetch -q origin "$pin" 2>/dev/null ||
+      git -C /workspace/vendor/$v fetch -q origin 2>/dev/null || true
+    resolved=$(git -C /workspace/vendor/$v rev-parse --verify "${pin}^{commit}" 2>/dev/null) && pin="$resolved"
+  fi
   if [ -z "$pin" ] || [ "$pin" = "$cur" ]; then
     ln -s /workspace/vendor/$v "$WT/vendor/$v"
   else
