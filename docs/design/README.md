@@ -38,3 +38,4 @@ Designs with no built mechanism yet.
 | Design | Question | Status |
 |---|---|---|
 | [2026-12-23-work-repo-governance](2026-12-23-work-repo-governance.md) | agents spend their time on git, environment setup, ticket tool surfaces and who may decide; three packages (`ash_repo`, `ash_work`, `ash_governance`) declare them | proposed; a throwaway spike decides whether the sync core fits |
+| [2026-12-29-verdict-primitives](2026-12-29-verdict-primitives.md) | what a check declares about the world it touches decides whether its verdict can be reused, replayed and mutated | proposed; ADR 0101 decides the declaration, the first engine is the counterexample record |
