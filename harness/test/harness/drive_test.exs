@@ -523,8 +523,40 @@ defmodule Harness.DriveTest do
       assert is_binary(commit)
       assert git!(repo, ["rev-list", "--count", workspace.base <> ".." <> branch]) == "1"
 
-      # Accepting twice commits nothing more.
-      assert {:ok, %{commit: nil}} = Drive.decide(run_id, :accept, digest: digest)
+      # An acceptance is recorded once: the second call is refused, same digest
+      # included. A caller that may ask twice reads the record instead.
+      assert {:error, {:acceptance_not_recorded, reason}} =
+               Drive.decide(run_id, :accept, digest: digest)
+
+      assert reason =~ "recorded once"
+    end
+
+    test "an automation actor cannot record an acceptance", %{repo: repo, key: key} do
+      Application.delete_env(:harness, Harness.Mission.DoneCondition)
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+      assert {:ok, %{run_id: run_id, workspace_id: wid}} =
+               Drive.submit(@task, repo: repo, agent: key)
+
+      workspace = Ash.get!(Workspace, wid, actor: @owner)
+      File.write!(Path.join(workspace.path, "lib/greeting.txt"), "hello\n")
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+
+      # What a bench driver or an agent session holds is refused: a person
+      # records an acceptance, and an automation identity is not one.
+      assert {:error, {:acceptance_not_recorded, reason}} =
+               Drive.decide(run_id, :accept,
+                 digest: digest,
+                 actor: Harness.Execution.Identity.automation_actor("bench-driver")
+               )
+
+      assert reason =~ "refused"
+
+      run = Ash.get!(Harness.Execution.Run, run_id, actor: @owner)
+      assert is_nil(run.accepted_at)
     end
 
     test "release deletes the branch of a task nobody accepted, and only a finished task is released",
@@ -704,11 +736,10 @@ defmodule Harness.DriveTest do
       assert git!(repo, ["rev-parse", "main"]) != git!(worktree, ["rev-parse", "HEAD"])
       assert Harness.Drive.Landing.for_run(run_id) == []
 
-      # The person's accept on a completed run answers but records nothing yet
-      # (the filed ash_agent ask): the verdict keeps the bare met, and the run
-      # still cannot land. When ash_agent records the acceptance, this flips:
-      # the record carries the diff digest, land requires it, and this landing
-      # succeeds.
+      # The acceptance records through the owner identity (ash_agent#120): once,
+      # bound to the diff digest, on a run whose verdict stays a bare met. The
+      # recorded acceptance is what landing required, and this landing succeeds —
+      # the E2E of the record landing requires.
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
 
       assert {:ok, %{status: :completed, decision: :accept}} =
@@ -717,10 +748,11 @@ defmodule Harness.DriveTest do
       run = Ash.get!(Harness.Execution.Run, run_id, actor: @owner)
       assert %{verdict: %{"verdict" => "met"}} = run
       refute match?(%{verdict: %{"decision" => _}}, run)
+      assert is_binary(run.accepted_digest) and run.accepted_digest == digest
+      assert is_struct(run.accepted_at, DateTime)
 
-      assert {:error, error} = Drive.land(run_id, task: @task)
-      assert error =~ "was not accepted" and error =~ run_id
-      assert Harness.Drive.Landing.for_run(run_id) == []
+      assert {:ok, %{run_id: ^run_id, branch: "main"}} = Drive.land(run_id, task: @task)
+      assert [%{}] = Harness.Drive.Landing.for_run(run_id)
     end
 
     test "a completed, accepted run lands: the base branch moves, the checkout is released",
@@ -752,11 +784,13 @@ defmodule Harness.DriveTest do
          %{repo: repo, key: key, worktrees: worktrees} do
       run_id = accepted_run!(repo, worktrees, key, @task)
       worktree = Path.join(worktrees, key)
+
+      # A tracked file changed after the acceptance: the diff drifted, and the
+      # digest the acceptance bound no longer matches what land would carry.
       File.write!(Path.join(worktree, "lib/greeting.txt"), "changed after acceptance\n")
 
       assert {:error, reason} = Drive.land(run_id, task: @task)
-      assert reason =~ "uncommitted or untracked work"
-      assert reason =~ "lib/greeting.txt"
+      assert reason =~ "the accepted digest no longer matches"
       assert File.exists?(Path.join(worktree, "lib/greeting.txt"))
       refute String.contains?(git!(repo, ["ls-tree", "--name-only", "main"]), "greeting.txt")
     end

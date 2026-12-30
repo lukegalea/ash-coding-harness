@@ -671,7 +671,7 @@ defmodule Harness.Drive do
   def decide(run_id, :accept, opts) do
     with {:ok, run} <- fetch(run_id),
          :ok <- bound_to_diff(run, opts[:digest]),
-         {:ok, decided} <- accept(run, opts[:note]) do
+         {:ok, decided} <- accept(run, opts[:note], opts) do
       commit_accepted(run, decided)
     end
   end
@@ -690,12 +690,40 @@ defmodule Harness.Drive do
     end
   end
 
-  # A run the done-condition found met is already completed: accepting it is the person's act over the
-  # diff, not a state change of the run. A run waiting for review is completed by the acceptance.
-  defp accept(%{status: :completed} = run, _note),
-    do: {:ok, %{run_id: run.id, status: :completed, decision: :accept}}
+  # A run waiting for review is completed by the acceptance; a run the done-condition
+  # found met is already completed. Both end with the acceptance recorded through the
+  # vendor's `accept` action: once, bound to the digest the caller read, by an actor
+  # of the person type (`AshAgent.Mission.Person` refuses anything else). The record
+  # is what landing requires (ONT-225), so decide(:accept) leaves nothing for a later
+  # step to forget.
+  defp accept(%{status: :completed} = run, _note, opts), do: record_acceptance(run, opts)
 
-  defp accept(run, note), do: apply_decision(run, :accept, note)
+  defp accept(%{status: :waiting} = run, note, opts) do
+    with {:ok, _} <- apply_decision(run, :accept, note),
+         # The acceptance filter reads the record's own status: re-fetch the row the
+         # decision just completed, or the vendor refuses "this one is waiting".
+         {:ok, completed} <- fetch(run.id) do
+      record_acceptance(completed, opts)
+    end
+  end
+
+  # Any other status: the vendor's decide action refuses it with its own teaching error.
+  defp accept(run, note, _opts), do: apply_decision(run, :accept, note)
+
+  defp record_acceptance(run, opts) do
+    actor = opts[:actor] || Identity.owner_actor()
+
+    case Ash.update(run, %{digest: opts[:digest]},
+           action: :accept,
+           actor: actor
+         ) do
+      {:ok, _run} ->
+        {:ok, %{run_id: run.id, status: run.status, decision: :accept, accepted: true}}
+
+      {:error, error} ->
+        {:error, {:acceptance_not_recorded, format(error)}}
+    end
+  end
 
   # A task's own checkout keeps what was accepted as a commit on its branch.
   defp commit_accepted(run, decided) do
