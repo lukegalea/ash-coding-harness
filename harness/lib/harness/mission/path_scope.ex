@@ -36,7 +36,8 @@ defmodule Harness.Mission.PathScope do
   def for_run(run_id) do
     with {:ok, run} <- Ash.get(Run, run_id, authorize?: false),
          {:ok, mission} <- mission(run.mission_id) do
-      {:ok, mission && List.wrap((mission.write_scope || %{})["paths"])}
+      scope = mission && List.wrap((mission.write_scope || %{})["paths"])
+      {:ok, scope && scope ++ judged_denials(mission)}
     else
       {:error, _error} ->
         {:error,
@@ -48,18 +49,90 @@ defmodule Harness.Mission.PathScope do
   defp mission(nil), do: {:ok, nil}
   defp mission(id), do: Ash.get(Mission, id, authorize?: false)
 
+  # The judging test the run may not change (ONT-226): the test files the mission's
+  # AC-check probe names — `mix test test/foo_test.exs` — that already exist in the
+  # run's workspace. A file the probe names that does not exist yet is a deliverable,
+  # not a guard, so creating it stays legal. The probe is the same bound command the
+  # landing's tamper recheck compares, so the guard and the gate read one source of
+  # truth, and the denial is part of what the mission's approval digest covers.
+  defp judged_denials(nil), do: []
+
+  defp judged_denials(mission) do
+    with {:ok, workspace} <- workspace_of(mission),
+         path when is_binary(path) <- workspace.path,
+         files when files != [] <- judged_files(mission, path) do
+      Enum.map(files, &("!" <> &1))
+    else
+      _ -> []
+    end
+  end
+
+  defp judged_files(mission, workspace_path) do
+    mission.criteria
+    |> Enum.flat_map(fn criterion -> Map.get(criterion, "observe") || [] end)
+    |> Enum.find_value(fn
+      %{"type" => "probe", "check" => "task-test", "command" => command} -> command
+      _ -> nil
+    end)
+    |> case do
+      command when is_binary(command) ->
+        case String.split(command) do
+          ["mix", "test" | rest] ->
+            rest
+            |> Enum.reject(&String.starts_with?(&1, "-"))
+            |> Enum.filter(&File.regular?(Path.join(workspace_path, &1)))
+
+          _ ->
+            []
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  defp workspace_of(mission) do
+    if mission.subject_type == "Harness.Mission.Workspace" do
+      Ash.get(Harness.Mission.Workspace, mission.subject_id, authorize?: false)
+    else
+      :error
+    end
+  end
+
   @doc """
-  `:ok` when `scope` covers every one of `paths` (relative to the workspace root), else an
-  error for the model that names those it does not.
+  `:ok` when `scope` covers every one of `paths` (relative to the workspace root) and none
+  of them is denied, else an error for the model that names those it does not.
+
+  A denial is a scope entry beginning with `!`: the glob that follows may not change even
+  when an allow glob covers it. Denials guard what a run is judged by — its judging test —
+  so the run cannot edit the file that decides whether it is done (ONT-226).
   """
   @spec check(t(), [String.t()]) :: :ok | {:error, {:out_of_scope, String.t()}}
   def check(nil, _paths), do: :ok
 
   def check(scope, paths) do
-    case Enum.reject(paths, &covers?(scope, &1)) do
-      [] -> :ok
-      outside -> {:error, {:out_of_scope, refusal(scope, outside)}}
+    denials = Enum.filter(scope, &String.starts_with?(&1, "!"))
+
+    denied =
+      for path <- paths,
+          glob <- denials,
+          Regex.match?(
+            Observe.glob(String.replace_prefix(glob, "!", "")),
+            path |> Path.expand("/") |> Path.relative_to("/")
+          ),
+          uniq: true,
+          do: path
+
+    case {Enum.reject(paths, &covers?(scope, &1)), denied} do
+      {[], []} -> :ok
+      {[], judged} -> {:error, {:out_of_scope, judging_refusal(judged)}}
+      {outside, _} -> {:error, {:out_of_scope, refusal(scope, outside)}}
     end
+  end
+
+  defp judging_refusal(judged) do
+    "these files are what this run is judged by, and a run may not change them: " <>
+      Enum.join(judged, ", ")
   end
 
   # The commands the raw shell allows that change files, each with the flags that make it
