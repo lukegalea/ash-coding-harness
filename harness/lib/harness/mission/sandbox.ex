@@ -174,8 +174,14 @@ defmodule Harness.Mission.Sandbox do
     with {:ok, _} <- git_env(worktree, env, ["read-tree", "HEAD"]),
          {:ok, _} <- git_env(worktree, env, ["add", "-A"]),
          {:ok, tree} <- git_env_out(worktree, env, ["write-tree"]),
+         # The identity flags: a runner host's git may have none, and commit-tree
+         # would refuse without them.
          {:ok, sha} <-
            git_env_out(worktree, env, [
+             "-c",
+             "user.name=harness-sandbox",
+             "-c",
+             "user.email=harness-sandbox@invalid",
              "commit-tree",
              tree,
              "-p",
