@@ -209,18 +209,19 @@ defmodule Harness.Mission.ExUnitCheck do
       full =
         "cd #{quote_shell(overlay)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
-      env =
-        ChildEnv.for_child(
-          allowed: allowed_env(spec),
-          extra: [
-            {"ASH_ACCEPTANCE_CHECKS_OUT", envelope},
-            {"ASH_ACCEPTANCE_SUITE", suite}
-          ]
-        )
-
       before = File.exists?(envelope)
 
-      case System.cmd("/bin/sh", ["-c", full], env: env, stderr_to_stdout: true) do
+      case System.cmd("/bin/sh", ["-c", full],
+             env:
+               ChildEnv.for_child(
+                 allowed: allowed_env(spec),
+                 extra: [
+                   {"ASH_ACCEPTANCE_CHECKS_OUT", envelope},
+                   {"ASH_ACCEPTANCE_SUITE", suite}
+                 ]
+               ),
+             stderr_to_stdout: true
+           ) do
         {out, exit} ->
           results =
             if not before and File.exists?(envelope) do

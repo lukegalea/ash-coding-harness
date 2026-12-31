@@ -5,7 +5,8 @@ defmodule Harness.Execution.ChildEnv do
   @moduledoc """
   One environment for every child process that runs repository or agent code:
   the done-condition's checks (and the landing gate that re-runs them), a task's
-  setup and its test command, journeys, workspace commands, and the agent's own
+  setup and its test command, journeys, workspace commands, the workspace
+  daemon pool's serve process and the port-contract client, and the agent's own
   tools (`run`, `shell`, `test`, `diagnostics`, edits).
 
   ## The environment
