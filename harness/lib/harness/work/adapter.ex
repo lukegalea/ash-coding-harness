@@ -65,8 +65,10 @@ defmodule Harness.Work.Adapter do
   """
   @spec signed?(raw_body :: binary(), headers :: map(), header :: String.t(), secret :: binary()) ::
           :ok | {:error, :bad_signature}
-  def signed?(raw_body, headers, header, secret) do
-    case Map.get(headers, header) do
+  def signed?(raw_body, headers, header, secret)
+      when is_binary(raw_body) and is_map(headers) and is_binary(header) and is_binary(secret) and
+             byte_size(secret) > 0 do
+    case Map.get(headers, String.downcase(header)) || Map.get(headers, header) do
       sig when is_binary(sig) and sig != "" ->
         expected =
           :crypto.mac(:hmac, :sha256, secret, raw_body)
@@ -78,6 +80,8 @@ defmodule Harness.Work.Adapter do
         {:error, :bad_signature}
     end
   end
+
+  def signed?(_raw_body, _headers, _header, _secret), do: {:error, :bad_signature}
 
   @doc """
   One timestamp out of the forms the systems send: ISO 8601 with an offset,
