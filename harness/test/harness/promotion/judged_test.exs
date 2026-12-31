@@ -104,6 +104,7 @@ defmodule Harness.Promotion.JudgedTest do
   end
 
   test "a slow write does not hold up the verdict without limit", %{slot: _slot} do
+    Process.flag(:trap_exit, true)
     parent = self()
 
     put_judged(
@@ -122,6 +123,7 @@ defmodule Harness.Promotion.JudgedTest do
     assert elapsed < 500
     assert_receive :write_started, 100
     assert rows() == []
+    refute_receive {:EXIT, _pid, _reason}, 50
   end
 
   test "the row holds no secret and no raw evidence text", %{slot: _slot} do
@@ -166,10 +168,124 @@ defmodule Harness.Promotion.JudgedTest do
     refute_received :evaluate
   end
 
+  test "five verdicts give five sequentially numbered rows after the counter table is deleted", %{
+    slot: _slot
+  } do
+    if :ets.whereis(AshPromotion.Counters) != :undefined,
+      do: :ets.delete(AshPromotion.Counters)
+
+    for _ <- 1..5 do
+      assert :ok = Judged.record(@criterion, @run, [], @entry)
+    end
+
+    assert Enum.map(rows(), & &1.seq) == [1, 2, 3, 4, 5]
+  end
+
+  test "two concurrent callers both record a row without a sequence collision", %{slot: _slot} do
+    tasks =
+      for _ <- 1..2 do
+        Task.async(fn -> Judged.record(@criterion, @run, [], @entry) end)
+      end
+
+    assert Enum.all?(Task.await_many(tasks, 5_000), &(&1 == :ok))
+    assert Enum.map(rows(), & &1.seq) == [1, 2]
+  end
+
+  test "a struct in an entry is flattened and still recorded", %{slot: _slot} do
+    entry = Map.put(@entry, "at", ~U[2026-12-31 00:00:00Z])
+    assert :ok = Judged.record(@criterion, @run, [], entry)
+
+    assert [row] = rows()
+    assert row.result["value"]["at"]["__struct__"] == "DateTime"
+  end
+
+  test "the evidence row id is kept beside the evidence digest", %{slot: _slot} do
+    run_id = Ecto.UUID.generate()
+
+    assert :ok =
+             Harness.Mission.Evidence.record(
+               %{id: run_id, mission_id: nil},
+               [%{"id" => "c", "exit" => 0}],
+               nil
+             )
+
+    evidence = Harness.Mission.Evidence.latest(run_id)
+
+    on_exit(fn ->
+      Ecto.Adapters.SQL.query!(Repo, "DELETE FROM evidence WHERE run_id = $1", [
+        Ecto.UUID.dump!(run_id)
+      ])
+    end)
+
+    assert :ok =
+             Judged.record(
+               @criterion,
+               %{id: run_id},
+               [evidence: {:ok, %{"text" => "seen"}}],
+               @entry
+             )
+
+    assert [row] = rows()
+    assert row.request["evidence"]["present"] == true
+    assert row.request["evidence"]["id"] == evidence.id
+    assert is_binary(row.request["evidence"]["digest"])
+  end
+
+  test "the judge digest that answered is recorded and follows the configured judge", %{
+    slot: _slot
+  } do
+    old = Application.get_env(:harness, Harness.Mission.Judge)
+
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:harness, Harness.Mission.Judge, old),
+        else: Application.delete_env(:harness, Harness.Mission.Judge)
+    end)
+
+    put_judge_config("pin-1")
+    put_judged(judge_fun: fn _c, _r, _o -> @entry end)
+    assert :ok = Judged.record(@criterion, @run, [], @entry)
+    assert [first] = rows()
+    assert is_binary(first.result["judge_digest"])
+    assert {:ok, first.result["judge_digest"]} == Harness.Promotion.JudgeDecoder.digest()
+
+    put_judge_config("pin-2")
+    assert :ok = Judged.record(@criterion, @run, [], @entry)
+    rows = rows()
+    assert length(rows) == 2
+    assert Enum.at(rows, 0).result["judge_digest"] != Enum.at(rows, 1).result["judge_digest"]
+  end
+
+  test "the trim worker trims the journal through its real Oban worker", %{slot: _slot} do
+    clean()
+    slot = slot_with_resident!(2)
+
+    for _ <- 1..5, do: assert(:ok = Judged.record(@criterion, @run, [], @entry))
+    assert length(rows()) == 5
+
+    assert %Oban.Job{} = AshOban.run_trigger(slot, :sweep_trim)
+    assert %{success: 1} = Oban.drain_queue(Oban, queue: :ash_promotion_sweeps)
+    assert Enum.map(rows(), & &1.seq) == [4, 5]
+  end
+
   # -- helpers -----------------------------------------------------------------
 
   defp put_judged(opts) do
     Application.put_env(:harness, Judged, opts)
+  end
+
+  defp put_judge_config(pin) do
+    component = {Harness.Promotion.Test.JudgeComponent, model: "synthetic", digest: pin}
+
+    Application.put_env(:harness, Harness.Mission.Judge,
+      judge: [
+        embedder: component,
+        reranker: {Harness.Promotion.Test.JudgeComponent, []},
+        decider: component,
+        verdicter: component,
+        ledger: {Harness.Promotion.Test.JudgeComponent, []}
+      ]
+    )
   end
 
   defp clean do
@@ -189,7 +305,7 @@ defmodule Harness.Promotion.JudgedTest do
     SeamRow |> Ash.read!(authorize?: false) |> Enum.sort_by(& &1.seq)
   end
 
-  defp slot_with_resident! do
+  defp slot_with_resident!(max_rows \\ 100) do
     slot =
       Ash.create!(
         Slot,
@@ -202,7 +318,7 @@ defmodule Harness.Promotion.JudgedTest do
             "question" => nil
           },
           residual_route: %{"kind" => "question", "target" => "Harness.Mission.Judge"},
-          journal: %{"record" => true, "sample" => 1.0, "max_rows" => 100}
+          journal: %{"record" => true, "sample" => 1.0, "max_rows" => max_rows}
         },
         action: :open,
         authorize?: false

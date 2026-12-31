@@ -120,10 +120,13 @@ config :harness, :oban,
     {Oban.Pruner, max_age: {7, :days}}
   ],
   queues: [
-    # The slot's reading/purge/trim sweeps; the ShadowRun replay trigger's
-    # `ash_promotion_shadow` queue is deliberately not configured in this
-    # recording-only step (no path builds or replays a shadow run).
+    # The slot's trim sweep is the only promotion sweep scheduled in this
+    # recording-only step; reading and purge are left unscheduled by
+    # Harness.Oban.Config. The ShadowRun replay trigger's queue is registered
+    # so the missing-queue check stays on, but its cron is false and no
+    # recording-only path enqueues on it.
     ash_promotion_sweeps: 2,
+    ash_promotion_shadow: 2,
     default: 4,
     step: 16,
     recover: 4,

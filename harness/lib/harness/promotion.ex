@@ -27,6 +27,31 @@ defmodule Harness.Promotion do
 
   # Declared before the resources that reference it: a nested module compiles
   # in source order, and the slot's DSL names this validation.
+  defmodule Validations.TrimWorker do
+    @moduledoc """
+    Allows the fragment's trim sweep worker (and only that worker) through the
+    read and sweep_trim policies. The job context carries the Oban job as a
+    struct, so this check reads its fields directly rather than through Access.
+    """
+    use Ash.Policy.SimpleCheck
+
+    @impl true
+    def describe(_opts), do: "the promotion trim sweep worker"
+
+    @impl true
+    def match?(_actor, context, _opts) do
+      ctx = Map.get(context.subject, :context) || %{}
+
+      case ctx do
+        %{ash_oban: %{job: %Oban.Job{worker: worker}}} ->
+          worker == "AshPromotion.Slot.AshOban.Worker.SweepTrim"
+
+        _ ->
+          false
+      end
+    end
+  end
+
   defmodule Validations.SeedOnly do
     @moduledoc """
     `Slot.admit_seed_resident` is valid only on an empty slot: no current
@@ -96,6 +121,15 @@ defmodule Harness.Promotion do
       policy action_type(:read) do
         description("owners read promotion slots; writes are seed-only")
         authorize_if(actor_attribute_equals(:roles, ["owner"]))
+
+        authorize_if({Validations.TrimWorker, []})
+      end
+
+      # The fragment's trim sweep worker runs with no actor; trimming the seam
+      # journal never changes a resident, and the other sweeps stay unscheduled.
+      policy action(:sweep_trim) do
+        description("the trim sweep worker runs with no actor; it never changes a resident")
+        authorize_if({Validations.TrimWorker, []})
       end
     end
 

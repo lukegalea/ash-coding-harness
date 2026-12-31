@@ -112,6 +112,23 @@ defmodule Harness.Promotion.SlotRoundTripTest do
     assert result.candidate_id == candidate.id
   end
 
+  test "the boot seed opens its own slot when another slot exists", _ do
+    for sql <- [
+          "DELETE FROM promotion_seam_rows",
+          "UPDATE promotion_slots SET current_candidate_id = NULL, shadow_candidate_id = NULL, retired_candidate_id = NULL, shadow_run_id = NULL",
+          "DELETE FROM promotion_shadow_runs",
+          "DELETE FROM promotion_candidates",
+          "DELETE FROM promotion_slots",
+          "DELETE FROM promotion_check_records"
+        ],
+        do: Ecto.Adapters.SQL.query!(Repo, sql, [])
+
+    other = open_slot!("other-slot-#{System.unique_integer([:positive])}")
+    assert :ok = Seed.ensure()
+    assert [slot] = slots("mission.judge.admission")
+    refute slot.id == other.id
+  end
+
   test "the boot seed opens the slot once and is idempotent", _ do
     assert :ok = Seed.ensure()
     assert seed_slot().current_candidate_id == nil

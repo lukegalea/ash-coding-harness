@@ -39,6 +39,8 @@ defmodule Harness.Application do
       Harness.ToolCall.LandingLock,
       # Runs the post-limit ExUnit evidence pass after a claim parks a run.
       {Task.Supervisor, name: Harness.Mission.PostLimit.TaskSupervisor},
+      # Runs the bounded promotion judge seam recording off the caller's link.
+      {Task.Supervisor, name: Harness.Promotion.Judged.TaskSupervisor},
       # The bus run events are published on (`Harness.Events`).
       {Phoenix.PubSub, name: Harness.PubSub},
       # The telemetry spine: the batching span writer
@@ -57,11 +59,11 @@ defmodule Harness.Application do
       {Finch, name: Harness.Finch},
       # One domain holds all the harness resources (Harness.Domain); the
       # queues are configured directly above.
-      # `require?: false` because `ShadowRun`'s replay trigger lives on the
-      # fragment while its queue is deliberately not configured in this
-      # recording-only step; the Slot sweep queue is configured in config.exs.
-      {Oban,
-       AshOban.config([Harness.Domain], Application.get_env(:harness, :oban), require?: false)},
+      # AshOban's require?: true contract holds: every trigger has its queue
+      # registered, while the production lint test proves the ShadowRun replay
+      # queue is unused and Harness.Oban.Config drops the reading and purge
+      # sweep crons.
+      {Oban, Harness.Oban.Config.build([Harness.Domain], Application.get_env(:harness, :oban))},
       # Fails parked runs past their deadline (the vendor enforces the
       # deadline only at claim; a `waiting` run is never claimed).
       Harness.Execution.DeadlineReaper,

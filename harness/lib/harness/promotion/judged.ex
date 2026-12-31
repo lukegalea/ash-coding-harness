@@ -25,10 +25,12 @@ defmodule Harness.Promotion.Judged do
   require Logger
   require Ash.Query
 
-  alias Harness.Promotion.{SeamRow, Slot}
+  alias Harness.Promotion.{JudgeDecoder, SeamRow, Slot}
 
   @slot_key "mission.judge.admission"
   @default_timeout_ms 500
+  @task_supervisor Harness.Promotion.Judged.TaskSupervisor
+  @record_attempts 8
 
   @doc """
   Calls the judge once for `criterion` over `run` and returns its verdict
@@ -40,6 +42,7 @@ defmodule Harness.Promotion.Judged do
     entry = judge_fun().(criterion, run, opts)
 
     if enabled?() do
+      opts = Keyword.put_new(opts, :judge_digest, judge_digest())
       record_bounded(criterion, run, opts, entry)
     end
 
@@ -52,7 +55,7 @@ defmodule Harness.Promotion.Judged do
 
   defp record_bounded(criterion, run, opts, entry) do
     task =
-      Task.async(fn ->
+      Task.Supervisor.async_nolink(@task_supervisor, fn ->
         try do
           recorder().(criterion, run, opts, entry)
         rescue
@@ -75,20 +78,59 @@ defmodule Harness.Promotion.Judged do
       attrs = %{
         slot_id: slot.id,
         epoch: slot.epoch,
-        seq: AshPromotion.Counters.next_seq(slot.id, slot.epoch),
         request_id: Ash.UUID.generate(),
         request: request(criterion, run, opts),
-        result: result(entry),
+        result: result(entry, Keyword.get(opts, :judge_digest) || judge_digest()),
         candidate_id: candidate_id
       }
 
-      case Ash.create(SeamRow, attrs, action: :record, authorize?: false) do
-        {:ok, _row} -> :ok
-        {:error, reason} -> Logger.warning("promotion judge row refused: #{inspect(reason)}")
-      end
+      create_with_seq(slot, attrs, @record_attempts)
     end
 
     :ok
+  end
+
+  # The durable identity `[:slot_id, :epoch, :seq]` is the truth. The package's
+  # ETS counter lives in whichever process asks first (and dies with a reboot),
+  # so the next sequence is read from the stored rows and a lost race retries.
+  defp create_with_seq(slot, attrs, attempts) do
+    attrs = Map.put(attrs, :seq, next_seq(slot))
+
+    case Ash.create(SeamRow, attrs, action: :record, authorize?: false) do
+      {:ok, _row} ->
+        :ok
+
+      {:error, reason} ->
+        if attempts > 1 and conflict?(reason) do
+          Process.sleep(1)
+          create_with_seq(slot, attrs, attempts - 1)
+        else
+          Logger.warning("promotion judge row refused: #{inspect(reason)}")
+          :ok
+        end
+    end
+  end
+
+  defp next_seq(slot) do
+    slot
+    |> then(fn %{id: slot_id, epoch: epoch} ->
+      SeamRow
+      |> Ash.Query.filter(slot_id == ^slot_id and epoch == ^epoch)
+      |> Ash.Query.sort(seq: :desc)
+      |> Ash.Query.limit(1)
+    end)
+    |> Ash.read_one(authorize?: false)
+    |> case do
+      {:ok, %{seq: seq}} when is_integer(seq) -> seq + 1
+      _ -> 1
+    end
+  end
+
+  defp conflict?(error) do
+    Exception.message(error) =~ "has already been taken" or
+      inspect(error) =~ "unique_position"
+  rescue
+    _ -> false
   end
 
   defp slot do
@@ -103,7 +145,7 @@ defmodule Harness.Promotion.Judged do
       "kind" => criterion_kind(criterion),
       "run_id" => run_id(run),
       "criterion" => criterion_view(criterion),
-      "evidence" => evidence_view(opts[:evidence])
+      "evidence" => evidence_view(run, opts[:evidence])
     }
   end
 
@@ -118,11 +160,40 @@ defmodule Harness.Promotion.Judged do
 
   defp criterion_view(_), do: nil
 
-  defp evidence_view({:ok, record}), do: %{"present" => true, "digest" => digest(record)}
-  defp evidence_view({:error, _reason}), do: %{"present" => false, "error" => "unavailable"}
-  defp evidence_view(_), do: %{"present" => false}
+  defp evidence_view(run, {:ok, record}) do
+    %{"present" => true, "digest" => digest(record)}
+    |> put_evidence_id(evidence_id(run))
+  end
 
-  defp result(entry) do
+  defp evidence_view(_run, {:error, _reason}),
+    do: %{"present" => false, "error" => "unavailable"}
+
+  defp evidence_view(_run, _), do: %{"present" => false}
+
+  defp put_evidence_id(view, nil), do: view
+  defp put_evidence_id(view, id), do: Map.put(view, "id", id)
+
+  # The row the done-condition recorded and the judge was reading, when the
+  # run id is a stored run and has a deciding evidence row.
+  defp evidence_id(run) do
+    with id when is_binary(id) <- run_id(run),
+         {:ok, _uuid} <- Ecto.UUID.cast(id) do
+      try do
+        case Harness.Mission.Evidence.latest(id) do
+          %{id: row_id} when is_binary(row_id) -> row_id
+          _ -> nil
+        end
+      rescue
+        _ -> nil
+      catch
+        _kind, _reason -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp result(entry, judge_digest) do
     entry = sanitize(entry)
 
     status =
@@ -131,7 +202,19 @@ defmodule Harness.Promotion.Judged do
         _ -> "answered"
       end
 
-    %{"status" => status, "value" => entry, "residual" => nil}
+    %{
+      "status" => status,
+      "value" => entry,
+      "residual" => nil,
+      "judge_digest" => judge_digest
+    }
+  end
+
+  defp judge_digest do
+    case JudgeDecoder.digest() do
+      {:ok, digest} -> digest
+      _ -> nil
+    end
   end
 
   defp criterion_id(criterion) when is_map(criterion),
@@ -148,7 +231,7 @@ defmodule Harness.Promotion.Judged do
   defp run_id(_), do: nil
 
   defp digest(record) do
-    base = :erlang.term_to_binary(record)
+    base = :erlang.term_to_binary(record, [:deterministic])
     :crypto.hash(:sha256, base) |> Base.encode16(case: :lower)
   rescue
     _ -> nil
@@ -158,6 +241,15 @@ defmodule Harness.Promotion.Judged do
   # that might be journaled. HARNESS_* values are included too: they are the
   # host's configuration, not the model's evidence.
   defp sanitize(term) when is_binary(term), do: redact(term)
+
+  # A struct is a map with a shape; flatten it so a DateTime or another struct
+  # in an entry never makes the row unstoreable.
+  defp sanitize(%_{} = struct) do
+    struct
+    |> Map.from_struct()
+    |> Map.put(:__struct__, inspect(struct.__struct__))
+    |> sanitize()
+  end
 
   defp sanitize(term) when is_map(term) do
     Map.new(term, fn {key, value} -> {to_string(key), sanitize(value)} end)

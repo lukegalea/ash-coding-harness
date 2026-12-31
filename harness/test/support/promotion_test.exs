@@ -47,3 +47,9 @@ defmodule Harness.Promotion.Test.Decoder do
   @impl true
   def live_shadow?, do: false
 end
+
+defmodule Harness.Promotion.Test.JudgeComponent do
+  @moduledoc false
+
+  def configure(opts), do: {:ok, opts |> Keyword.delete(:digest) |> Map.new()}
+end

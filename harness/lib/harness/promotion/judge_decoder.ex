@@ -83,17 +83,27 @@ defmodule Harness.Promotion.JudgeDecoder do
   @impl true
   def live_shadow?, do: true
 
-  # The digest of the judge as configured: sha256 over the canonical JSON of
-  # everything `AshAcceptance.Judge.versions/1` records (components with their
-  # pinned digests, the ledger, the settings, the band table, the prompts).
-  defp digest do
+  @doc """
+  The digest of the judge as configured: sha256 over the canonical JSON of
+  everything `AshAcceptance.Judge.versions/1` records, plus the configured
+  components and their pins. `versions/1` only carries identities filled by
+  `ready/1`; the configured modules, settings and pins are included here so
+  changing a pinned or configured model changes the digest without a canary.
+  """
+  @spec digest() :: {:ok, String.t()} | {:error, term()}
+  def digest do
     config = Application.get_env(:harness, Harness.Mission.Judge, [])[:judge]
 
     if is_nil(config) do
       {:error, :judge_off}
     else
       with {:ok, judge} <- AshAcceptance.Judge.load(config) do
-        {:ok, digest_of(AshAcceptance.Judge.versions(judge))}
+        version_map =
+          judge
+          |> AshAcceptance.Judge.versions()
+          |> Map.put("configured_components", configured_components(judge))
+
+        {:ok, digest_of(version_map)}
       end
     end
   end
@@ -101,6 +111,43 @@ defmodule Harness.Promotion.JudgeDecoder do
   defp digest_of(version_map) do
     Base.encode16(:crypto.hash(:sha256, Jcs.encode(version_map)), case: :lower)
   end
+
+  defp configured_components(judge) do
+    for name <- AshAcceptance.Judge.components(), into: %{} do
+      {module, opts} = Map.fetch!(judge, name)
+
+      %{config: config} = opts
+
+      {to_string(name),
+       %{
+         "module" => inspect(module),
+         "pin" => Map.get(opts, :digest),
+         "config" => json_safe(config)
+       }}
+    end
+  end
+
+  # JSON-safe plus no credential value in the digest input: changing a key must
+  # not change which judge the artifact names, and the digest is never a place
+  # to leak one.
+  defp json_safe(%_{} = struct), do: struct |> Map.from_struct() |> json_safe()
+
+  defp json_safe(term) when is_map(term) do
+    Map.new(term, fn {key, value} ->
+      key = to_string(key)
+      {key, if(secret_key?(key), do: "[redacted]", else: json_safe(value))}
+    end)
+  end
+
+  defp json_safe(term) when is_list(term), do: Enum.map(term, &json_safe/1)
+  defp json_safe(term) when is_tuple(term), do: term |> Tuple.to_list() |> json_safe()
+  defp json_safe(term) when is_binary(term) or is_number(term), do: term
+  defp json_safe(term) when is_boolean(term) or is_nil(term), do: term
+  defp json_safe(term) when is_atom(term), do: Atom.to_string(term)
+  defp json_safe(term), do: inspect(term)
+
+  defp secret_key?(key),
+    do: Regex.match?(~r/(api[_-]?key|secret|token|password|credential)/i, key)
 
   defp artifact_hash(candidate) do
     case candidate.artifact && candidate.artifact["content_hash"] do

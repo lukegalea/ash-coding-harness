@@ -7,8 +7,9 @@ defmodule Harness.Lint.ProdObanConfigTest do
   `Harness.Oban.SchedulerRescue` plugin and the four trigger sweeps) can be deleted from
   `config/config.exs` with a green gate; a mutation run did exactly that. This is the one wiring
   test the suite keeps on purpose: it reads the `:prod` configuration the way `mix release` would
-  (`Config.Reader`, no process booted), runs it through `AshOban.config/3` exactly as
-  `Harness.Application` does, and asserts the plugin, the queues and the sweeps are in it.
+  (`Config.Reader`, no process booted), runs it through `Harness.Oban.Config.build/3`
+  exactly as `Harness.Application` does, and asserts the plugin, the queues and the sweeps
+  are in it.
 
   `config/runtime.exs` is not read (it needs the production environment); the first test pins that it
   does not touch Oban, so the static read is the whole truth.
@@ -25,7 +26,8 @@ defmodule Harness.Lint.ProdObanConfigTest do
     Harness.Execution.Run.AshOban.Scheduler.Step => "* * * * *",
     Harness.Execution.Run.AshOban.Scheduler.Recover => "* * * * *",
     Harness.Execution.Invocation.AshOban.Scheduler.Execute => "* * * * *",
-    Harness.Execution.Invocation.AshOban.Scheduler.Reconcile => "* * * * *"
+    Harness.Execution.Invocation.AshOban.Scheduler.Reconcile => "* * * * *",
+    AshPromotion.Slot.AshOban.Scheduler.SweepTrim => "*/10 * * * *"
   }
 
   defp prod,
@@ -83,11 +85,10 @@ defmodule Harness.Lint.ProdObanConfigTest do
   end
 
   test "every queue a trigger names has a worker budget, and the sweeps are scheduled (the real boot path)" do
-    # The application passes `require?: false`: the ShadowRun replay trigger is
-    # hosted on the fragment while its queue is deliberately absent in this
-    # recording-only step. The queues this step does run must still have
-    # budgets, and the four sweeps must still be scheduled.
-    booted = AshOban.config(triggered_domains(), prod_oban(), require?: false)
+    # Every trigger has a queue budget (including the registered but unused
+    # ShadowRun replay queue); the four core sweeps plus the trim sweep must be
+    # scheduled.
+    booted = Harness.Oban.Config.build(triggered_domains(), prod_oban())
 
     queues = Keyword.fetch!(booted, :queues)
 
@@ -95,7 +96,7 @@ defmodule Harness.Lint.ProdObanConfigTest do
            inspect(queues)
 
     assert Keyword.get(queues, :ash_promotion_sweeps, 0) > 0
-    refute Keyword.has_key?(queues, :ash_promotion_shadow)
+    assert Keyword.get(queues, :ash_promotion_shadow, 0) > 0
 
     scheduled =
       booted
@@ -104,12 +105,35 @@ defmodule Harness.Lint.ProdObanConfigTest do
       |> Map.new(fn {cron, worker, _opts} -> {worker, cron} end)
 
     assert Map.take(scheduled, Map.keys(@sweeps)) == @sweeps,
-           "the crontab AshOban builds from the triggers lost one of the four minutely sweeps of docs/design/parked-runs.md " <>
+           "the crontab AshOban builds from the triggers lost one of the sweeps of docs/design/parked-runs.md " <>
              "(a `scheduler_cron(false)` or a deleted trigger removes one silently):\n#{inspect(scheduled)}"
+
+    for worker <- Harness.Oban.Config.unscheduled_schedulers() do
+      refute Map.has_key?(scheduled, worker),
+             "the recording-only promotion cut must not schedule #{inspect(worker)}"
+    end
+  end
+
+  test "every trigger has a configured queue, and the shadow replay trigger is unscheduled" do
+    booted = Harness.Oban.Config.build(triggered_domains(), prod_oban())
+    queues = Keyword.fetch!(booted, :queues)
+
+    missing =
+      for domain <- triggered_domains(),
+          resource <- Ash.Domain.Info.resources(domain),
+          trigger <- AshOban.Info.oban_triggers_and_scheduled_actions(resource),
+          not Keyword.has_key?(queues, trigger.queue),
+          do: {resource, trigger.name}
+
+    assert missing == [],
+           "every trigger must have a queue; missing:\n#{inspect(missing)}"
+
+    shadow = AshOban.Info.oban_trigger(Harness.Promotion.ShadowRun, :run_shadow)
+    assert shadow.scheduler_cron == false
   end
 
   test "Oban accepts the production configuration: plugin options validate, no test mode leaks in" do
-    booted = AshOban.config(triggered_domains(), prod_oban(), require?: false)
+    booted = Harness.Oban.Config.build(triggered_domains(), prod_oban())
 
     refute Keyword.has_key?(booted, :testing), "a :testing key in the production Oban config"
     assert Keyword.fetch!(booted, :repo) == Harness.Repo

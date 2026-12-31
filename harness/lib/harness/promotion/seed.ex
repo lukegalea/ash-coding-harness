@@ -19,6 +19,7 @@ defmodule Harness.Promotion.Seed do
   """
 
   require Logger
+  require Ash.Query
 
   alias Harness.Promotion.Candidate
   alias Harness.Promotion.JudgeDecoder
@@ -59,7 +60,7 @@ defmodule Harness.Promotion.Seed do
   end
 
   defp ensure_slot do
-    case Ash.read_one(Slot, authorize?: false) do
+    case slot() do
       {:ok, nil} ->
         case Ash.create(Slot, slot_attrs(), action: :open, authorize?: false) do
           {:ok, slot} ->
@@ -68,12 +69,18 @@ defmodule Harness.Promotion.Seed do
 
           # Lost a race with another boot: the slot is there now.
           {:error, _} ->
-            Ash.read_one(Slot, authorize?: false)
+            slot()
         end
 
       other ->
         other
     end
+  end
+
+  defp slot do
+    Slot
+    |> Ash.Query.filter(key == ^@slot_key)
+    |> Ash.read_one(authorize?: false)
   end
 
   defp ensure_judge({:error, reason}), do: {:error, reason}
