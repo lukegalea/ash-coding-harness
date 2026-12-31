@@ -19,7 +19,7 @@ defmodule Harness.Drive.Diff do
   non-ASCII characters cannot be lost to git's quoting — the patch is the whole tree diff,
   never a per-file lookup by a quoted name.
   """
-  @spec read(String.t(), String.t() | nil, keyword()) :: {:ok, map()} | {:error, :git_unreadable}
+  @spec read(String.t(), String.t() | nil, keyword()) :: {:ok, map()} | {:error, term()}
   def read(worktree, base, opts \\ []) do
     # The file list comes from the SAME tree diff as the patch: one source, so
     # the list cannot change shape when the change is committed (a rename read
@@ -28,27 +28,82 @@ defmodule Harness.Drive.Diff do
     # the changes a run tried to hide from git — are Checks' synthetic rows and
     # stay in the digest; test-runner caches are excluded by the same rule the
     # worktree footprint applies.
-    with {:ok, candidate} <- candidate_tree(worktree, base),
-         {:ok, base_tree} <- tree_of(worktree, base || "HEAD"),
-         {:ok, patch} <- tree_patch(worktree, base_tree, candidate),
-         {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
-      files =
-        entries
-        |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
-        |> Enum.concat(Checks.tamper_entries(worktree, opts))
-        |> Enum.sort_by(& &1["path"])
+    base_ref = if base in [nil, :no_base], do: "HEAD", else: base
+    candidate_result = candidate_tree(worktree, base)
 
-      digest =
-        :sha256
-        |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
-        |> Base.encode16(case: :lower)
+    sub_changes =
+      case Harness.Mission.SubmoduleChanges.changed(
+             worktree,
+             base_ref,
+             case candidate_result do
+               {:ok, tree} -> tree
+               {:error, _} -> nil
+             end
+           ) do
+        {:ok, changes} -> changes
+        {:error, _} -> []
+      end
 
-      {:ok, %{files: files, patch: patch, digest: digest, tree: candidate}}
+    if match?({:error, _}, candidate_result) and sub_changes == [] do
+      {:error, reason} = candidate_result
+      IO.warn("the diff could not be read from trees: " <> reason_text(reason))
+      {:error, reason}
     else
-      {:error, reason} = error ->
-        IO.warn("the diff could not be read from trees: " <> reason_text(reason))
-        error
+      with {:ok, base_tree} <- tree_of(worktree, base_ref) do
+        case candidate_result do
+          {:ok, candidate} ->
+            with {:ok, patch} <- tree_patch(worktree, base_tree, candidate),
+                 {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
+              result(worktree, entries, sub_changes, patch, candidate, opts)
+            end
+
+          {:error, _reason} ->
+            # The candidate tree cannot be built (for example a nested
+            # repository with no commit yet), but the submodule change must
+            # still be named in the diff.
+            result(worktree, [], sub_changes, "", nil, opts)
+        end
+      else
+        {:error, reason} = error ->
+          IO.warn("the diff could not be read from trees: " <> reason_text(reason))
+          error
+      end
     end
+  end
+
+  defp result(worktree, entries, sub_changes, patch, candidate, opts) do
+    files =
+      entries
+      |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
+      |> then(fn rows ->
+        Map.new(rows, fn row -> {row["path"], row["op"]} end)
+        |> then(fn map ->
+          Enum.reduce(sub_changes, map, fn change, acc ->
+            Map.put_new(acc, change["path"], change["op"])
+          end)
+        end)
+        |> Enum.sort()
+        |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
+      end)
+      |> Enum.concat(Checks.tamper_entries(worktree, opts))
+      |> Enum.sort_by(& &1["path"])
+
+    patch = patch <> submodule_patch(sub_changes)
+
+    digest =
+      :sha256
+      |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
+      |> Base.encode16(case: :lower)
+
+    {:ok, %{files: files, patch: patch, digest: digest, tree: candidate}}
+  end
+
+  defp submodule_patch([]), do: ""
+
+  defp submodule_patch(changes) do
+    Enum.map_join(changes, "", fn %{"path" => path} ->
+      "diff --git a/#{path} b/#{path}\nchanges to a submodule are not supported: #{path}\n"
+    end)
   end
 
   @doc "The changed paths of `files` that no glob of `scope` covers (`*` within a segment, `**` across)."

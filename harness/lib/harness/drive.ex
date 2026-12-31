@@ -848,6 +848,7 @@ defmodule Harness.Drive do
          {:ok, run} <- fetch(run_id),
          {:ok, workspace} <- run_workspace(run),
          {:ok, accepted_tree} <- bound_to_diff(run, opts[:digest]),
+         :ok <- no_submodule_changes(workspace),
          # The signature verifies first and the row is written only after the
          # vendor's accept succeeded: a refused accept leaves no acceptance row
          # behind, so no older signature can later carry a change nobody
@@ -1066,6 +1067,19 @@ defmodule Harness.Drive do
   end
 
   defp require_text(_text, error), do: {:error, error}
+
+  defp no_submodule_changes(%{path: path, base: base}) do
+    case Harness.Mission.SubmoduleChanges.changed(path, base) do
+      {:ok, []} ->
+        :ok
+
+      {:ok, changes} ->
+        {:error, {:submodule_changes, Harness.Mission.SubmoduleChanges.message(changes)}}
+
+      {:error, reason} ->
+        {:error, {:submodule_changes, "could not check submodule changes: #{inspect(reason)}"}}
+    end
+  end
 
   defp bound_to_diff(_run, nil), do: {:error, :digest_required}
 

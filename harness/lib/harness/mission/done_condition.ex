@@ -67,7 +67,48 @@ defmodule Harness.Mission.DoneCondition do
         do: Exemplar.enrich(verdict, run, mission),
         else: verdict
 
-    {:ok, verdict}
+    {:ok, submodule_guard(verdict, run)}
+  end
+
+  defp submodule_guard(verdict, run) do
+    case workspace(run) do
+      %{path: path, base: base} when is_binary(path) ->
+        case Harness.Mission.SubmoduleChanges.changed(path, base) do
+          {:ok, []} ->
+            verdict
+
+          {:ok, changes} ->
+            reason = Harness.Mission.SubmoduleChanges.message(changes)
+
+            entry = %{
+              "id" => "submodule",
+              "version" => 1,
+              "stage" => "observed",
+              "verdict" => "not_met",
+              "reasons" => [reason]
+            }
+
+            verdict
+            |> Map.put("verdict", "not_met")
+            |> Map.update("criteria", [entry], fn criteria -> List.wrap(criteria) ++ [entry] end)
+
+          {:error, reason} ->
+            entry = %{
+              "id" => "submodule",
+              "version" => 1,
+              "stage" => "observed",
+              "verdict" => "not_met",
+              "reasons" => ["could not check submodule changes: #{inspect(reason)}"]
+            }
+
+            verdict
+            |> Map.put("verdict", "not_met")
+            |> Map.update("criteria", [entry], fn criteria -> List.wrap(criteria) ++ [entry] end)
+        end
+
+      _ ->
+        verdict
+    end
   end
 
   @impl true

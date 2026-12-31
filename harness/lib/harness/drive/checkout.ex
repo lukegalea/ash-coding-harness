@@ -80,7 +80,8 @@ defmodule Harness.Drive.Checkout do
   @spec commit_all(String.t(), String.t(), String.t()) ::
           {:ok, String.t() | nil} | {:error, String.t()}
   def commit_all(path, message, base_ref) do
-    with {:ok, base} <- tracked_at(path, base_ref),
+    with :ok <- no_submodule_changes(path, base_ref),
+         {:ok, base} <- tracked_at(path, base_ref),
          {:ok, add_args} <- Harness.Execution.WorkspaceGit.add_all_args(path),
          {:ok, _} <- git(path, add_args),
          :ok <- drop_new_caches(path, base),
@@ -104,6 +105,19 @@ defmodule Harness.Drive.Checkout do
           {:ok, String.trim(sha)}
         end
       end
+    end
+  end
+
+  defp no_submodule_changes(path, base_ref) do
+    case Harness.Mission.SubmoduleChanges.changed(path, base_ref) do
+      {:ok, []} ->
+        :ok
+
+      {:ok, changes} ->
+        {:error, Harness.Mission.SubmoduleChanges.message(changes)}
+
+      {:error, reason} ->
+        {:error, "could not check submodule changes: #{inspect(reason)}"}
     end
   end
 
