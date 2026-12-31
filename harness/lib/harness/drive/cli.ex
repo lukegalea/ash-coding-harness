@@ -19,7 +19,7 @@ defmodule Harness.Drive.CLI do
       harness reject <run> --reason <text>
       harness repair <run> --note <text>
       harness cancel <run>
-  harness close <run> --reason <text>
+      harness close <run> --reason <text>
 
   Every answer is one JSON object. Success exits 0 and carries the verb's data; a refusal or an
   error exits 1 with `{"error": ...}`; a command line that is not one of these exits 2 with the usage.

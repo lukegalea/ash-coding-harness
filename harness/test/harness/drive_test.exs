@@ -558,6 +558,15 @@ defmodule Harness.DriveTest do
 
       actor = Harness.Execution.Identity.owner_actor()
 
+      # A record that fails must leave the run parked and close retryable.
+      assert {:error, _reason} = Drive.close(run_id, reason: "bad\0reason", actor: actor)
+      assert {:ok, %{status: :waiting, closed: false}} = Drive.status(run_id)
+
+      assert {:error, :actor_required} =
+               Drive.close(run_id, reason: "no actor id", actor: %{type: "person"})
+
+      assert {:ok, %{status: :waiting, closed: false}} = Drive.status(run_id)
+
       assert {:ok,
               %{
                 run_id: ^run_id,

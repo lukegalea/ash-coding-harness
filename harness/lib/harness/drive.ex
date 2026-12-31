@@ -1129,34 +1129,65 @@ defmodule Harness.Drive do
 
     with {:ok, run} <- fetch(run_id),
          :ok <- require_text(reason, :reason_required),
+         {:ok, actor_id, actor_type} <- actor_fields(actor),
          :ok <- not_closed(run.id),
-         :ok <- closable(run),
-         {:ok, cancelled} <- cancel_run(run),
-         {:ok, closure} <-
-           %{
-             run_id: run.id,
-             reason: reason,
-             actor_id: to_string(actor.id),
-             actor_type: to_string(actor.type),
-             outcome: "refused"
-           }
-           |> then(fn attrs ->
-             Closure |> Ash.Changeset.for_create(:record, attrs, actor: actor) |> Ash.create()
+         :ok <- closable(run) do
+      case Harness.Repo.transaction(fn ->
+             try do
+               with {:ok, cancelled} <- cancel_run(run),
+                    {:ok, closure} <-
+                      record_closure(run, reason, actor, actor_id, actor_type) do
+                 %{
+                   run_id: run.id,
+                   status: cancelled.status,
+                   outcome: closure.outcome,
+                   reason: closure.reason,
+                   actor: closure.actor_id,
+                   closed_at: closure.closed_at
+                 }
+               else
+                 {:error, reason} -> Harness.Repo.rollback(reason)
+               end
+             rescue
+               error -> Harness.Repo.rollback({:record_failed, Exception.message(error)})
+             catch
+               kind, value -> Harness.Repo.rollback({:record_failed, {kind, value}})
+             end
            end) do
-      {:ok,
-       %{
-         run_id: run.id,
-         status: cancelled.status,
-         outcome: closure.outcome,
-         reason: closure.reason,
-         actor: closure.actor_id,
-         closed_at: closure.closed_at
-       }}
+        {:ok, result} -> {:ok, result}
+        {:error, reason} when is_atom(reason) -> {:error, reason}
+        {:error, reason} when is_tuple(reason) -> {:error, reason}
+        {:error, error} -> {:error, {:not_closable, format(error)}}
+      end
     else
       {:error, reason} when is_atom(reason) -> {:error, reason}
       {:error, reason} when is_tuple(reason) -> {:error, reason}
       {:error, error} -> {:error, {:not_closable, format(error)}}
     end
+  end
+
+  defp actor_fields(actor) do
+    id = Map.get(actor, :id) || actor[:id]
+
+    if is_binary(id) and id != "" do
+      {:ok, id, to_string(Map.get(actor, :type) || actor[:type] || "person")}
+    else
+      {:error, :actor_required}
+    end
+  end
+
+  defp record_closure(run, reason, actor, actor_id, actor_type) do
+    attrs = %{
+      run_id: run.id,
+      reason: reason,
+      actor_id: actor_id,
+      actor_type: actor_type,
+      outcome: "refused"
+    }
+
+    Closure
+    |> Ash.Changeset.for_create(:record, attrs, actor: actor)
+    |> Ash.create()
   end
 
   defp cancel_run(run) do
