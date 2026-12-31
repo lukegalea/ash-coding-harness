@@ -44,6 +44,7 @@ defmodule Harness.Drive do
     Diff,
     Integration,
     Setup,
+    StartingCheck,
     Task
   }
 
@@ -105,9 +106,19 @@ defmodule Harness.Drive do
         ] ++ Keyword.get(opts, :envelope, [])
 
       with :ok <- prepare(task, workspace, opts),
+           variables =
+             opts
+             |> Keyword.get(:variables, %{})
+             |> Harness.Loop.CallsLeft.record()
+             |> Harness.Execution.ClosedChildView.record(),
+           starting_check =
+             StartingCheck.run(task, workspace,
+               closed_view:
+                 Harness.Execution.ClosedChildView.view_for_variables(variables) == "closed"
+             ),
+           variables = StartingCheck.record(variables, starting_check),
            {:ok, mission} <- Missions.define_and_approve_item(item, mission_opts),
-           {:ok, run} <-
-             start(mission, task, workspace, key, actor, Keyword.get(opts, :variables, %{})) do
+           {:ok, run} <- start(mission, task, workspace, key, actor, variables) do
         {:ok,
          %{
            run_id: run.id,
@@ -626,6 +637,7 @@ defmodule Harness.Drive do
              Harness.Execution.ClosedChildView.view(run)
            ),
          child_view: Harness.Execution.ClosedChildView.view(run),
+         starting_check: StartingCheck.view(run),
          model: Registry.active()
        }
        |> put_closure(run)}
@@ -710,6 +722,7 @@ defmodule Harness.Drive do
               :view,
               Harness.Execution.ClosedChildView.view(r)
             ),
+          starting_check: StartingCheck.view(r),
           created_at: r.created_on
         }
       end
@@ -833,6 +846,7 @@ defmodule Harness.Drive do
            end,
          decision: verdict["decision"],
          answer: answer(run),
+         starting_check: StartingCheck.view(run),
          ended: %{status: run.status, error_code: run.error_code, repairs: run.repair_count},
          cost: %{
            tool_calls: run.tool_call_count,

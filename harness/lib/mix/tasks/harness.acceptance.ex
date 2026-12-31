@@ -88,6 +88,9 @@ defmodule Mix.Tasks.Harness.Acceptance do
       # Exactly the signed bytes on stdout; the note goes to stderr.
       IO.write(text)
       IO.puts(:stderr, "# digest: #{digest}  branch: #{branch}  base: #{base}")
+
+      starting = Harness.Drive.StartingCheck.view(run)
+      IO.puts(:stderr, "# starting check: #{starting.message}")
     else
       {:error, reason} -> Mix.raise(inspect(reason))
     end

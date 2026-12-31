@@ -9,7 +9,7 @@ defmodule Harness.DriveTest do
 
   alias AshAgent.Run.Stepper
   alias Harness.Drive
-  alias Harness.Drive.{Diff, Task}
+  alias Harness.Drive.{Diff, StartingCheck, Task}
   alias Harness.Execution.{AgentVersion, Identity, Invocation, Run}
   alias Harness.Mission.{Checks, Workspace}
   alias Harness.Repo
@@ -296,6 +296,56 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{status: :completed, decision: :accept}} =
                Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+    end
+
+    test "records the starting-tree check and shows it in status, runs and the verdict", %{
+      workspace: workspace,
+      key: key
+    } do
+      assert {:ok, %{run_id: failed_id}} =
+               Drive.submit(@task, workspace: workspace.id, agent: key)
+
+      assert {:ok, %{starting_check: %{result: "failed", message: failed_message}}} =
+               Drive.status(failed_id)
+
+      assert failed_message == "this check did not pass before the change"
+
+      assert {:ok, %{starting_check: %{result: "failed"}}} = Drive.verdict(failed_id)
+
+      rows =
+        case Drive.list_runs(limit: 500) do
+          {:ok, %{runs: rows}} -> rows
+        end
+
+      assert %{starting_check: %{result: "failed"}} = Enum.find(rows, &(&1.run_id == failed_id))
+
+      passed_task = String.replace(@task, "test -f lib/greeting.txt", "test -f lib/keep.txt")
+
+      assert {:ok, %{run_id: passed_id}} =
+               Drive.submit(passed_task, workspace: workspace.id, agent: key)
+
+      assert {:ok,
+              %{
+                starting_check: %{
+                  result: "passed",
+                  message: "this check already passed before the change"
+                }
+              }} = Drive.status(passed_id)
+
+      assert {:ok,
+              %{
+                starting_check: %{
+                  message: "this check already passed before the change"
+                }
+              }} = Drive.verdict(passed_id)
+
+      missing_task = String.replace(@task, "test -f lib/greeting.txt", "no_such_command_xyz")
+
+      assert {:ok, %{run_id: unknown_id}} =
+               Drive.submit(missing_task, workspace: workspace.id, agent: key)
+
+      assert {:ok, %{starting_check: %{result: "not_known"}}} = Drive.status(unknown_id)
+      assert StartingCheck.view(%{variables: %{}}) |> Map.get(:result) == "not_known"
     end
 
     test "a run the checks cannot decide waits for review; accept is bound to the diff the person read",
@@ -2156,6 +2206,7 @@ defmodule Harness.DriveTest do
       assert String.starts_with?(stdout, "Ash coding harness acceptance\n")
       refute String.contains?(stdout, "# digest")
       assert stderr =~ "# digest: #{digest}"
+      assert stderr =~ "# starting check: this check did not pass before the change"
 
       text_file =
         Path.join(
