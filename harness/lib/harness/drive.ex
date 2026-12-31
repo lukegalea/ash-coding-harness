@@ -313,7 +313,8 @@ defmodule Harness.Drive do
   # warm copy does not count as the run's changes.
   @warm_dirs ~w(_build deps)
 
-  defp warm(dir, repo) do
+  @doc false
+  def warm(dir, repo) do
     copied =
       for name <- @warm_dirs,
           source = Path.join(repo, name),
@@ -328,11 +329,8 @@ defmodule Harness.Drive do
         :ok
 
       dirs ->
-        entry =
-          dirs
-          |> Enum.map(&(&1 <> "/\n"))
-          |> Enum.uniq()
-          |> Enum.join()
+        lines = dirs |> Enum.map(&(&1 <> "/")) |> Enum.uniq()
+        entry = Enum.map_join(lines, "", &(&1 <> "\n"))
 
         # A worktree's `.git` is a file pointing at its gitdir, so the exclude lives in that
         # gitdir, not under the checkout; `--git-path` resolves it either way.
@@ -348,19 +346,20 @@ defmodule Harness.Drive do
 
             existing = File.read(path)
 
-            File.write(
-              path,
-              entry <>
-                case(existing,
-                  do: (
-                    {:ok, text} -> text
-                    _ -> ""
-                  )
-                ),
-              [:write]
-            )
-
-            :ok
+            case File.write(
+                   path,
+                   entry <>
+                     case(existing,
+                       do: (
+                         {:ok, text} -> text
+                         _ -> ""
+                       )
+                     ),
+                   [:write]
+                 ) do
+              :ok -> Harness.Mission.Checks.record_exclude_baseline(dir, lines)
+              _ -> :ok
+            end
 
           {:error, _} ->
             # The exclude could not be written: the run still works cold. The dirs stay

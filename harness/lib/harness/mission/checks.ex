@@ -161,13 +161,39 @@ defmodule Harness.Mission.Checks do
   @doc """
   Where the exclude lines that were legitimate when a worktree's baseline was made are recorded
   (`scripts/bench-lib.sh`, `bench_record_exclude_baseline`, writes it only when the fresh
-  repository's `info/exclude` has active lines of its own, which `git init` normally does not).
+  repository's `info/exclude` has active lines of its own, which `git init` normally does not;
+  `Harness.Drive.warm/2` records the exact lines it writes when it warms a checkout).
   Outside the worktree, keyed by its directory name, next to the stashed `.git` links.
   """
   @spec baseline_record_path(String.t()) :: String.t()
   def baseline_record_path(worktree) do
     dir = System.get_env("BENCH_GITLINK_DIR") || Path.join(System.tmp_dir!(), "bench-gitlinks")
     Path.join(dir, Path.basename(worktree) <> ".exclude-baseline")
+  end
+
+  @doc """
+  Record the exact active exclude lines that are legitimate for `worktree` at
+  its baseline (outside the worktree, in `baseline_record_path/1`). Only these
+  and the harness's own `/.harness/` line are allowed by `tampered/1`.
+  """
+  @spec record_exclude_baseline(String.t(), [String.t()]) :: :ok
+  def record_exclude_baseline(worktree, lines) do
+    new =
+      lines
+      |> Enum.map(&String.trim_trailing/1)
+      |> Enum.reject(fn line ->
+        line == "" or String.starts_with?(line, "#") or line in @harness_exclude_lines
+      end)
+
+    merged = Enum.uniq(baseline_exclude_lines(worktree) ++ new)
+
+    if merged != [] do
+      path = baseline_record_path(worktree)
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, Enum.join(merged, "\n") <> "\n")
+    end
+
+    :ok
   end
 
   @doc """
