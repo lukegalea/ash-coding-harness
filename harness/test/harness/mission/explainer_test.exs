@@ -331,7 +331,11 @@ defmodule Harness.Mission.ExplainerTest do
   defp invoke_unknown!(run) do
     Repo.query!(
       "INSERT INTO invocations (invocation_key, target, run_id, status) VALUES ($1, $2, $3, 'outcome_unknown')",
-      ["explainer-test-#{System.unique_integer([:positive])}", "kit_test", Ecto.UUID.dump!(run.id)]
+      [
+        "explainer-test-#{System.unique_integer([:positive])}",
+        "kit_test",
+        Ecto.UUID.dump!(run.id)
+      ]
     )
 
     on_exit(fn ->
