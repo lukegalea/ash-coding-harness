@@ -444,7 +444,8 @@ defmodule Harness.ToolCall.Actions do
         duration_ms: duration,
         paths: paths_of(tool, args, applied),
         digest_before: applied && applied.before,
-        digest_after: applied && applied.after
+        digest_after: applied && applied.after,
+        symbols: applied && applied[:symbols]
       },
       actor: context.actor,
       tenant: context.tenant

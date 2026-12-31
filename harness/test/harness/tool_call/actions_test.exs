@@ -492,6 +492,56 @@ defmodule Harness.ToolCall.ActionsTest do
       refute Harness.Loop.ResultShape.failed?("edit_symbol", rewrite)
     end
 
+    test "symbol edits journal the touched function selector" do
+      {run_id, root} = structured_run(%{"lib/note.ex" => @note})
+      actor = %FakeContext{actor: Harness.Execution.Identity.owner_actor()}
+
+      assert {:ok, symbol_result} =
+               Actions.dispatch(
+                 input(
+                   %{
+                     "path" => "lib/note.ex",
+                     "symbol" => "Note.priority/0",
+                     "new_source" => "def priority, do: :urgent"
+                   },
+                   run_id
+                 ),
+                 [],
+                 actor,
+                 "edit_symbol"
+               )
+
+      assert %{"ok" => true} = Jason.decode!(symbol_result)
+      assert File.read!(Path.join(root, "lib/note.ex")) =~ "def priority, do: :urgent"
+
+      assert {:ok, applied_result} =
+               Actions.dispatch(
+                 input(
+                   %{
+                     "path" => "lib/note.ex",
+                     "symbol" => "Note.priority/0",
+                     "new_source" => "def priority, do: :high"
+                   },
+                   run_id
+                 ),
+                 [],
+                 actor,
+                 "apply_edit"
+               )
+
+      assert %{"ok" => true} = Jason.decode!(applied_result)
+
+      %{rows: rows} =
+        insert("SELECT tool, symbols FROM tool_calls WHERE run_id = $1 ORDER BY seq", [
+          u(run_id)
+        ])
+
+      assert rows == [
+               ["edit_symbol", ["ash:v0:Note#function:priority/0"]],
+               ["apply_edit", ["ash:v0:Note#function:priority/0"]]
+             ]
+    end
+
     test "an out-of-root path is refused by every action" do
       {run_id, root} =
         structured_run(%{

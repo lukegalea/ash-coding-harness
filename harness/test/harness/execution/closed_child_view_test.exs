@@ -589,6 +589,10 @@ defmodule Harness.Execution.ClosedChildViewTest do
       assert ClosedChildView.record(variables)["_harness_child_view"] == "closed"
       assert ClosedChildView.view_for_variables(variables) == "closed"
     end
+
+    assert ClosedChildView.view(%{variables: nil}) == "closed"
+    assert ClosedChildView.view(%{variables: %{"_harness_child_view" => "open"}}) == "closed"
+    assert ClosedChildView.view(nil) == "closed"
   end
 
   test "the setting is off by default and on under the strict profile" do
