@@ -250,8 +250,29 @@ daemon_boot =
       300_000
   end
 
+daemon_range =
+  case System.get_env("HARNESS_DAEMON_PORT_RANGE") do
+    value when is_binary(value) ->
+      case String.split(value, "-", parts: 2) do
+        [first, last] ->
+          with {a, ""} <- Integer.parse(first),
+               {b, ""} <- Integer.parse(last),
+               true <- a > 0 and b >= a do
+            {a, b}
+          else
+            _ -> {4100, 4119}
+          end
+
+        _ ->
+          {4100, 4119}
+      end
+
+    _ ->
+      {4100, 4119}
+  end
+
 config :harness, :daemon_pool,
-  port_range: {4100, 4119},
+  port_range: daemon_range,
   idle_ttl_seconds: daemon_ttl,
   heartbeat_seconds: 30,
   boot_timeout_ms: daemon_boot
@@ -334,10 +355,33 @@ db_name =
 
 # AshPostgres.Repo is a thin wrapper over Ecto.Repo: the datasource is the
 # normal Ecto.Repo config (url, pool).
-config :harness, Harness.Repo,
-  url: "postgres://#{db_user}@#{db_host}:#{db_port}/#{db_name}",
-  pool_size: 10,
-  pool_timeout: 15_000
+# A unix-socket-only deployment sets HARNESS_DB_SOCKET_DIR (and PGPORT, the
+# socket file's port) and never listens on TCP; migrations may pass DB_PASSWORD
+# from their own credential file, while the service keeps no password.
+db_socket_dir = System.get_env("HARNESS_DB_SOCKET_DIR")
+
+db_repo_opts =
+  if is_binary(db_socket_dir) and db_socket_dir != "" do
+    port =
+      case Integer.parse(db_port) do
+        {n, _} when n > 0 -> n
+        _ -> 5432
+      end
+
+    opts = [username: db_user, database: db_name, socket_dir: db_socket_dir, port: port]
+
+    case System.get_env("DB_PASSWORD") do
+      password when is_binary(password) and password != "" ->
+        Keyword.put(opts, :password, password)
+
+      _ ->
+        opts
+    end
+  else
+    [url: "postgres://#{db_user}@#{db_host}:#{db_port}/#{db_name}"]
+  end
+
+config :harness, Harness.Repo, [pool_size: 10, pool_timeout: 15_000] ++ db_repo_opts
 
 # The provenance explainer's subject-address base
 # (`Harness.Mission.Explainer`). The package accepts only an absolute
