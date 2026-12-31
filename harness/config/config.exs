@@ -120,6 +120,13 @@ config :harness, :oban,
     {Oban.Pruner, max_age: {7, :days}}
   ],
   queues: [
+    # The slot's trim sweep is the only promotion sweep scheduled in this
+    # recording-only step; reading and purge are left unscheduled by
+    # Harness.Oban.Config. The ShadowRun replay trigger's queue is registered
+    # so the missing-queue check stays on, but its cron is false and no
+    # recording-only path enqueues on it.
+    ash_promotion_sweeps: 2,
+    ash_promotion_shadow: 2,
     default: 4,
     step: 16,
     recover: 4,
@@ -132,6 +139,18 @@ config :harness, :oban,
 # an actor of their own, so the generated workers fall back to this.
 config :ash_oban,
   default_actor: %{id: "owner", type: :person, roles: ["owner"]}
+
+# The promotion lifecycle (the promotion-slots design note, PR #288): the four
+# host resources and the host behaviours the package reads — the package never
+# reads a table or a host module itself (`AshPromotion.Info`). The modules are
+# the same in every environment, so this is the one place; nothing moves per env.
+config :ash_promotion,
+  slot: Harness.Promotion.Slot,
+  candidate: Harness.Promotion.Candidate,
+  shadow_run: Harness.Promotion.ShadowRun,
+  seam_row: Harness.Promotion.SeamRow,
+  proposal: Harness.Promotion.Proposals,
+  residual: Harness.Promotion.Residual
 
 # What a run's step calls: the model spec and the options every
 # `stream_text/3` gets (Harness.AgentRuntime). Endpoint identity and

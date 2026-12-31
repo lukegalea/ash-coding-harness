@@ -6,11 +6,12 @@
       "domain": "Harness.Domain",
       "edges": [],
       "id": "harness",
-      "mission": "The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes.",
+      "mission": "The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes, and the promotion plane (the `ash_promotion` fragments: the slot that serves the judge and changes only by promotion).",
       "name": "Harness",
       "packages": [
         "ash_agent",
-        "ash_acceptance"
+        "ash_acceptance",
+        "ash_promotion"
       ],
       "plane": "execution",
       "terms": [

@@ -44,6 +44,9 @@ Code.require_file("support/scripted_model.exs", __DIR__)
 #   mix test --only engine        (scripts/engine-tests.sh)
 Code.require_file("support/engine_case.exs", __DIR__)
 
+# The promotion slot round-trip's scripted decoder (`Harness.Promotion.Test.Decoder`).
+Code.require_file("support/promotion_test.exs", __DIR__)
+
 # The A/B bench hides harness/missions/m1-ash-bench from an agent's worktree
 # (scripts/bench-lib.sh). Tests tagged :needs_bench_dir read that directory: they test the
 # bench's own machinery, not the code a ticket is about. Without the directory they are
@@ -58,4 +61,19 @@ bench_dir? = File.dir?(Path.expand("../missions/m1-ash-bench", __DIR__))
 # `scripts/chaos.sh`.
 on_demand = [nightly: true, engine: true, chaos: true, live_sandbox: true]
 
-ExUnit.start(exclude: on_demand ++ if(bench_dir?, do: [], else: [needs_bench_dir: true]))
+# The closed child view needs a host that can give a child its own user+PID
+# namespace (bwrap or unshare). Where the kernel refuses it, the tests that
+# assert real closed-view runs cannot pass; they carry the `:closed_view` tag
+# and are excluded here, so the suite stays green on such hosts. The refusal
+# itself stays covered by the probe tests, which run everywhere.
+closed_view_tags =
+  if Code.ensure_loaded?(Harness.Execution.ClosedChildView) and
+       Harness.Execution.ClosedChildView.available?() do
+    []
+  else
+    [closed_view: true]
+  end
+
+ExUnit.start(
+  exclude: on_demand ++ if(bench_dir?, do: [], else: [needs_bench_dir: true]) ++ closed_view_tags
+)
