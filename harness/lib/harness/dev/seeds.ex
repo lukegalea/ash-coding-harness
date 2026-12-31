@@ -179,63 +179,7 @@ defmodule Harness.Dev.Seeds do
             # every coder version's instructions.
             instructions: base_instructions <> Harness.Loop.Economy.prompt(),
             model_profile: "default",
-            toolset: [
-              # The `full` profile (engine 3.1): the coding kit gives
-              # tool-level parity with omp's read/edit/write/bash/grep/glob.
-              # It replaces read_file/list_files/run_tests and the seeded
-              # RepoFile snapshot tools (a stale second copy of the tree).
-              %{"target" => "Harness.ToolCall.kit_read"},
-              %{"target" => "Harness.ToolCall.kit_grep"},
-              %{"target" => "Harness.ToolCall.kit_glob"},
-              # The intent-level edit: ONE edit tool whose
-              # mechanism (symbol / heading / pointer / old_text) the
-              # harness routes deterministically (Harness.Edit.Route). It
-              # replaces the four explicit edit tools (edit /
-              # edit_symbol / edit_section / edit_json) in the default:
-              # the first draw routed 73 calls (82% text, 7% symbol) with zero
-              # steering, 9/11 tickets at equal accuracy, −16% wall and
-              # −12% calls vs the four-tool zoo — adopted
-              # on the same evidence bar as EditPolicy (a confirming fire,
-              # the second draw, guards the adoption; docs/design/intent-plane.md).
-              %{"target" => "Harness.ToolCall.kit_apply_edit"},
-              %{"target" => "Harness.ToolCall.kit_write"},
-              # The intent-level `run` replaces raw `shell` by default
-              # (the confirming draw earned it); HARNESS_ACTION_CATALOG=0
-              # keeps `shell`.
-              %{"target" => Harness.Action.Catalog.published_shell_tool()},
-              %{"target" => "Harness.ToolCall.kit_test"},
-              %{"target" => "Harness.ToolCall.kit_diagnostics"},
-              # The typed stop: a run that cannot go on hands itself to a person with the
-              # reason as data (`Harness.TypedStop`), instead of failing or guessing.
-              %{"target" => "Harness.ToolCall.stop"},
-              # AST codemod across files (engine 3.3).
-              %{"target" => "Harness.ToolCall.kit_rewrite"},
-              %{"target" => "Harness.Note.record"},
-              %{"target" => "Harness.ToolCall.ash_describe"},
-              %{"target" => "Harness.ToolCall.ash_search"},
-              %{"target" => "Harness.ToolCall.ash_context"},
-              %{"target" => "Harness.ToolCall.ash_validate"},
-              %{"target" => "Harness.ToolCall.ash_can"},
-              %{"target" => "Harness.ToolCall.ash_forbidden"},
-              %{"target" => "Harness.ToolCall.ash_rules"},
-              %{"target" => "Harness.ToolCall.ash_transitions"},
-              %{"target" => "Harness.ToolCall.ash_processes"},
-              %{"target" => "Harness.ToolCall.ash_process_instance"},
-              %{"target" => "Harness.ToolCall.ash_decisions"},
-              %{"target" => "Harness.ToolCall.ash_reload"},
-              %{"target" => "Harness.ToolCall.ash_daemon_status"},
-              %{"target" => "Harness.ToolCall.ash_edit"},
-              # Slice 3.2: memory reads and result handles.
-              %{"target" => "Harness.ToolCall.memory_search"},
-              %{"target" => "Harness.ToolCall.handle_peek"},
-              %{"target" => "Harness.ToolCall.handle_grep"}
-            ]
-            |> then(fn toolset ->
-              if introspection_tools?(),
-                do: toolset,
-                else:
-                  Enum.reject(toolset, &(&1["target"] in @introspection_targets))
-            end),
+            toolset: published_toolset(),
             # Publish requires ALL of max_steps, max_tool_calls, deadline
             # (seconds), token_budget, max_repairs (vendor guard, one
             # "limits: X is not set" each). A describe+edit+confirm task
@@ -323,6 +267,68 @@ defmodule Harness.Dev.Seeds do
 
   defp introspection_tools?,
     do: Application.get_env(:harness, :introspection_tools, true)
+
+  # The published toolset: every target a seed rotation carries, with the
+  # daemon-backed introspection cards withheld when `:introspection_tools`
+  # is off (the bench's legibility arm).
+  defp published_toolset do
+    base =
+      [
+        # The `full` profile (engine 3.1): the coding kit gives
+        # tool-level parity with omp's read/edit/write/bash/grep/glob.
+        # It replaces read_file/list_files/run_tests and the seeded
+        # RepoFile snapshot tools (a stale second copy of the tree).
+        %{"target" => "Harness.ToolCall.kit_read"},
+        %{"target" => "Harness.ToolCall.kit_grep"},
+        %{"target" => "Harness.ToolCall.kit_glob"},
+        # The intent-level edit: ONE edit tool whose
+        # mechanism (symbol / heading / pointer / old_text) the
+        # harness routes deterministically (Harness.Edit.Route). It
+        # replaces the four explicit edit tools (edit /
+        # edit_symbol / edit_section / edit_json) in the default:
+        # the first draw routed 73 calls (82% text, 7% symbol) with zero
+        # steering, 9/11 tickets at equal accuracy, −16% wall and
+        # −12% calls vs the four-tool zoo — adopted
+        # on the same evidence bar as EditPolicy (a confirming fire,
+        # the second draw, guards the adoption; docs/design/intent-plane.md).
+        %{"target" => "Harness.ToolCall.kit_apply_edit"},
+        %{"target" => "Harness.ToolCall.kit_write"},
+        # The intent-level `run` replaces raw `shell` by default
+        # (the confirming draw earned it); HARNESS_ACTION_CATALOG=0
+        # keeps `shell`.
+        %{"target" => Harness.Action.Catalog.published_shell_tool()},
+        %{"target" => "Harness.ToolCall.kit_test"},
+        %{"target" => "Harness.ToolCall.kit_diagnostics"},
+        # The typed stop: a run that cannot go on hands itself to a person with the
+        # reason as data (`Harness.TypedStop`), instead of failing or guessing.
+        %{"target" => "Harness.ToolCall.stop"},
+        # AST codemod across files (engine 3.3).
+        %{"target" => "Harness.ToolCall.kit_rewrite"},
+        %{"target" => "Harness.Note.record"},
+        %{"target" => "Harness.ToolCall.ash_describe"},
+        %{"target" => "Harness.ToolCall.ash_search"},
+        %{"target" => "Harness.ToolCall.ash_context"},
+        %{"target" => "Harness.ToolCall.ash_validate"},
+        %{"target" => "Harness.ToolCall.ash_can"},
+        %{"target" => "Harness.ToolCall.ash_forbidden"},
+        %{"target" => "Harness.ToolCall.ash_rules"},
+        %{"target" => "Harness.ToolCall.ash_transitions"},
+        %{"target" => "Harness.ToolCall.ash_processes"},
+        %{"target" => "Harness.ToolCall.ash_process_instance"},
+        %{"target" => "Harness.ToolCall.ash_decisions"},
+        %{"target" => "Harness.ToolCall.ash_reload"},
+        %{"target" => "Harness.ToolCall.ash_daemon_status"},
+        %{"target" => "Harness.ToolCall.ash_edit"},
+        # Slice 3.2: memory reads and result handles.
+        %{"target" => "Harness.ToolCall.memory_search"},
+        %{"target" => "Harness.ToolCall.handle_peek"},
+        %{"target" => "Harness.ToolCall.handle_grep"}
+      ]
+
+    if introspection_tools?(),
+      do: base,
+      else: Enum.reject(base, &(&1["target"] in @introspection_targets))
+  end
 
   @doc false
   def instructions do
