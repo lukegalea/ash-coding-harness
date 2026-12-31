@@ -23,6 +23,7 @@ defmodule Harness.Execution.Roles.Coder do
       {Harness.ToolCall, :kit_apply_edit},
       {Harness.ToolCall, :kit_write},
       {Harness.ToolCall, :kit_test},
-      {Harness.ToolCall, :kit_diagnostics}
+      {Harness.ToolCall, :kit_diagnostics},
+      {Harness.ToolCall, :stop}
     ]
 end

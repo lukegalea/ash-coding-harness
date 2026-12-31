@@ -21,6 +21,7 @@ defmodule Harness.Execution.Roles.Verifier do
       {Harness.ToolCall, :kit_grep},
       {Harness.ToolCall, :kit_glob},
       {Harness.ToolCall, :kit_test},
-      {Harness.ToolCall, :kit_diagnostics}
+      {Harness.ToolCall, :kit_diagnostics},
+      {Harness.ToolCall, :stop}
     ]
 end
