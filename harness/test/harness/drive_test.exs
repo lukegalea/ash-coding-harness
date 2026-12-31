@@ -260,10 +260,11 @@ defmodule Harness.DriveTest do
     test "a run whose result passes its test completes; the diff, verdict and events read back",
          %{repo: repo, key: key, workspace: workspace} do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
-      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
 
       assert {:ok, %{run_id: run_id, mission_id: mission_id}} =
                Drive.submit(@task, workspace: workspace.id, agent: key)
+
+      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
 
       assert is_binary(mission_id)
       assert {:ok, %{status: :queued, blocked_on: "none"}} = Drive.status(run_id)
@@ -321,23 +322,45 @@ defmodule Harness.DriveTest do
 
       passed_task = String.replace(@task, "test -f lib/greeting.txt", "test -f lib/keep.txt")
 
-      assert {:ok, %{run_id: passed_id}} =
+      assert {:error, [message]} =
                Drive.submit(passed_task, workspace: workspace.id, agent: key)
+
+      assert message ==
+               "this check already passed before the change, so it cannot show that the change works"
+
+      overridden_task =
+        String.replace(
+          passed_task,
+          "title: Add a greeting",
+          "title: Add a greeting\ncheck_already_passes: refactoring: tidy the greeting helper"
+        )
+
+      assert {:ok, %{run_id: passed_id}} =
+               Drive.submit(overridden_task, workspace: workspace.id, agent: key)
 
       assert {:ok,
               %{
                 starting_check: %{
                   result: "passed",
-                  message: "this check already passed before the change"
+                  message:
+                    "this check already passed before the change, so it cannot show that the change works",
+                  override: %{kind: "refactoring", reason: "tidy the greeting helper"}
                 }
               }} = Drive.status(passed_id)
 
       assert {:ok,
               %{
                 starting_check: %{
-                  message: "this check already passed before the change"
+                  message:
+                    "this check already passed before the change, so it cannot show that the change works",
+                  override: %{kind: "refactoring", reason: "tidy the greeting helper"}
                 }
               }} = Drive.verdict(passed_id)
+
+      {_stdout, stderr} =
+        capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", passed_id]) end)
+
+      assert stderr =~ "# check already passed: refactoring: tidy the greeting helper"
 
       missing_task = String.replace(@task, "test -f lib/greeting.txt", "no_such_command_xyz")
 
@@ -356,9 +379,9 @@ defmodule Harness.DriveTest do
       )
 
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
-      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
 
       assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
       assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
 
@@ -909,9 +932,9 @@ defmodule Harness.DriveTest do
     test "a completed run is carried on with a note, in a new run; once, and only with a note",
          %{repo: repo, key: key, workspace: workspace} do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done.", "SYNTHETIC: again."])
-      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
 
       assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
       assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
 
@@ -1489,7 +1512,13 @@ defmodule Harness.DriveTest do
         "base"
       )
 
-      task = exunit_task()
+      task =
+        String.replace(
+          exunit_task(),
+          "scope:\n",
+          "check_already_passes: refactoring: exercise the landing gate on a named test that already passes\nscope:\n"
+        )
+
       run_id = exunit_accept!(repo, wts, key, task, %{"lib/calc.ex" => exunit_calc(:ok)})
 
       assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
@@ -1505,7 +1534,13 @@ defmodule Harness.DriveTest do
         "base"
       )
 
-      task = exunit_task()
+      task =
+        String.replace(
+          exunit_task(),
+          "scope:\n",
+          "check_already_passes: refactoring: exercise the landing gate on a named test that already passes\nscope:\n"
+        )
+
       run_id = exunit_accept!(repo, wts, key, task, %{"lib/calc.ex" => exunit_calc(:bad)})
 
       assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
@@ -3263,6 +3298,7 @@ defmodule Harness.DriveTest do
       ---
       title: Race the landing branch
       test: git -c user.name=h -c user.email=h@x commit-tree refs/heads/main^{tree} -m race | git update-ref refs/heads/main "$(cat)"
+      check_already_passes: refactoring: exercise the landing branch compare-and-swap
       scope:
         - lib/**
       ---

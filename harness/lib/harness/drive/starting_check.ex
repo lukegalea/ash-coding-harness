@@ -10,13 +10,14 @@ defmodule Harness.Drive.StartingCheck do
   before the agent changed anything. The result is one of:
 
     * `"passed"` — the check exited 0 on the starting tree; its message is
-      "this check already passed before the change";
+      "this check already passed before the change, so it cannot show that the change works";
     * `"failed"` — the check ran and did not exit 0;
     * `"not_known"` — the check could not run (it timed out, was refused by a
       closed view, named a missing command, or the task has no visible check).
 
-  A result is never a refusal and never changes a verdict; it is a note for the
-  person accepting the run.
+  A result is never a verdict; a passing starting check refuses a submit unless
+  the task declares `check_already_passes` for documentation or refactoring.
+  The result is a note for the person accepting the run.
   """
 
   alias Harness.Drive.{Task, ThrowawayCopy}
@@ -24,7 +25,7 @@ defmodule Harness.Drive.StartingCheck do
 
   @key "_harness_starting_check"
 
-  @passed "this check already passed before the change"
+  @passed "this check already passed before the change, so it cannot show that the change works"
   @failed "this check did not pass before the change"
   @not_known "the starting-tree check result is not known"
 
@@ -46,24 +47,40 @@ defmodule Harness.Drive.StartingCheck do
     base = workspace_base(workspace)
     closed? = Keyword.get(opts, :closed_view, false) in [true, "closed", :closed]
 
-    try do
-      cond do
-        Map.get(task, :read_only, false) ->
-          not_known("the task has no visible check")
+    result =
+      try do
+        cond do
+          Map.get(task, :read_only, false) ->
+            not_known("the task has no visible check")
 
-        is_binary(Map.get(task, :test)) and Map.get(task, :test) != "" ->
-          in_copy(path, fn copy -> command_check(task, copy, closed?) end)
+          is_binary(Map.get(task, :test)) and Map.get(task, :test) != "" ->
+            in_copy(path, fn copy -> command_check(task, copy, closed?) end)
 
-        is_map(Map.get(task, :exunit)) ->
-          in_copy(path, fn copy -> exunit_check(task, copy, base, closed?) end)
+          is_map(Map.get(task, :exunit)) ->
+            in_copy(path, fn copy -> exunit_check(task, copy, base, closed?) end)
 
-        true ->
-          not_known("the task has no visible check")
+          true ->
+            not_known("the task has no visible check")
+        end
+      rescue
+        error -> not_known("the check raised: #{Exception.message(error)}")
+      catch
+        kind, reason -> not_known("the check failed: #{kind} #{inspect(reason)}")
       end
-    rescue
-      error -> not_known("the check raised: #{Exception.message(error)}")
-    catch
-      kind, reason -> not_known("the check failed: #{kind} #{inspect(reason)}")
+
+    Map.put(result, "override", override(task))
+  end
+
+  defp override(task) do
+    case Map.get(task, :check_already_passes) || Map.get(task, "check_already_passes") do
+      %{kind: kind, reason: reason} when is_binary(kind) and is_binary(reason) ->
+        %{"kind" => kind, "reason" => reason}
+
+      %{"kind" => kind, "reason" => reason} when is_binary(kind) and is_binary(reason) ->
+        %{"kind" => kind, "reason" => reason}
+
+      _ ->
+        nil
     end
   end
 
@@ -219,9 +236,18 @@ defmodule Harness.Drive.StartingCheck do
       "message" => Map.get(result, "message") || Map.get(result, :message) || @not_known,
       "command" => Map.get(result, "command") || Map.get(result, :command),
       "exit" => Map.get(result, "exit") || Map.get(result, :exit),
-      "reason" => Map.get(result, "reason") || Map.get(result, :reason)
+      "reason" => Map.get(result, "reason") || Map.get(result, :reason),
+      "override" => normalize_override(Map.get(result, "override") || Map.get(result, :override))
     }
   end
+
+  defp normalize_override(%{kind: kind, reason: reason}),
+    do: %{"kind" => kind, "reason" => reason}
+
+  defp normalize_override(%{"kind" => kind, "reason" => reason}),
+    do: %{"kind" => kind, "reason" => reason}
+
+  defp normalize_override(_), do: nil
 
   defp atomize(result) do
     %{
@@ -229,9 +255,13 @@ defmodule Harness.Drive.StartingCheck do
       message: result["message"],
       command: result["command"],
       exit: result["exit"],
-      reason: result["reason"]
+      reason: result["reason"],
+      override: atomize_override(result["override"])
     }
   end
+
+  defp atomize_override(%{"kind" => kind, "reason" => reason}), do: %{kind: kind, reason: reason}
+  defp atomize_override(_), do: nil
 
   defp workspace_path(%{path: path}) when is_binary(path), do: path
   defp workspace_path(%{"path" => path}) when is_binary(path), do: path

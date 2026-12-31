@@ -70,6 +70,46 @@ defmodule Harness.Drive.TaskKeysTest do
     end
   end
 
+  describe "check_already_passes" do
+    test "a valid documentation or refactoring override is parsed and joins the approved criterion lock" do
+      assert {:ok, plain} = task(code(""))
+      assert plain.check_already_passes == nil
+
+      for kind <- ["documentation", "refactoring"] do
+        assert {:ok, overridden} = task(code("check_already_passes: #{kind}: explain the change"))
+
+        assert overridden.check_already_passes == %{
+                 kind: kind,
+                 reason: "explain the change"
+               }
+
+        plain_item = Task.to_item(plain, "same-key")
+        overridden_item = Task.to_item(overridden, "same-key")
+        assert plain_item.criteria_lock != overridden_item.criteria_lock
+
+        assert Enum.any?(overridden_item.criteria, fn criterion ->
+                 criterion["check_already_passes"] == %{
+                   "kind" => kind,
+                   "reason" => "explain the change"
+                 }
+               end)
+      end
+    end
+
+    test "refuses an unknown kind, a missing reason and a read-only task" do
+      assert refused(code("check_already_passes: refactoring:")) =~ "reason"
+      assert refused(code("check_already_passes: refactoring")) =~ "kind and a reason"
+
+      assert refused(code("check_already_passes: cleanup: tidy")) =~
+               "documentation or refactoring"
+
+      assert refused(code("check_already_passes:\n  kind: refactoring\n  reason: tidy")) =~
+               "one line"
+
+      assert refused("read_only: true\ncheck_already_passes: refactoring: tidy") =~ "read-only"
+    end
+  end
+
   describe "fields: refused" do
     test "a scope written as fields, and a key that mixes fields and list items" do
       assert refused("test: true\nscope:\n  lib: x") =~ "scope is a list"

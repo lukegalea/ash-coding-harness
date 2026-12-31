@@ -91,6 +91,14 @@ defmodule Mix.Tasks.Harness.Acceptance do
 
       starting = Harness.Drive.StartingCheck.view(run)
       IO.puts(:stderr, "# starting check: #{starting.message}")
+
+      case starting.override do
+        %{kind: kind, reason: reason} ->
+          IO.puts(:stderr, "# check already passed: #{kind}: #{reason}")
+
+        _ ->
+          :ok
+      end
     else
       {:error, reason} -> Mix.raise(inspect(reason))
     end
