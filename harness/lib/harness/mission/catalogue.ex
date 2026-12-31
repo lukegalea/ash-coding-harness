@@ -149,7 +149,7 @@ defmodule Harness.Mission.Catalogue do
 
     kinds =
       for o <- observations,
-          o["type"] in ~w(compile test probe),
+          o["type"] in ~w(compile test exunit probe),
           is_nil(o["check"]),
           into: MapSet.new(),
           do: o["type"]
@@ -187,7 +187,91 @@ defmodule Harness.Mission.Catalogue do
         end
       end
 
-    commands ++ sandboxes
+    commands ++ sandboxes ++ exunit_specs(observations)
+  end
+
+  # The ExUnit check specs criteria carry: an `exunit` observation names a
+  # committed test (`file::test name`) or an `ac` tag and its suite. A check
+  # named by the observation keeps that id; otherwise the id is derived from the
+  # suite and the test file or ac value, and one run serves all observations of
+  # the same file (its envelope carries every test in the file).
+  defp exunit_specs(observations) do
+    specs =
+      observations
+      |> Enum.filter(fn o -> o["type"] == "exunit" end)
+      |> Enum.map(&exunit_spec/1)
+      |> Enum.reject(&is_nil/1)
+
+    specs
+    |> Enum.map(& &1["id"])
+    |> Enum.uniq()
+    |> Enum.map(fn id ->
+      group = Enum.filter(specs, &(&1["id"] == id))
+      Enum.find(group, &is_binary(&1["file"])) || hd(group)
+    end)
+  end
+
+  defp exunit_spec(o) do
+    suite = o["suite"]
+    test_ref = o["test"]
+    ac = o["ac"]
+    named_test = is_binary(test_ref) and test_ref != ""
+    named_ac = is_binary(ac) and ac != ""
+
+    cond do
+      not (is_binary(suite) and suite != "") ->
+        nil
+
+      named_test and not named_ac ->
+        case String.split(test_ref, "::", parts: 2) do
+          [file, name] when file != "" and name != "" ->
+            id = check_id(o) || exunit_id(suite, file, nil)
+
+            %{
+              "id" => id,
+              "kind" => "exunit",
+              "suite" => suite,
+              "test" => test_ref,
+              "file" => file
+            }
+            |> with_check_env(o)
+
+          _other ->
+            nil
+        end
+
+      named_ac and not named_test ->
+        id = check_id(o) || exunit_id(suite, nil, ac)
+
+        %{"id" => id, "kind" => "exunit", "suite" => suite, "ac" => ac}
+        |> with_check_env(o)
+
+      true ->
+        nil
+    end
+  end
+
+  defp check_id(o) do
+    check = o["check"]
+    if is_binary(check) and check != "", do: check
+  end
+
+  defp with_check_env(spec, o) do
+    case o["env"] do
+      names when is_list(names) and names != [] -> Map.put(spec, "env", names)
+      _ -> spec
+    end
+  end
+
+  defp exunit_id(suite, file, ac) do
+    slug = fn value ->
+      value
+      |> to_string()
+      |> String.replace(~r/[^A-Za-z0-9]+/, "_")
+      |> String.trim("_")
+    end
+
+    "exunit-" <> slug.(suite) <> "-" <> slug.(file || "ac_" <> to_string(ac))
   end
 
   @self_check_clauses [
