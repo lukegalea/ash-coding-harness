@@ -186,4 +186,143 @@ defmodule Harness.Drive.StartingCheckTest do
     assert result["result"] == "not_known"
     refute File.exists?(Path.join(missing, "mutated.txt"))
   end
+
+  defp linked_repo!(name) do
+    root = Harness.TestTmp.dir("starting-linked-#{name}")
+    repo = Path.join(root, "repo")
+    wt = Path.join(root, "wt")
+    File.mkdir_p!(Path.join(repo, "lib"))
+    File.write!(Path.join(repo, "lib/keep.txt"), "keep\n")
+    on_exit(fn -> File.rm_rf!(root) end)
+
+    git!(repo, ["init", "-q", "-b", "main"])
+    git!(repo, ["add", "."])
+    git!(repo, ["commit", "-qm", "base"])
+    git!(repo, ["worktree", "add", "-q", "-b", "side", wt, "main"])
+    {root, repo, wt}
+  end
+
+  defp linked_snapshot(wt) do
+    index = git!(wt, ["rev-parse", "--git-path", "index"])
+    config = git!(wt, ["rev-parse", "--git-path", "config"])
+
+    %{
+      head: git!(wt, ["rev-parse", "HEAD"]),
+      branch: git!(wt, ["rev-parse", "--abbrev-ref", "HEAD"]),
+      refs: git!(wt, ["for-each-ref"]),
+      index: :crypto.hash(:sha256, File.read!(Path.expand(index, wt))),
+      status: git!(wt, ["status", "--porcelain=v1", "-uall"]),
+      stash: git!(wt, ["stash", "list"]),
+      config: :crypto.hash(:sha256, File.read!(Path.expand(config, wt))),
+      diff: git!(wt, ["diff", "--no-ext-diff"]),
+      cached: git!(wt, ["diff", "--cached", "--no-ext-diff"])
+    }
+  end
+
+  test "a linked worktree copy keeps git state changes in the copy in both views" do
+    {_root, _repo, wt} = linked_repo!("commands")
+    git!(wt, ["config", "user.name", "writer"])
+    git!(wt, ["config", "user.email", "writer@example.test"])
+
+    commands = [
+      "echo x > new.txt; git add -A",
+      "echo x > commit.txt && git add -A && git -c user.name=t -c user.email=t@x commit -qm c",
+      "git checkout -q -b other",
+      "git config --local foo.bar baz"
+    ]
+
+    closed_available = Harness.Execution.ClosedChildView.available?()
+
+    for closed <- [false, true],
+        closed == false or closed_available,
+        command <- commands do
+      before = linked_snapshot(wt)
+      result = StartingCheck.run(task(command), wt, closed_view: closed)
+
+      if not closed do
+        assert result["result"] == "passed",
+               "command #{inspect(command)} closed=#{closed} returned #{inspect(result)}"
+      else
+        assert result["result"] != "not_known"
+      end
+
+      assert linked_snapshot(wt) == before,
+             "command #{inspect(command)} closed=#{closed} changed the real worktree"
+    end
+  end
+
+  test "a linked worktree ExUnit check reads its base commit from the copy" do
+    root = Harness.TestTmp.dir("starting-linked-exunit")
+    repo = Path.join(root, "repo")
+    wt = Path.join(root, "wt")
+    File.mkdir_p!(Path.join(repo, "lib"))
+    File.mkdir_p!(Path.join(repo, "test"))
+    on_exit(fn -> File.rm_rf!(root) end)
+
+    File.write!(Path.join(repo, "mix.exs"), """
+    defmodule LinkedExUnit.MixProject do
+      use Mix.Project
+      def project, do: [app: :linked_exunit, version: "0.1.0", elixir: "~> 1.20"]
+    end
+    """)
+
+    File.write!(
+      Path.join(repo, "lib/linked_exunit.ex"),
+      "defmodule LinkedExUnit do\n  def value, do: :ok\nend\n"
+    )
+
+    File.write!(Path.join(repo, "test/test_helper.exs"), "ExUnit.start()\n")
+
+    File.write!(Path.join(repo, "test/linked_test.exs"), """
+    defmodule LinkedTest do
+      use ExUnit.Case
+      test "works" do
+        assert LinkedExUnit.value() == :ok
+      end
+    end
+    """)
+
+    git!(repo, ["init", "-q", "-b", "main"])
+    git!(repo, ["add", "."])
+    git!(repo, ["commit", "-qm", "base"])
+    git!(repo, ["worktree", "add", "-q", "-b", "side", wt, "main"])
+    base = git!(wt, ["rev-parse", "HEAD"])
+    before = linked_snapshot(wt)
+
+    {:ok, exunit_task} =
+      Task.parse("""
+      ---
+      title: Linked ExUnit starting check
+      scope:
+        - lib/**
+        - test/**
+      exunit:
+        suite: unit
+        test: test/linked_test.exs::works
+      ---
+      Keep the test passing.
+      """)
+
+    result = StartingCheck.run(exunit_task, %{path: wt, base: base}, closed_view: false)
+    assert result["result"] == "passed"
+    assert linked_snapshot(wt) == before
+  end
+
+  test "the copy parent is mode 0700 and file times are kept" do
+    dir = Harness.TestTmp.dir("starting-copy-meta")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    file = Path.join(dir, "kept.txt")
+    File.write!(file, "keep\n")
+    time = {{2020, 1, 2}, {3, 4, 5}}
+    File.touch!(file, time)
+
+    {:ok, copy} = Harness.Drive.ThrowawayCopy.copy(dir)
+    on_exit(fn -> Harness.Drive.ThrowawayCopy.remove(copy) end)
+
+    parent = Path.dirname(copy)
+    assert Bitwise.band(File.stat!(parent).mode, 0o077) == 0
+    assert File.stat!(Path.join(copy, "kept.txt")).mtime == File.stat!(file).mtime
+    assert File.read!(Path.join(copy, "kept.txt")) == "keep\n"
+  end
 end
