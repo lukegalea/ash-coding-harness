@@ -354,7 +354,8 @@ defmodule Harness.Execution.ChildEnvTest do
 
   describe "call sites: every child that runs repository or agent code" do
     # These run real children under the strict profile, so the host must be
-    # able to provide the closed view; test_helper excludes them elsewhere.
+    # able to provide the closed view; a developer may opt out on such a host
+    # with HARNESS_SKIP_CLOSED_VIEW_TESTS=1 (never in CI or a required view).
     @describetag :closed_view
     test "checks (command): no credential in either profile; a declared name arrives", %{dir: dir} do
       cmd =
