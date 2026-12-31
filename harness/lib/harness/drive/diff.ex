@@ -31,9 +31,8 @@ defmodule Harness.Drive.Diff do
     base_ref = if base in [nil, :no_base], do: "HEAD", else: base
     candidate_result = candidate_tree(worktree, base)
 
-    with {:ok, base_tree} <- tree_of(worktree, base_ref),
-         {:ok, sub_changes} <-
-           Harness.Mission.SubmoduleChanges.changed(
+    sub_changes =
+      case Harness.Mission.SubmoduleChanges.changed(
              worktree,
              base_ref,
              case candidate_result do
@@ -41,28 +40,34 @@ defmodule Harness.Drive.Diff do
                {:error, _} -> nil
              end
            ) do
-      case candidate_result do
-        {:ok, candidate} ->
-          with {:ok, patch} <- tree_patch(worktree, base_tree, candidate),
-               {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
-            result(worktree, entries, sub_changes, patch, candidate, opts)
-          end
+        {:ok, changes} -> changes
+        {:error, _} -> []
+      end
 
-        {:error, reason} ->
-          if sub_changes == [] do
-            IO.warn("the diff could not be read from trees: " <> reason_text(reason))
-            {:error, reason}
-          else
+    if match?({:error, _}, candidate_result) and sub_changes == [] do
+      {:error, reason} = candidate_result
+      IO.warn("the diff could not be read from trees: " <> reason_text(reason))
+      {:error, reason}
+    else
+      with {:ok, base_tree} <- tree_of(worktree, base_ref) do
+        case candidate_result do
+          {:ok, candidate} ->
+            with {:ok, patch} <- tree_patch(worktree, base_tree, candidate),
+                 {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
+              result(worktree, entries, sub_changes, patch, candidate, opts)
+            end
+
+          {:error, _reason} ->
             # The candidate tree cannot be built (for example a nested
             # repository with no commit yet), but the submodule change must
             # still be named in the diff.
             result(worktree, [], sub_changes, "", nil, opts)
-          end
+        end
+      else
+        {:error, reason} = error ->
+          IO.warn("the diff could not be read from trees: " <> reason_text(reason))
+          error
       end
-    else
-      {:error, reason} = error ->
-        IO.warn("the diff could not be read from trees: " <> reason_text(reason))
-        error
     end
   end
 
