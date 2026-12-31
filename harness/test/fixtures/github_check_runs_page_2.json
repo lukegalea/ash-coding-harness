@@ -1,0 +1,6 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    {"id": 503, "name": "lint", "status": "completed", "conclusion": "failure"}
+  ]
+}

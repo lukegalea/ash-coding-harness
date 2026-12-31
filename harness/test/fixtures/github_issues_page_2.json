@@ -1,0 +1,11 @@
+[
+  {
+    "id": 1003,
+    "number": 9,
+    "title": "Another issue",
+    "body": null,
+    "state": "closed",
+    "labels": [],
+    "user": {"login": "bob"}
+  }
+]
