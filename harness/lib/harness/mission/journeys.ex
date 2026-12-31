@@ -184,7 +184,7 @@ defmodule Harness.Mission.Journeys do
     full =
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
-    case System.cmd("/bin/sh", ["-c", full]) do
+    case System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child()) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, out}
     end

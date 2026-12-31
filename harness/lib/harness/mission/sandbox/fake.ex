@@ -74,7 +74,7 @@ defmodule Harness.Mission.Sandbox.Fake do
     {preflight, _} =
       System.cmd("/bin/sh", ["-c", "pwd && ls mix.exs 2>&1"], cd: dir, stderr_to_stdout: true)
 
-    case System.cmd("/bin/sh", ["-c", full], env: Harness.Mission.Checks.child_env()) do
+    case System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child()) do
       {_out, 124} ->
         {:ok,
          %{

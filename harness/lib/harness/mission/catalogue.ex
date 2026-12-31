@@ -171,7 +171,7 @@ defmodule Harness.Mission.Catalogue do
     commands =
       for o <- observations,
           is_binary(o["command"]) and is_binary(o["check"]),
-          do: %{"id" => o["check"], "kind" => "command", "command" => o["command"]}
+          do: command_spec(o)
 
     sandboxes =
       for o <- observations,
@@ -272,6 +272,17 @@ defmodule Harness.Mission.Catalogue do
     end
 
     "exunit-" <> slug.(suite) <> "-" <> slug.(file || "ac_" <> to_string(ac))
+  end
+
+  # A command check spec; an observation's `env` names (a task's declared variables,
+  # `Harness.Drive.Task`) ride along so the check's child receives them.
+  defp command_spec(o) do
+    spec = %{"id" => o["check"], "kind" => "command", "command" => o["command"]}
+
+    case o["env"] do
+      names when is_list(names) and names != [] -> Map.put(spec, "env", names)
+      _ -> spec
+    end
   end
 
   @self_check_clauses [

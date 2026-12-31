@@ -185,7 +185,10 @@ defmodule Harness.Tools.Kit do
 
     with :ok <- PathScope.check_command(args["__write_scope"], command),
          :ok <- ShellGuard.check(root, command) do
-      Kit.Shell.run(root, command, timeout: arg(args, "timeout"))
+      Kit.Shell.run(root, command,
+        timeout: arg(args, "timeout"),
+        env: Harness.Execution.ChildEnv.for_child()
+      )
     end
   end
 
@@ -199,7 +202,11 @@ defmodule Harness.Tools.Kit do
   # The workspace's Mix app, resolved as the `run` catalog's mix verbs resolve it: one
   # project at the root of a foreign task repository, `harness/` in the harness's own.
   defp run(root, "diagnostics", _args),
-    do: Kit.Diagnostics.run(root, project: app_rel(root))
+    do:
+      Kit.Diagnostics.run(root,
+        project: app_rel(root),
+        env: Harness.Execution.ChildEnv.for_child()
+      )
 
   # Structured edits (engine 3.3).
   defp run(root, "edit_symbol", args) do

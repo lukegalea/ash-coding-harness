@@ -53,7 +53,6 @@ defmodule Harness.Mission.ExUnitCheck do
   def run(worktree, spec) do
     worktree = Path.expand(worktree)
     id = spec["id"] || "exunit"
-    suite = spec["suite"]
     command = command_text(spec)
 
     case execute(worktree, spec) do
@@ -87,7 +86,7 @@ defmodule Harness.Mission.ExUnitCheck do
     case selector(spec) do
       {:ok, {:file, file}} -> "mix test #{file} --formatter HarnessMissionExUnitFormatter"
       {:ok, {:ac, ac}} -> "mix test --only ac:#{ac} --formatter HarnessMissionExUnitFormatter"
-      :error -> "mix test --formatter HarnessMissionExUnitFormatter"
+      _ -> "mix test --formatter HarnessMissionExUnitFormatter"
     end
   end
 
@@ -199,7 +198,7 @@ defmodule Harness.Mission.ExUnitCheck do
     with {:ok, extract} <- extract_base_test_tree(worktree, root, base_rev, repo_test),
          base_test_dir = Path.join(extract, repo_test),
          :ok <- check_base_test_tree(base_test_dir, selector),
-         {:ok, overlay} <- build_overlay(worktree, root, mixdir, mix_rel, base_test_dir),
+         {:ok, overlay} <- build_overlay(root, mixdir, mix_rel, base_test_dir),
          {:ok, args} <- run_args(selector) do
       args =
         args ++
@@ -287,7 +286,7 @@ defmodule Harness.Mission.ExUnitCheck do
   # The overlay is a mix project directory outside the workspace: the candidate's
   # project entries are symlinked beside the base commit's test tree, with a
   # wrapper test_helper that loads the injected formatter and then the base helper.
-  defp build_overlay(worktree, root, mixdir, mix_rel, base_test_dir) do
+  defp build_overlay(root, mixdir, mix_rel, base_test_dir) do
     overlay_parent = Path.join(root, "overlay-root")
     overlay = Path.join(overlay_parent, Path.basename(mixdir))
     File.mkdir_p!(overlay)

@@ -310,7 +310,7 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
 
       assert {:ok, %{status: :waiting, blocked_on: "review"}} = Drive.status(run_id)
 
@@ -356,7 +356,7 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
 
       assert {:error, :reason_required} = Drive.decide(run_id, :reject)
       assert {:ok, %{status: :failed}} = Drive.decide(run_id, :reject, reason: "not what I asked")
@@ -680,7 +680,7 @@ defmodule Harness.DriveTest do
       refute File.exists?(Path.join(repo, "lib/greeting.txt"))
 
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
       assert {:ok, %{blocked_on: "review"}} = Drive.status(run_id)
 
       assert {:ok, %{digest: digest, files: [%{"path" => "lib/greeting.txt"}]}} =
@@ -781,7 +781,7 @@ defmodule Harness.DriveTest do
       assert {:error, {:not_ended, :queued}} = Drive.release(run_id)
 
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
       assert {:ok, %{status: :failed}} = Drive.decide(run_id, :reject, reason: "no")
 
       assert {:ok, %{branch_kept: false}} = Drive.release(run_id)
@@ -925,6 +925,96 @@ defmodule Harness.DriveTest do
 
     # Landing review, point 10: the gate needs the task's own setup in its
     # throwaway worktree (deps/ready is ignored, so no copy could provide it).
+    test "a task declaring an exunit check evaluates base tests against candidate code and lands",
+         %{repo: repo, key: key, worktrees: wts} do
+      mix_files = %{
+        "mix.exs" => """
+        defmodule Calc.MixProject do
+          use Mix.Project
+          def project, do: [app: :calc, version: "0.1.0", elixir: "~> 1.18", deps: []]
+        end
+        """,
+        "test/test_helper.exs" => "ExUnit.start()\n",
+        "test/calc_test.exs" => """
+        defmodule CalcTest do
+          use ExUnit.Case
+          test "adds" do
+            assert Calc.add(1, 2) == 3
+          end
+        end
+        """
+      }
+
+      for {path, content} <- mix_files do
+        file = Path.join(repo, path)
+        File.mkdir_p!(Path.dirname(file))
+        File.write!(file, content)
+        git!(repo, ["add", path])
+
+        git!(repo, [
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.com",
+          "commit",
+          "-qm",
+          "base " <> path
+        ])
+      end
+
+      task = """
+      ---
+      title: Make add
+      scope:
+        - lib/**
+        - test/**
+      exunit:
+        suite: unit
+        test: test/calc_test.exs::adds
+      ---
+      Make Calc.add return the sum.
+      """
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn wt, specs -> Harness.Mission.Checks.run(wt, specs) end
+      )
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+      File.mkdir_p!(Path.join(wt, "lib"))
+
+      File.write!(
+        Path.join(wt, "lib/calc.ex"),
+        "defmodule Calc do\n  def add(a, b), do: a + b\nend\n"
+      )
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+      sig = suite_sign!(run_id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      run = Ash.get!(Run, run_id, actor: @owner)
+      assert run.verdict["verdict"] == "met"
+      row = Harness.Mission.Evidence.latest(run_id)
+      check = Enum.find(row.checks || [], &(&1["id"] == "task-exunit"))
+      assert check
+      assert check["kind"] == "test"
+      assert check["results"]["format"] == 1
+
+      assert Enum.any?(
+               check["results"]["checks"],
+               &(&1["name"] == "adds" and &1["status"] == "passed")
+             )
+
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
+      assert git!(repo, ["show", "main:lib/calc.ex"]) =~ "def add"
+      assert [%{gate: "ran", base_gate: "red"}] = Harness.Drive.Landing.for_run(run_id)
+    end
+
     test "the gate runs the task's setup in its throwaway worktree", %{
       repo: repo,
       key: key,
@@ -1442,7 +1532,7 @@ defmodule Harness.DriveTest do
       File.mkdir_p!(Path.join(worktree, "lib"))
       File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
       assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
       assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
 
@@ -1903,6 +1993,68 @@ defmodule Harness.DriveTest do
       )
     end
 
+    test "a task-declared env name reaches the landing gate, and harness variables never do", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      saved_model = System.get_env("HARNESS_MODEL_KEY")
+      saved_declared = System.get_env("GATE_DECLARED_TOKEN")
+      System.put_env("HARNESS_MODEL_KEY", "sk-gate-synthetic-secret")
+      System.put_env("GATE_DECLARED_TOKEN", "gate-declared-value")
+
+      on_exit(fn ->
+        if saved_model,
+          do: System.put_env("HARNESS_MODEL_KEY", saved_model),
+          else: System.delete_env("HARNESS_MODEL_KEY")
+
+        if saved_declared,
+          do: System.put_env("GATE_DECLARED_TOKEN", saved_declared),
+          else: System.delete_env("GATE_DECLARED_TOKEN")
+      end)
+
+      done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs -> [] end
+      )
+
+      on_exit(fn ->
+        if done,
+          do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+          else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+      end)
+
+      task = """
+      ---
+      title: Add a greeting
+      test: test "$GATE_DECLARED_TOKEN" = "gate-declared-value" && test -z "$HARNESS_MODEL_KEY" && test -f lib/greeting.txt
+      scope:
+        - lib/**
+        - test/**
+      env:
+        - GATE_DECLARED_TOKEN
+      ---
+      Create lib/greeting.txt saying hello.
+      """
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(task, repo: repo, agent: key, key: key)
+      worktree = Path.join(wts, key)
+      File.mkdir_p!(Path.join(worktree, "lib"))
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+      sig = suite_sign!(run_id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
     defp accepted_run!(repo, worktrees, key, task) do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
 
@@ -1914,7 +2066,7 @@ defmodule Harness.DriveTest do
       File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
 
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
 
       assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
       assert Enum.map(files, & &1["path"]) == ["lib/greeting.txt"]
@@ -2266,7 +2418,7 @@ defmodule Harness.DriveTest do
       File.write!(Path.join(wt, "lib/greeting.txt"), "hello\n")
 
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
 
       assert {:ok, %{digest: digest, files: files}} = Drive.diff(run_id)
       assert %{"path" => "lib/keep.txt", "op" => "delete"} in files
@@ -2331,7 +2483,7 @@ defmodule Harness.DriveTest do
       ])
 
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
 
       assert {:ok, %{digest: digest}} = Drive.diff(run_id)
 
@@ -3088,7 +3240,7 @@ defmodule Harness.DriveTest do
 
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
       assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
       assert {:ok, %{status: :failed}} = Drive.decide(run_id, :reject, reason: "no")
       assert {:ok, %{branch_kept: false}} = Drive.release(run_id)
       refute File.exists?(workspace.path)

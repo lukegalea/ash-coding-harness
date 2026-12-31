@@ -84,7 +84,12 @@ defmodule Harness.Edit.Validate do
         rel |> Path.expand(Path.expand(root)) |> Path.relative_to(abs) |> Kit.shq()
       end)
 
-    case Kit.sh(abs, "mix format " <> args, @format_timeout_s) do
+    case Kit.sh(
+           abs,
+           "mix format " <> args,
+           @format_timeout_s,
+           Harness.Execution.ChildEnv.for_child()
+         ) do
       {0, _} -> :formatted
       {code, out} -> {:not_formatted, code, tail(out)}
     end
@@ -105,7 +110,9 @@ defmodule Harness.Edit.Validate do
     if Keyword.get(opts, :check, true) do
       results =
         Enum.map(projects, fn {project, rels} ->
-          dopts = Keyword.merge([project: project, touched: rels], opts[:diagnostics_opts] || [])
+          dopts =
+            [project: project, touched: rels, env: Harness.Execution.ChildEnv.for_child()]
+            |> Keyword.merge(opts[:diagnostics_opts] || [])
 
           case Diagnostics.run(root, dopts) do
             {:ok, result} -> result

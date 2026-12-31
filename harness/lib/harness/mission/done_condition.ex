@@ -176,8 +176,11 @@ defmodule Harness.Mission.DoneCondition do
   # differ from the one that lands.
   defp with_base(specs, base) do
     Enum.map(specs, fn
-      %{"kind" => "sandbox"} = spec when is_binary(base) -> Map.put_new(spec, "base", base)
-      spec -> spec
+      %{"kind" => kind} = spec when kind in ["sandbox", "exunit"] and is_binary(base) ->
+        Map.put_new(spec, "base", base)
+
+      spec ->
+        spec
     end)
   end
 

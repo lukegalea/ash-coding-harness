@@ -24,8 +24,7 @@ defmodule HarnessMissionExUnitFormatter do
   def handle_cast({:suite_finished, _times}, %{out: out} = state) when is_binary(out) do
     envelope = %{
       "format" => 1,
-      "checks" =>
-        Enum.sort_by(state.checks, &{&1["file"] || "", &1["name"] || ""})
+      "checks" => Enum.sort_by(state.checks, &{&1["file"] || "", &1["name"] || ""})
     }
 
     File.mkdir_p!(Path.dirname(out))

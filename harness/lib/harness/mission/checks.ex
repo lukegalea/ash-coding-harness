@@ -52,7 +52,7 @@ defmodule Harness.Mission.Checks do
     argv = spec["argv"] || []
     command = Enum.map_join(["mix", "test" | argv], " ", &quote_shell/1)
 
-    case sh(Path.join(worktree, "harness"), command) do
+    case sh(Path.join(worktree, "harness"), command, allowed_env(spec)) do
       {:ok, exit, out} ->
         report = TestReport.parse(out)
 
@@ -68,8 +68,8 @@ defmodule Harness.Mission.Checks do
     end
   end
 
-  defp run_one(worktree, %{"kind" => "compile", "id" => id}) do
-    case sh(Path.join(worktree, "harness"), "mix compile") do
+  defp run_one(worktree, %{"kind" => "compile", "id" => id} = spec) do
+    case sh(Path.join(worktree, "harness"), "mix compile", allowed_env(spec)) do
       {:ok, exit, out} ->
         warnings =
           out
@@ -99,7 +99,7 @@ defmodule Harness.Mission.Checks do
         run
       end
 
-    case sh(dir, command) do
+    case sh(dir, command, allowed_env(spec)) do
       {:ok, exit, out} -> record(id, "probe", run, exit, out, nil)
       :error -> nil
     end
@@ -112,7 +112,7 @@ defmodule Harness.Mission.Checks do
     dir = Path.expand(spec["cwd"] || ".", worktree)
 
     if dir == worktree or String.starts_with?(dir, worktree <> "/") do
-      case sh(dir, command) do
+      case sh(dir, command, allowed_env(spec)) do
         {:ok, exit, out} -> record(id, "probe", command, exit, out, nil)
         :error -> nil
       end
@@ -133,6 +133,13 @@ defmodule Harness.Mission.Checks do
   end
 
   defp run_one(_worktree, _spec), do: nil
+
+  # The variable names a task declared for its checks (`spec["env"]`): part of the
+  # approved criterion, passed in both profiles.
+  defp allowed_env(%{"env" => names}) when is_list(names),
+    do: Enum.filter(names, &is_binary/1)
+
+  defp allowed_env(_spec), do: []
 
   defp record(id, kind, command, exit, out, counts) do
     %{
@@ -504,29 +511,20 @@ defmodule Harness.Mission.Checks do
     end
   end
 
-  # The A/B driver hands its run the pristine checkout's paths, and its own switches,
-  # through the environment (`HARNESS_CATALOGUE_ROOT`, `HARNESS_BENCH_*`, ...). A check's
-  # child process must not inherit them: the evaluator runs the same suite from the driver's
-  # shell, without them, so a check that saw them could pass where the evaluator fails (a run
-  # once edited the catalogue to read `HARNESS_CATALOGUE_ROOT`, which the done-check's suite
-  # inherited and the evaluator's did not).
-  @bench_env ~w(HARNESS_CATALOGUE_ROOT HARNESS_MISSION_KEY)
-
-  @doc false
-  # Public for tests: the unset entries for `System.cmd/3`'s `:env`.
-  @spec child_env(Enumerable.t()) :: [{String.t(), nil}]
-  def child_env(env \\ System.get_env()) do
-    for {key, _} <- env,
-        key in @bench_env or String.starts_with?(key, "HARNESS_BENCH_"),
-        do: {key, nil}
-  end
-
+  # Every check child runs with the one child environment
+  # (`Harness.Execution.ChildEnv`): in any profile no credential and no
+  # `HARNESS_*` variable, and under the strict profile only the clean list —
+  # plus the names the task declared for this check (`spec["env"]`, part of the
+  # approved criterion), which arrive in both profiles.
+  #
   # `System.cmd` only (AGENTS.md): the cwd rides on `sh -c`, the cap on `timeout`.
-  defp sh(cwd, command) do
+  defp sh(cwd, command, allowed \\ []) do
     full =
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
-    case System.cmd("/bin/sh", ["-c", full], env: child_env()) do
+    case System.cmd("/bin/sh", ["-c", full],
+           env: Harness.Execution.ChildEnv.for_child(allowed: allowed)
+         ) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, scrub(out)}
     end
@@ -534,14 +532,14 @@ defmodule Harness.Mission.Checks do
     _ -> :error
   end
 
-  # Like `sh/2` but the output is not scrubbed: `-z` reads are NUL-separated,
+  # Like `sh/3` but the output is not scrubbed: `-z` reads are NUL-separated,
   # and scrub/1 replaces the NUL byte with text. The output still goes through
   # the same timeout and shell as every other check read.
   defp sh_raw(cwd, command) do
     full =
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
-    case System.cmd("/bin/sh", ["-c", full], env: child_env()) do
+    case System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child()) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, out}
     end

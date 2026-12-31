@@ -253,7 +253,9 @@ defmodule Harness.Edit.Facade do
     # with the message as output.
     result =
       try do
-        {out, code} = System.cmd("/bin/sh", ["-c", full])
+        {out, code} =
+          System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child())
+
         {code, out}
       rescue
         e -> {-1, Exception.message(e)}
