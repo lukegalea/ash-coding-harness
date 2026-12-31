@@ -92,6 +92,7 @@ defmodule Harness.Drive.ListRunsTest do
                  :park_evidence,
                  :needed,
                  :child_isolation,
+                 :starting_check,
                  :created_at
                ])
              )
@@ -99,6 +100,7 @@ defmodule Harness.Drive.ListRunsTest do
       assert is_binary(row.run_id)
       assert %{available: available} = row.child_isolation
       assert is_boolean(available)
+      assert %{result: "not_known"} = row.starting_check
     end
 
     # Newest first: the last row is the oldest run.
