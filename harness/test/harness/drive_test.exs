@@ -257,6 +257,28 @@ defmodule Harness.DriveTest do
       %{repo: repo, key: key, workspace: workspace}
     end
 
+    test "a mission admits the agents delegate_to names, at their latest published versions",
+         %{repo: repo, key: key, workspace: workspace} do
+      # an unknown key refuses the define before any approval exists
+      assert {:error, [reason]} =
+               Drive.submit(@task,
+                 repo: repo,
+                 key: "delegate-unknown",
+                 delegate_to: ["no.such.agent"]
+               )
+
+      assert reason =~ "no published version"
+
+      ScriptedModel.script!(["SYNTHETIC: done."])
+
+      assert {:ok, %{mission_id: mission_id}} =
+               Drive.submit(@task, workspace: workspace.id, agent: key, delegate_to: [key])
+
+      assert {:ok, mission} = Ash.get(Harness.Execution.Mission, mission_id, actor: @owner)
+      assert [%{"key" => ^key, "version_id" => version_id}] = mission.admitted_agents
+      assert is_binary(version_id)
+    end
+
     test "a run whose result passes its test completes; the diff, verdict and events read back",
          %{repo: repo, key: key, workspace: workspace} do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
