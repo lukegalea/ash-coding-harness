@@ -18,7 +18,12 @@ WT=/workspace/.worktrees/gate-$SAFE
 OUT="$GATE_STATE/gate-$SAFE"
 TESTDB=harness_test_g_$(printf '%s' "$SAFE" | tr 'A-Z' 'a-z')
 rm -rf "$OUT"; mkdir -p "$OUT"
-git worktree remove --force "$WT" 2>/dev/null; rm -rf "$WT"; git worktree prune
+# A global `git worktree prune` here would delete the admin entries of any
+# concurrently running lane's worktrees whose `.git` is temporarily absent
+# (the bench hides worktrees mid-run by stashing the gitfile), breaking
+# those lanes out from under them. `worktree remove --force` on this gate's
+# own path already cleans its own entry.
+git worktree remove --force "$WT" 2>/dev/null; rm -rf "$WT"
 git worktree add -q --detach "$WT" "$REF" || { echo "FATAL: no ref $REF"; exit 2; }
 echo "worktree $(git -C "$WT" log --oneline -1)"
 # Vendors: symlink the shared clone when the ref pins its current HEAD; when a

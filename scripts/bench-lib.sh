@@ -83,6 +83,16 @@ bench_attach() {
   [ -f "$link" ] || return 0
   rm -rf "${wt:?}/.git"
   mv "$link" "$wt/.git"
+  # The shared repository may have pruned this worktree's admin entry while
+  # the link was stashed (any `git worktree prune` on the shared repository
+  # sees a hidden worktree as stale — its `.git` is absent by design). The
+  # gitfile then dangles and every `git -C <wt>` fails. `worktree repair`
+  # re-establishes the entry from the gitfile.
+  git -C "$wt" rev-parse --git-dir >/dev/null 2>&1 || git -C "$wt" worktree repair >/dev/null 2>&1 || true
+  git -C "$wt" rev-parse --git-dir >/dev/null 2>&1 || {
+    echo "bench_attach: $wt link is dangling and repair failed" >&2
+    return 1
+  }
 }
 
 # bench_hide_and_baseline <worktree> -> prints the baseline commit sha (a commit of the
