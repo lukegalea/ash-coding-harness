@@ -229,7 +229,13 @@ defmodule Harness.Dev.Seeds do
               %{"target" => "Harness.ToolCall.memory_search"},
               %{"target" => "Harness.ToolCall.handle_peek"},
               %{"target" => "Harness.ToolCall.handle_grep"}
-            ],
+            ]
+            |> then(fn toolset ->
+              if introspection_tools?(),
+                do: toolset,
+                else:
+                  Enum.reject(toolset, &(&1["target"] in @introspection_targets))
+            end),
             # Publish requires ALL of max_steps, max_tool_calls, deadline
             # (seconds), token_budget, max_repairs (vendor guard, one
             # "limits: X is not set" each). A describe+edit+confirm task
@@ -289,6 +295,34 @@ defmodule Harness.Dev.Seeds do
       )
     end
   end
+
+  # The daemon-backed introspection bullet of the agent instructions;
+  # replaced with a withheld line when `:introspection_tools` is off (the
+  # bench's legibility arm).
+  @daemon_bullet """
+  Daemon tools (ask about the workspace's Ash code as a compiled domain):
+  - ash_describe, ash_search, ash_context, ash_validate: inspect the DSL.
+  - ash_can, ash_forbidden, ash_rules, ash_transitions, ash_processes,
+    ash_process_instance, ash_decisions: introspect the domain's behavior.
+  - ash_daemon_status: check the daemon is alive.
+  - ash_reload: reload the daemon's view after code changes.
+  """
+
+
+  # The daemon-backed introspection toolset targets (AshAgentTools cards).
+  # `ash_edit` is NOT one: it is the edit facade, not introspection.
+  @introspection_targets ~w(
+    Harness.ToolCall.ash_describe Harness.ToolCall.ash_search
+    Harness.ToolCall.ash_context Harness.ToolCall.ash_validate
+    Harness.ToolCall.ash_can Harness.ToolCall.ash_forbidden
+    Harness.ToolCall.ash_rules Harness.ToolCall.ash_transitions
+    Harness.ToolCall.ash_processes Harness.ToolCall.ash_process_instance
+    Harness.ToolCall.ash_decisions Harness.ToolCall.ash_reload
+    Harness.ToolCall.ash_daemon_status
+  )
+
+  defp introspection_tools?,
+    do: Application.get_env(:harness, :introspection_tools, true)
 
   @doc false
   def instructions do
@@ -371,6 +405,21 @@ defmodule Harness.Dev.Seeds do
       handle you can read. git.push is reserved (no force field exists in
       its shape; pushes gate to a person).
     """
+
+    base =
+      if introspection_tools?() do
+        base
+      else
+        base
+        |> String.replace(
+          @daemon_bullet,
+          "- (the Ash introspection tools are withheld for this run.)\n"
+        )
+        |> String.replace(
+          "    When a question is about a resource's schema or state, answer it with\n    ash_describe rather than re-reading source files: it is more direct\n    and keeps your token history small.\n",
+          ""
+        )
+      end
 
     if Harness.Action.Catalog.published?(),
       do: String.replace(base, shell_bullet, run_bullet),
