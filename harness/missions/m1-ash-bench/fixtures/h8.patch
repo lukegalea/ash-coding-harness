@@ -46,7 +46,7 @@ index b36be52..0df42fc 100644
    @spec from_tool_call(map()) :: t() | nil
    def from_tool_call(%{"tool" => "apply_edit"} = row) do
      result = decode(row["result"])
-     args = decode(row["args"])
+     args = Harness.ToolArgs.arguments(row["args"])
      ok? = result["ok"] == true
 -    error = result["error"]
  

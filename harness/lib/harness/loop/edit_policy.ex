@@ -69,23 +69,14 @@ defmodule Harness.Loop.EditPolicy do
     end)
   end
 
-  defp call_parts(%{function: %{name: name, arguments: args}}), do: {name, decode(args)}
+  defp call_parts(%{function: %{name: name, arguments: args}}),
+    do: {name, Harness.ToolArgs.arguments(args)}
 
   defp call_parts(%{"function" => %{"name" => name, "arguments" => args}}),
-    do: {name, decode(args)}
+    do: {name, Harness.ToolArgs.arguments(args)}
 
-  defp call_parts(%{name: name, arguments: args}), do: {name, decode(args)}
+  defp call_parts(%{name: name, arguments: args}), do: {name, Harness.ToolArgs.arguments(args)}
   defp call_parts(_), do: {"unknown", %{}}
-
-  defp decode(args) when is_binary(args) do
-    case Jason.decode(args) do
-      {:ok, map} when is_map(map) -> map
-      _ -> %{}
-    end
-  end
-
-  defp decode(args) when is_map(args), do: args
-  defp decode(_), do: %{}
 
   # The turn's plain-edit calls big enough to steer on: `{path, lines, kind}`.
   # Only the plain `edit` counts — a call that already went through
@@ -93,15 +84,13 @@ defmodule Harness.Loop.EditPolicy do
   #
   # Tool arguments arrive wrapped (`%{"input" => %{...}}`, the Ash action
   # input the package serializes) or bare (the shape the unit tests and a
-  # direct host integration pass); read the wrapped one first.
+  # direct host integration pass); `Harness.ToolArgs.arguments/1` reads both.
   defp big_edits(calls) do
     Enum.flat_map(calls, fn {name, args} ->
-      input = args["input"] || args
-
       with "edit" <- base(name),
-           path when is_binary(path) <- input["path"],
+           path when is_binary(path) <- args["path"],
            kind when kind != nil <- kind(path),
-           n <- lines(input["old_text"], input["new_text"]),
+           n <- lines(args["old_text"], args["new_text"]),
            true <- n >= @min_lines do
         [{path, n, kind}]
       else

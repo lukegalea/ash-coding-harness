@@ -174,7 +174,7 @@ defmodule Harness.Intent.Record do
   @spec from_tool_call(map()) :: t() | nil
   def from_tool_call(%{"tool" => "apply_edit"} = row) do
     result = decode(row["result"])
-    args = decode(row["args"])
+    args = Harness.ToolArgs.arguments(row["args"])
     ok? = result["ok"] == true
     error = result["error"]
 
@@ -213,7 +213,7 @@ defmodule Harness.Intent.Record do
   # and stays the census's gap signal.
   def from_tool_call(%{"tool" => "run"} = row) do
     result = decode(row["result"])
-    args = decode(row["args"])
+    args = Harness.ToolArgs.arguments(row["args"])
     ok? = result["ok"] == true
     payload = result["result"] || %{}
     verb = args["verb"] || payload["verb"]
@@ -351,9 +351,7 @@ defmodule Harness.Intent.Record do
   defp decode(%{} = m), do: m
   defp decode(_), do: %{}
 
-  # The path the call named, from the journal's raw arguments (bare or
-  # wrapped, per the Ash action input the package serializes).
+  # The path the call named, from the unwrapped arguments.
   defp arg_path(%{"path" => path}) when is_binary(path), do: path
-  defp arg_path(%{"input" => %{"path" => path}}) when is_binary(path), do: path
   defp arg_path(_), do: nil
 end

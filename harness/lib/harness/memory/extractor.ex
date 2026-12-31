@@ -258,7 +258,7 @@ defmodule Harness.Memory.Extractor do
         _ -> nil
       end || List.first(step.tool_calls || [])
 
-    args = json_map((call || %{})["arguments"]) || %{}
+    args = Harness.ToolArgs.arguments((call || %{})["arguments"])
     name = part["name"] || (call || %{})["name"] || (call || %{})["tool"]
 
     %{
@@ -332,15 +332,6 @@ defmodule Harness.Memory.Extractor do
   rescue
     _ -> nil
   end
-
-  defp json_map(binary) when is_binary(binary) do
-    case Jason.decode(binary) do
-      {:ok, map} when is_map(map) -> map
-      _ -> nil
-    end
-  end
-
-  defp json_map(_), do: nil
 
   # -- candidate insertion --------------------------------------------------
 

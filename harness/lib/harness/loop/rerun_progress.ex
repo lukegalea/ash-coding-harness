@@ -129,14 +129,12 @@ defmodule Harness.Loop.RerunProgress do
     end
   end
 
-  defp normalize_args(args) when is_binary(args) do
-    case Jason.decode(args) do
-      {:ok, map} -> map
-      _ -> String.trim(args)
+  defp normalize_args(args) do
+    case Harness.ToolArgs.decode(args) do
+      %{} = map when map != %{} -> Harness.ToolArgs.unwrap(map)
+      _ -> if is_binary(args), do: String.trim(args), else: args
     end
   end
-
-  defp normalize_args(args), do: args
 
   defp text(%{content: content}) when is_binary(content), do: content
 

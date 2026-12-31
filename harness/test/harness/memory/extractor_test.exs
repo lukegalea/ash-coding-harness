@@ -408,6 +408,71 @@ defmodule Harness.Memory.ExtractorTest do
     assert length(records_for(run_id)) == 2
   end
 
+  test "the journal digest reads provider-shaped arguments wrapped under input" do
+    assistant_step = %{
+      seq: 1,
+      role: :assistant,
+      parts: [
+        %{
+          "type" => "tool_call",
+          "id" => "call_1",
+          "name" => "run",
+          "arguments" => Jason.encode!(%{"input" => %{"command" => "mix test"}})
+        }
+      ],
+      tool_calls: []
+    }
+
+    tool_step = %{
+      seq: 2,
+      role: :tool,
+      parts: [
+        %{
+          "type" => "tool_result",
+          "id" => "call_1",
+          "name" => "run",
+          "content" => ~s({"ok":true,"result":{"exit_status":0,"output":"3 tests, 0 failures"}})
+        }
+      ],
+      tool_calls: []
+    }
+
+    assert [_, %{tools: [tool]}] = Extractor.steps_digest([assistant_step, tool_step])
+    assert tool.command == "mix test"
+    assert tool.exit_code == 0
+
+    edit_assistant = %{
+      seq: 3,
+      role: :assistant,
+      parts: [
+        %{
+          "type" => "tool_call",
+          "id" => "call_2",
+          "name" => "apply_edit",
+          "arguments" => %{"input" => %{"path" => "lib/a.ex"}}
+        }
+      ],
+      tool_calls: []
+    }
+
+    edit_tool = %{
+      seq: 4,
+      role: :tool,
+      parts: [
+        %{
+          "type" => "tool_result",
+          "id" => "call_2",
+          "name" => "apply_edit",
+          "content" => ~s({"ok":true,"result":{"path":"lib/a.ex"}})
+        }
+      ],
+      tool_calls: []
+    }
+
+    assert [_, %{tools: [edit]}] = Extractor.steps_digest([edit_assistant, edit_tool])
+    assert edit.files == ["lib/a.ex"]
+  end
+
   # -- exit semantics (the promotion gate's input) ---------------------------
 
   test "exit_code_of reads the dispatch envelope, text markers, and absence" do
