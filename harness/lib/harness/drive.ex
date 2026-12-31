@@ -38,6 +38,7 @@ defmodule Harness.Drive do
   alias Harness.Drive.{
     AcceptanceSignature,
     Checkout,
+    Closure,
     Contract,
     Data,
     Diff,
@@ -575,7 +576,8 @@ defmodule Harness.Drive do
          parks: run.park_count,
          child_isolation: Harness.Execution.ChildEnv.isolation(),
          model: Registry.active()
-       }}
+       }
+       |> put_closure(run)}
     end
   end
 
@@ -1048,6 +1050,7 @@ defmodule Harness.Drive do
   @spec resume(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def resume(run_id, opts \\ []) do
     with {:ok, run} <- fetch(run_id),
+         :ok <- resume_approval(run, opts[:note]),
          :ok <- optional_text(opts[:note]) do
       run
       |> Ash.Changeset.for_update(:resume, %{note: opts[:note]}, actor: Identity.owner_actor())
@@ -1058,6 +1061,23 @@ defmodule Harness.Drive do
       end
     end
   end
+
+  # A typed stop with a missing capability or a scope change asks for a new
+  # approval. A person can still resume the same run by saying explicitly why
+  # in a note: the model picks the stop kind and can be wrong.
+  defp resume_approval(run, note) do
+    kind = run.park_kind && to_string(run.park_kind)
+
+    if kind in ["capability_missing", "scope_must_change"] and blank?(note) do
+      {:error, {:approval_required, kind}}
+    else
+      :ok
+    end
+  end
+
+  defp blank?(nil), do: true
+  defp blank?(text) when is_binary(text), do: String.trim(text) == ""
+  defp blank?(_), do: false
 
   @doc """
   Carry on from a run that `completed` or `failed`, with the `note:` as the next turn, in a new
@@ -1095,6 +1115,83 @@ defmodule Harness.Drive do
   """
   @spec land(String.t(), keyword()) :: Harness.Drive.Integration.outcome()
   def land(run_id, opts \\ []), do: Integration.land(run_id, opts)
+
+  @doc """
+  Refuse and close a run that has not finished: stores the person's reason,
+  actor and time, cancels the run, and marks the outcome `"refused"` so it is
+  distinct from a plain `cancel/1`. The checkout is released separately with
+  `release/1`.
+  """
+  @spec close(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def close(run_id, opts \\ []) do
+    actor = opts[:actor] || Identity.owner_actor()
+    reason = opts[:reason] || opts[:note]
+
+    with {:ok, run} <- fetch(run_id),
+         :ok <- require_text(reason, :reason_required),
+         :ok <- not_closed(run.id),
+         :ok <- closable(run),
+         {:ok, cancelled} <- cancel_run(run),
+         {:ok, closure} <-
+           %{
+             run_id: run.id,
+             reason: reason,
+             actor_id: to_string(actor.id),
+             actor_type: to_string(actor.type),
+             outcome: "refused"
+           }
+           |> then(fn attrs ->
+             Closure |> Ash.Changeset.for_create(:record, attrs, actor: actor) |> Ash.create()
+           end) do
+      {:ok,
+       %{
+         run_id: run.id,
+         status: cancelled.status,
+         outcome: closure.outcome,
+         reason: closure.reason,
+         actor: closure.actor_id,
+         closed_at: closure.closed_at
+       }}
+    else
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      {:error, reason} when is_tuple(reason) -> {:error, reason}
+      {:error, error} -> {:error, {:not_closable, format(error)}}
+    end
+  end
+
+  defp cancel_run(run) do
+    run
+    |> Ash.Changeset.for_update(:request_cancel, %{}, actor: Identity.owner_actor())
+    |> Ash.update()
+    |> case do
+      {:ok, run} -> {:ok, run}
+      {:error, error} -> {:error, {:not_cancellable, format(error)}}
+    end
+  end
+
+  defp closable(%{status: status}) when status in [:queued, :running, :waiting], do: :ok
+  defp closable(%{status: status}), do: {:error, {:not_closable, status}}
+
+  defp not_closed(run_id) do
+    if Closure.for_run(run_id), do: {:error, :already_closed}, else: :ok
+  end
+
+  defp put_closure(status, run) do
+    closure = Closure.for_run(run.id)
+
+    Map.merge(status, %{
+      closed: closure != nil,
+      outcome:
+        cond do
+          closure -> closure.outcome
+          run.status == :cancelled -> "cancelled"
+          true -> nil
+        end,
+      closed_reason: closure && closure.reason,
+      closed_by: closure && closure.actor_id,
+      closed_at: closure && closure.closed_at
+    })
+  end
 
   @doc "Cancel a run that has not finished."
   @spec cancel(String.t()) :: {:ok, map()} | {:error, term()}

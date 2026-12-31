@@ -526,6 +526,58 @@ defmodule Harness.DriveTest do
                 park_kind: :scope_must_change,
                 blocked_reason: ^detail
               }} = Drive.status(run_id)
+
+      assert {:error, {:approval_required, "scope_must_change"}} = Drive.resume(run_id)
+
+      assert {:ok, %{status: :queued}} =
+               Drive.resume(run_id, note: "I approve widening the scope for this run.")
+    end
+
+    test "a person closes a parked run with a reason; the refused outcome is distinct from a cancel",
+         %{workspace: workspace} do
+      key = "drive-close-#{System.unique_integer([:positive])}"
+      version = publish!(key, [%{"target" => "Harness.ToolCall.stop"}])
+
+      on_exit(fn ->
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+          Ecto.UUID.dump!(version.id)
+        ])
+      end)
+
+      ScriptedModel.script!([
+        {:tools,
+         [
+           {"c1", "stop", %{"kind" => "environment_broken", "detail" => "the service is missing"}}
+         ]}
+      ])
+
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      assert %{blocked_on: "stuck"} = step_until(run_id, &(&1.blocked_on == "stuck"), 60)
+
+      assert {:error, :reason_required} = Drive.close(run_id, reason: " ")
+
+      actor = Harness.Execution.Identity.owner_actor()
+
+      assert {:ok,
+              %{
+                run_id: ^run_id,
+                status: :cancelled,
+                outcome: "refused",
+                reason: "not the right task",
+                actor: "owner"
+              }} = Drive.close(run_id, reason: "not the right task", actor: actor)
+
+      assert {:ok,
+              %{
+                status: :cancelled,
+                blocked_on: "none",
+                closed: true,
+                outcome: "refused",
+                closed_reason: "not the right task",
+                closed_by: "owner"
+              }} = Drive.status(run_id)
+
+      assert {:error, :already_closed} = Drive.close(run_id, reason: "again")
     end
 
     test "a completed run is carried on with a note, in a new run; once, and only with a note",
