@@ -121,5 +121,34 @@ defmodule Harness.Loop.CallsLeftTest do
       assert {:ok, ^messages} = Harness.AgentRuntime.prepare_messages(run(nil), messages)
       assert {:ok, ^messages} = Harness.AgentRuntime.prepare_messages(run("off"), messages)
     end
+
+    test "uses the smaller of the envelope and the version limit, counting children too" do
+      limited = %{
+        id: "run-two-limits",
+        variables: %{"_harness_calls_left" => "on"},
+        envelope: %{"tool_calls" => 120},
+        tool_call_count: 95,
+        delegated: %{"spent" => %{"tool_calls" => 2}, "held" => %{}},
+        __metadata__: %{agent_version: %{limits: %{max_tool_calls: 100}}}
+      }
+
+      assert {:ok, messages} =
+               Harness.AgentRuntime.prepare_messages(limited, conversation())
+
+      result = Enum.at(messages, 2) |> text_of()
+      assert result =~ "Only 3 of 100 tool calls remain"
+      assert result =~ "final answer"
+
+      direct =
+        limited
+        |> Map.put(:tool_call_count, 97)
+        |> Map.delete(:delegated)
+
+      assert {:ok, direct_messages} =
+               Harness.AgentRuntime.prepare_messages(direct, conversation())
+
+      direct_result = Enum.at(direct_messages, 2) |> text_of()
+      assert direct_result =~ "Only 3 of 100 tool calls remain"
+    end
   end
 end
