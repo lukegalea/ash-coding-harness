@@ -15,13 +15,14 @@ index dcc3f3d..cf4b6f7 100644
 +++ b/harness/docs/DOMAIN-MAP.md
 @@ -44,7 +44,7 @@ flowchart LR
  
+ <a name="domain"></a>
+ 
  <!-- domain-map:context:harness:start -->
  
--Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance`
-+Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance` · ADRs: [ADR 2](adr/0002-note-text-is-bounded.md) (accepted), [ADR 3](adr/0003-note-follow-up-is-a-due-date.md) (accepted), [ADR 4](adr/0004-run-notes-may-be-longer.md) (accepted), [ADR 5](adr/0005-note-input-transformations-are-changes.md) (proposed)
+-Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance`, `ash_promotion`
++Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance`, `ash_promotion` · ADRs: [ADR 2](adr/0002-note-text-is-bounded.md) (accepted), [ADR 3](adr/0003-note-follow-up-is-a-due-date.md) (accepted), [ADR 4](adr/0004-run-notes-may-be-longer.md) (accepted), [ADR 5](adr/0005-note-input-transformations-are-changes.md) (proposed)
  
- The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes.
- 
+
 diff --git a/harness/docs/adr/0001-note-follow-up-is-a-boolean.md b/harness/docs/adr/0001-note-follow-up-is-a-boolean.md
 new file mode 100644
 index 0000000..31dfa69

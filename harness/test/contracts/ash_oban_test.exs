@@ -31,7 +31,10 @@ defmodule Harness.Contracts.AshObanTest do
     Run.AshOban.Scheduler.Step,
     Run.AshOban.Scheduler.Recover,
     Invocation.AshOban.Scheduler.Execute,
-    Invocation.AshOban.Scheduler.Reconcile
+    Invocation.AshOban.Scheduler.Reconcile,
+    AshPromotion.Slot.AshOban.Scheduler.SweepPurge,
+    AshPromotion.Slot.AshOban.Scheduler.SweepReading,
+    AshPromotion.Slot.AshOban.Scheduler.SweepTrim
   ]
 
   setup_all do
