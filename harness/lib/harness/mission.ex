@@ -37,6 +37,13 @@ defmodule Harness.Mission do
         allow_nil?(true)
         constraints(max_length: 255)
       end
+
+      attribute :warm_exclude, {:array, :string} do
+        public?(true)
+        writable?(true)
+        allow_nil?(false)
+        default([])
+      end
     end
 
     actions do
@@ -57,6 +64,12 @@ defmodule Harness.Mission do
         change({Harness.Mission.Workspace.Changes.Worktree, []})
       end
 
+      update :record_warm_exclude do
+        description("Record the worktree exclude lines that warming wrote.")
+
+        accept([:warm_exclude])
+      end
+
       update :remove do
         description("Stop the daemon, remove the worktree, drop the database.")
 
@@ -71,6 +84,7 @@ defmodule Harness.Mission do
 
     effects do
       action(:provision, kind: :edit, read_only?: false, open_world?: false)
+      action(:record_warm_exclude, kind: :edit, read_only?: false, open_world?: false)
       action(:create, kind: :edit, read_only?: false, open_world?: true)
       action(:remove, kind: :delete, read_only?: false, open_world?: true, destructive?: true)
       action(:tear_down, kind: :delete, read_only?: false, open_world?: false, destructive?: true)
