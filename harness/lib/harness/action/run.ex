@@ -192,16 +192,11 @@ defmodule Harness.Action.Run do
         _ -> raise ArgumentError, "could not parse the command"
       end
 
-    # Under the strict profile the child runs `env -i` with exactly the composed
-    # variables — the harness session's environment does not reach it. The vendor's
-    # `sh` merges `env` additions onto the caller's environment, which is exactly
-    # the leak strict closes, so the cleaning happens in the composed words instead.
-    {code, out} =
-      if Harness.Execution.StrictProfile.enabled?() do
-        Kit.sh(cwd, Harness.Execution.StrictProfile.clean_words(bare, env), timeout, [])
-      else
-        Kit.sh(cwd, words, timeout, env)
-      end
+    # One environment for the child (Harness.Execution.ChildEnv): no credentials in
+    # any profile, and under the strict profile exactly the clean list. The verb's
+    # own environment words (MIX_ENV, ...) override on top.
+    child_env = Harness.Execution.ChildEnv.for_child(extra: env)
+    {code, out} = Kit.sh(cwd, words, timeout, child_env)
 
     lines = String.split(out, "\n")
     lines = if List.last(lines) == "", do: Enum.drop(lines, -1), else: lines

@@ -417,7 +417,9 @@ defmodule Harness.Drive.Integration do
         # without the change. Passing at the base is green — it proves nothing.
         # A command that could not RUN (exit 127: missing) is not a red; the
         # landing refuses rather than record a red nobody can trust.
-        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout(),
+               env: gate_env(task)
+             ) do
           :ok ->
             :green
 
@@ -434,10 +436,14 @@ defmodule Harness.Drive.Integration do
     end
   end
 
+  # The task's declared env names ride into both gate worktrees' setup and test
+  # (`Harness.Drive.Task` `env:`), as they do into the done-condition's check.
+  defp gate_env(task), do: Map.get(task, :env, []) |> List.wrap() |> Enum.filter(&is_binary/1)
+
   defp setup_for_gate(dir, task) do
     case Map.get(task, :setup) do
       %{command: command, timeout: timeout} ->
-        case Setup.run(dir, command, timeout) do
+        case Setup.run(dir, command, timeout, env: gate_env(task)) do
           :ok -> :ok
           {:error, reason} -> {:error, "the task's setup failed in the gate worktree: " <> reason}
         end
@@ -629,7 +635,9 @@ defmodule Harness.Drive.Integration do
   defp gate_in(dir, task) do
     case setup_for_gate(dir, task) do
       :ok ->
-        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout()) do
+        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout(),
+               env: gate_env(task)
+             ) do
           :ok -> {:ok, :ran}
           {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
         end

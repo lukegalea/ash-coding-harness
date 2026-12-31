@@ -403,7 +403,7 @@ defmodule Harness.Mission.WorkspaceOps do
 
     result =
       try do
-        System.cmd("/bin/sh", ["-c", full])
+        System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child())
       rescue
         e -> {:spawn_failed, Exception.message(e)}
       catch

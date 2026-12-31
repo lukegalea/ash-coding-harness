@@ -5,24 +5,39 @@ defmodule Harness.Mission.ChecksEnvTest do
 
   alias Harness.Mission.Checks
 
-  test "child_env unsets the driver's variables and nothing else" do
+  test "the child environment unsets every harness variable, credential and bench switch" do
     env = %{
       "HARNESS_CATALOGUE_ROOT" => "/pristine/missions",
       "HARNESS_BENCH_ONLY" => "r2",
-      "HARNESS_BENCH_BASELINE" => "abc",
       "HARNESS_MISSION_KEY" => "m1-ab-1",
-      "HARNESS_MODEL" => "default",
+      "HARNESS_MODEL_KEY" => "sk-harness",
       "HARNESS_CLOUD_APPROVED" => "openrouter",
+      "OPENROUTER_API_KEY" => "sk-or",
+      "PLANE_API_TOKEN" => "plane-tok",
+      "MY_SECRET" => "sec",
+      "PGPASSWORD" => "pg-pass",
+      "SOME_PLAIN" => "plain",
       "PATH" => "/bin"
     }
 
-    assert Enum.sort(Checks.child_env(env)) ==
-             [
-               {"HARNESS_BENCH_BASELINE", nil},
-               {"HARNESS_BENCH_ONLY", nil},
-               {"HARNESS_CATALOGUE_ROOT", nil},
-               {"HARNESS_MISSION_KEY", nil}
-             ]
+    entries = Harness.Execution.ChildEnv.for_child(env: env) |> Map.new()
+
+    for name <- [
+          "HARNESS_BENCH_ONLY",
+          "HARNESS_CATALOGUE_ROOT",
+          "HARNESS_CLOUD_APPROVED",
+          "HARNESS_MISSION_KEY",
+          "HARNESS_MODEL_KEY",
+          "MY_SECRET",
+          "OPENROUTER_API_KEY",
+          "PGPASSWORD",
+          "PLANE_API_TOKEN"
+        ] do
+      assert entries[name] == nil, "#{name} should be unset for the child"
+    end
+
+    refute Map.has_key?(entries, "SOME_PLAIN")
+    if is_binary(entries["PATH"]), do: assert(String.ends_with?(entries["PATH"], ":/bin"))
   end
 
   setup do

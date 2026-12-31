@@ -22,6 +22,10 @@ defmodule Harness.Application do
       Code.ensure_loaded(mod)
     end
 
+    # Probe the host's child process-view isolation once at start: the result is
+    # cached and reported on every run's status (`Harness.Execution.ChildEnv.isolation/0`).
+    Harness.Execution.ChildEnv.probe()
+
     # Harness.Repo must start first: Oban's peer/notifier/stager resolve and
     # query the repo during their own startup (`{:continue, :start}`); with
     # Oban ahead they race the Repo supervisor and crash on an unregistered
