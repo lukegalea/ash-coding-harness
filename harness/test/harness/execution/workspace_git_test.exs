@@ -102,6 +102,19 @@ defmodule Harness.Execution.WorkspaceGitTest do
     refute File.exists?(marker)
   end
 
+  test "a workspace without a recorded git directory says it must be made again",
+       %{root: root} do
+    raw = Path.join(root, "unrecorded-worktree")
+    git!(Path.join(root, "repo"), ["worktree", "add", "-q", "-b", "unrecorded", raw, "main"])
+    WorkspaceGit.forget(raw)
+
+    assert {:error, reason} = WorkspaceGit.resolve(raw)
+    assert reason =~ "must be made again"
+
+    assert {:error, same} = WorkspaceGit.resolve(%{path: raw, git_dir: nil, common_git_dir: nil})
+    assert same =~ "must be made again"
+  end
+
   test "a plain diff through the helper does not fail on external diff",
        %{worktree: wt} do
     File.write!(Path.join(wt, "plain.txt"), "one\n")

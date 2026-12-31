@@ -101,6 +101,8 @@ defmodule Harness.Execution.WorkspaceGit do
     end
   end
 
+  def resolve(%{path: path}, opts) when is_binary(path), do: resolve(path, opts)
+
   def resolve(path, opts) when is_binary(path) do
     path = Path.expand(path)
 
@@ -169,7 +171,8 @@ defmodule Harness.Execution.WorkspaceGit do
         verify(path, git_path, git_path)
 
       {:ok, %{type: :regular}} ->
-        {:error, "the worktree has no recorded git directory"}
+        {:error,
+         "the worktree has no recorded git directory; this workspace was made before recorded git directories and must be made again"}
 
       _ ->
         {:error, "#{path} is not a git checkout"}
