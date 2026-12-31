@@ -148,6 +148,11 @@ defmodule Harness.Execution.ChildEnv do
       strict_vars(parent, allowed)
       |> Enum.reject(fn {name, _} -> name in ["HOME", "TMPDIR"] end)
       |> Kernel.++([{"HOME", "/home/ash"}, {"TMPDIR", "/tmp"}])
+      |> Kernel.++(
+        Enum.reject(ClosedChildView.standard_cache_env(), fn {name, _} ->
+          Enum.any?(extra, &(elem(&1, 0) == name))
+        end)
+      )
 
     clean =
       cond do

@@ -173,6 +173,18 @@ defmodule Harness.Execution.ClosedChildView do
     path = path_mount_args()
     home = ["--tmpfs", "/home/ash", "--tmpfs", "/tmp"]
 
+    standard_cache_mounts =
+      case standard_caches() do
+        [] ->
+          []
+
+        caches ->
+          ["--dir", "/cache"] ++
+            Enum.flat_map(caches, fn %{host: host, mount: mount} ->
+              ["--ro-bind", host, mount]
+            end)
+      end
+
     worktree_mounts =
       if worktree do
         ["--bind", worktree, worktree] ++ git_mount_args(worktree)
@@ -186,7 +198,65 @@ defmodule Harness.Execution.ClosedChildView do
       end
       |> List.flatten()
 
-    base ++ system ++ path ++ home ++ worktree_mounts ++ extras
+    base ++
+      system ++
+      path ++
+      toolchain_root_mounts() ++ home ++ worktree_mounts ++ extras ++ standard_cache_mounts
+  end
+
+  # Erlang and Elixir installs outside the system directories (for example a
+  # version manager under the runner's home) need their whole install root,
+  # not only the `bin` directory on PATH: the BEAM finds its standard library
+  # and Elixir's lib relative to the executable.
+  defp toolchain_root_mounts do
+    for exe <- ["erl", "elixir", "mix"],
+        path = System.find_executable(exe),
+        is_binary(path),
+        root = toolchain_root(resolve_links(path)),
+        is_binary(root),
+        root not in ["/", System.user_home!()],
+        not covered_by_system?(root) do
+      ["--ro-bind", root, root]
+    end
+    |> Enum.uniq()
+    |> List.flatten()
+  end
+
+  defp resolve_links(path, depth \\ 0)
+  defp resolve_links(path, depth) when depth > 8, do: path
+
+  defp resolve_links(path, depth) do
+    case File.read_link(path) do
+      {:ok, target} ->
+        resolve_links(Path.expand(target, Path.dirname(path)), depth + 1)
+
+      _ ->
+        path
+    end
+  end
+
+  defp toolchain_root(real) do
+    real
+    |> Path.dirname()
+    |> ancestors(5)
+    |> Enum.find(fn dir ->
+      File.dir?(Path.join(dir, "lib")) or
+        Enum.any?(File.ls(dir) |> then(&(&1 || [])), &String.starts_with?(&1, "erts-"))
+    end)
+  end
+
+  defp ancestors(_dir, 0), do: []
+  defp ancestors("/", _n), do: []
+
+  defp ancestors(dir, n) do
+    parent = Path.dirname(dir)
+    if parent == dir, do: [], else: [parent | ancestors(parent, n - 1)]
+  end
+
+  defp covered_by_system?(path) do
+    Enum.any?(["/usr", "/etc", "/opt", "/nix"], fn prefix ->
+      path == prefix or String.starts_with?(path, prefix <> "/")
+    end)
   end
 
   defp expand_existing(nil), do: nil
@@ -288,6 +358,26 @@ defmodule Harness.Execution.ClosedChildView do
       {:ok, text} -> Path.expand(String.trim(text), gitdir)
       _ -> gitdir
     end
+  end
+
+  @doc """
+  The standard Mix/Hex package caches, mounted read-only outside the empty home:
+  `~/.mix` (the Hex archive) at `/cache/mix` with `MIX_HOME`, and `~/.hex` at
+  `/cache/hex` with `HEX_HOME`.
+  """
+  def standard_caches do
+    home = System.user_home!()
+
+    [
+      %{host: Path.join(home, ".mix"), mount: "/cache/mix", env: "MIX_HOME"},
+      %{host: Path.join(home, ".hex"), mount: "/cache/hex", env: "HEX_HOME"}
+    ]
+    |> Enum.filter(&File.dir?(&1.host))
+  end
+
+  @doc "The environment names the standard caches set inside the closed view."
+  def standard_cache_env do
+    for %{mount: mount, env: name} <- standard_caches(), do: {name, mount}
   end
 
   @doc "Package cache directories mounted read-only in the closed view."
