@@ -42,7 +42,6 @@ defmodule Harness.Promotion.Judged do
     entry = judge_fun().(criterion, run, opts)
 
     if enabled?() do
-      opts = Keyword.put_new(opts, :judge_digest, judge_digest())
       record_bounded(criterion, run, opts, entry)
     end
 
@@ -80,7 +79,7 @@ defmodule Harness.Promotion.Judged do
         epoch: slot.epoch,
         request_id: Ash.UUID.generate(),
         request: request(criterion, run, opts),
-        result: result(entry, Keyword.get(opts, :judge_digest) || judge_digest()),
+        result: result(entry, judge_digest()),
         candidate_id: candidate_id
       }
 
@@ -211,9 +210,15 @@ defmodule Harness.Promotion.Judged do
   end
 
   defp judge_digest do
-    case JudgeDecoder.digest() do
-      {:ok, digest} -> digest
+    try do
+      case JudgeDecoder.digest() do
+        {:ok, digest} -> digest
+        _ -> nil
+      end
+    rescue
       _ -> nil
+    catch
+      _kind, _reason -> nil
     end
   end
 

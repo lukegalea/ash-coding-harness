@@ -38,14 +38,27 @@ defmodule Harness.Promotion.JudgeDecoderTest do
     assert first != second
   end
 
+  test "max_tokens changes the digest while api_key does not" do
+    put_config("model-a", "pin-1", max_tokens: 100, api_key: "first-key")
+    assert {:ok, first} = JudgeDecoder.digest()
+
+    put_config("model-a", "pin-1", max_tokens: 5_000, api_key: "first-key")
+    assert {:ok, second} = JudgeDecoder.digest()
+    assert first != second
+
+    put_config("model-a", "pin-1", max_tokens: 5_000, api_key: "second-key")
+    assert {:ok, third} = JudgeDecoder.digest()
+    assert second == third
+  end
+
   test "the judge being off gives :judge_off" do
     Application.delete_env(:harness, Harness.Mission.Judge)
     assert {:error, :judge_off} = JudgeDecoder.digest()
     assert {:error, :judge_off} = JudgeDecoder.artifact()
   end
 
-  defp put_config(model, pin) do
-    component = {Harness.Promotion.Test.JudgeComponent, model: model, digest: pin}
+  defp put_config(model, pin, extra \\ []) do
+    component = {Harness.Promotion.Test.JudgeComponent, [model: model, digest: pin] ++ extra}
 
     Application.put_env(:harness, Harness.Mission.Judge,
       judge: [

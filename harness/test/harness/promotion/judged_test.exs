@@ -256,6 +256,23 @@ defmodule Harness.Promotion.JudgedTest do
     assert Enum.at(rows, 0).result["judge_digest"] != Enum.at(rows, 1).result["judge_digest"]
   end
 
+  test "a judge digest that cannot encode still returns and records the verdict", %{slot: _slot} do
+    old = Application.get_env(:harness, Harness.Mission.Judge)
+
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:harness, Harness.Mission.Judge, old),
+        else: Application.delete_env(:harness, Harness.Mission.Judge)
+    end)
+
+    put_judge_config(<<255, 254>>)
+    put_judged(judge_fun: fn _c, _r, _o -> @entry end)
+
+    assert Judged.verdict(@criterion, @run) == @entry
+    assert [row] = rows()
+    assert row.result["judge_digest"] == nil
+  end
+
   test "the trim worker trims the journal through its real Oban worker", %{slot: _slot} do
     clean()
     slot = slot_with_resident!(2)

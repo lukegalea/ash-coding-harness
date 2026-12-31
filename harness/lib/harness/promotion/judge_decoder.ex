@@ -146,8 +146,15 @@ defmodule Harness.Promotion.JudgeDecoder do
   defp json_safe(term) when is_atom(term), do: Atom.to_string(term)
   defp json_safe(term), do: inspect(term)
 
-  defp secret_key?(key),
-    do: Regex.match?(~r/(api[_-]?key|secret|token|password|credential)/i, key)
+  @secret_names ~w(api_key apikey token access_token refresh_token secret password passwd credential credentials)
+
+  # Whole names only: `max_tokens` is a judge setting, not a credential, while
+  # `api_key` and any `*_token` / `*_secret` are redacted.
+  defp secret_key?(key) do
+    key = key |> String.downcase() |> String.replace("-", "_")
+
+    key in @secret_names or Enum.any?(@secret_names, &String.ends_with?(key, "_" <> &1))
+  end
 
   defp artifact_hash(candidate) do
     case candidate.artifact && candidate.artifact["content_hash"] do
