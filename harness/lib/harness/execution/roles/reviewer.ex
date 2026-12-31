@@ -19,6 +19,7 @@ defmodule Harness.Execution.Roles.Reviewer do
     tools: [
       {Harness.ToolCall, :kit_read},
       {Harness.ToolCall, :kit_grep},
-      {Harness.ToolCall, :kit_glob}
+      {Harness.ToolCall, :kit_glob},
+      {Harness.ToolCall, :stop}
     ]
 end

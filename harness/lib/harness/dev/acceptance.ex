@@ -62,7 +62,7 @@ defmodule Harness.Dev.Acceptance do
   # Parked states that only a host or person can resolve: the vendor
   # parks the run and nothing re-claims it on its own, so they are
   # terminal for watching.
-  @host_parked [:budget, :limit, :human]
+  @host_parked [:budget, :limit, :human, :needs_person]
 
   def do_watch(%{status: :waiting, blocked_on: blocked} = run, deadline, extra) do
     if blocked in @host_parked or blocked in extra do

@@ -205,6 +205,9 @@ defmodule Harness.Dev.Seeds do
               %{"target" => Harness.Action.Catalog.published_shell_tool()},
               %{"target" => "Harness.ToolCall.kit_test"},
               %{"target" => "Harness.ToolCall.kit_diagnostics"},
+              # The typed stop: a run that cannot go on hands itself to a person with the
+              # reason as data (`Harness.TypedStop`), instead of failing or guessing.
+              %{"target" => "Harness.ToolCall.stop"},
               # AST codemod across files (engine 3.3).
               %{"target" => "Harness.ToolCall.kit_rewrite"},
               %{"target" => "Harness.Note.record"},

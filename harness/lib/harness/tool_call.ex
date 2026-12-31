@@ -428,6 +428,24 @@ defmodule Harness.ToolCall do
       run(Harness.ToolCall.Actions.KitDiagnostics)
     end
 
+    # The typed stop: the run ends parked for a person with the reason as data
+    # (`Harness.TypedStop`), never as a pass or a failed attempt.
+    action :stop, :string do
+      description("""
+      Stop and hand the run to a person with a typed reason: environment_broken (what
+      the run works in does not work), capability_missing (it needs a tool or access it
+      was not given), test_looks_wrong (the check it is held to seems wrong),
+      scope_must_change (the work does not fit the approved scope). Give `kind` and a
+      short `detail`. Nothing passes or fails: the run parks for a person, who resumes
+      it with a note.
+      """)
+
+      transaction?(false)
+      argument(:kind, :string, allow_nil?: false)
+      argument(:detail, :string, allow_nil?: false)
+      run(Harness.ToolCall.Actions.Stop)
+    end
+
     # --- structured edits (engine 3.3 ----------------------------
     #
     # Edits by structure instead of by exact text: an Elixir symbol, a
@@ -609,6 +627,7 @@ defmodule Harness.ToolCall do
     action(:kit_run, kind: :execute, read_only?: false, open_world?: true)
     action(:kit_test, kind: :execute, read_only?: false, open_world?: true)
     action(:kit_diagnostics, kind: :execute, read_only?: false, open_world?: true)
+    action(:stop, kind: :read, idempotent?: true)
 
     action(:kit_edit_symbol,
       kind: :edit,
@@ -1000,6 +1019,22 @@ defmodule Harness.ToolCall do
     end
 
     tool :diagnostics, :kit_diagnostics do
+    end
+
+    tool :stop, :stop do
+      argument :kind, :string do
+        description(
+          "Why the run cannot go on: \"environment_broken\", \"capability_missing\", " <>
+            "\"test_looks_wrong\" or \"scope_must_change\"."
+        )
+
+        allow_nil?(false)
+      end
+
+      argument :detail, :string do
+        description("Short text for the person: what is wrong and what would unblock it.")
+        allow_nil?(false)
+      end
     end
 
     tool :edit_symbol, :kit_edit_symbol do

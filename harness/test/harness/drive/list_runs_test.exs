@@ -88,6 +88,8 @@ defmodule Harness.Drive.ListRunsTest do
                  :repairs,
                  :parks,
                  :error_code,
+                 :park_kind,
+                 :park_evidence,
                  :created_at
                ])
              )

@@ -22,6 +22,55 @@ defmodule Harness.ToolCall.Actions do
   @refusals [:out_of_scope, :timeout_above_ceiling]
 
   @doc false
+  # The typed stop is a statement about the run, not a workspace effect: it needs no
+  # workspace and no executor, validates its payload, and journals the call.
+  def dispatch(input, _opts, context, "stop") do
+    started = System.monotonic_time(:millisecond)
+
+    args =
+      try do
+        argmap(input)
+      rescue
+        _ -> %{}
+      end
+
+    outcome =
+      case Harness.TypedStop.new(args) do
+        {:ok, park} ->
+          {:ok,
+           %{"stopped" => true, "kind" => Atom.to_string(park.kind), "detail" => park.detail}}
+
+        {:error, reason} ->
+          {:error, {:stop_refused, reason}}
+      end
+
+    duration = System.monotonic_time(:millisecond) - started
+
+    {result, exit} =
+      case outcome do
+        {:ok, payload} -> {encode(%{"ok" => true, "result" => payload}), 0}
+        {:error, reason} -> {encode(%{"ok" => false, "error" => reason_text(reason)}), 1}
+      end
+
+    journal_id =
+      journal(
+        context,
+        input,
+        "stop",
+        input.arguments,
+        result,
+        status_of(outcome),
+        exit,
+        duration,
+        nil
+      )
+
+    model_result = cap_result(result, journal_id)
+    complete_invocation(context, input, outcome, model_result)
+    {:ok, model_result}
+  end
+
+  @doc false
   def dispatch(input, _opts, context, tool) do
     started = System.monotonic_time(:millisecond)
 
@@ -781,4 +830,12 @@ defmodule Harness.ToolCall.Actions.KitRewrite do
   @impl true
   def run(input, opts, context),
     do: Harness.ToolCall.Actions.dispatch(input, opts, context, "rewrite")
+end
+
+defmodule Harness.ToolCall.Actions.Stop do
+  use Ash.Resource.Actions.Implementation
+
+  @impl true
+  def run(input, opts, context),
+    do: Harness.ToolCall.Actions.dispatch(input, opts, context, "stop")
 end

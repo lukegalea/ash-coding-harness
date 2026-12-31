@@ -423,6 +423,64 @@ defmodule Harness.DriveTest do
       assert {:error, {:not_resumable, _}} = Drive.resume(run_id, note: "again")
     end
 
+    test "a typed stop tool call parks the run for a person, never as a pass or a failure",
+         %{workspace: workspace} do
+      key = "drive-stop-#{System.unique_integer([:positive])}"
+      version = publish!(key, [%{"target" => "Harness.ToolCall.stop"}])
+
+      on_exit(fn ->
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+          Ecto.UUID.dump!(version.id)
+        ])
+      end)
+
+      ScriptedModel.script!([
+        {:tools,
+         [
+           {"c1", "stop",
+            %{
+              "kind" => "environment_broken",
+              "detail" => "the dependency service is not reachable from the workspace"
+            }}
+         ]},
+        "SYNTHETIC: done."
+      ])
+
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+
+      parked = step_until(run_id, &(&1.blocked_on == "stuck"), 60)
+
+      assert %{
+               status: :waiting,
+               blocked_on: "stuck",
+               parks: 1,
+               blocked_reason: detail,
+               park_kind: :environment_broken,
+               park_evidence: ["tool_call:c1"]
+             } = parked
+
+      assert detail == "the dependency service is not reachable from the workspace"
+
+      # Neither a pass nor a failed attempt: the run waits, with no verdict, and no reaper touches it.
+      assert {:ok, %{status: :waiting}} = Drive.status(run_id)
+      assert {:ok, %{verdict: nil}} = Drive.verdict(run_id)
+      assert Harness.Execution.DeadlineReaper.reap(DateTime.add(DateTime.utc_now(), 7200)) == []
+
+      # A person reads the reason and lets the run go on with a note; the old stop is not read again.
+      assert {:error, :note_required} = Drive.resume(run_id, note: " ")
+      assert {:ok, %{status: :queued}} = Drive.resume(run_id, note: "The service is back.")
+
+      status =
+        step_until(
+          run_id,
+          &(&1.status in [:completed, :waiting, :failed] and &1.blocked_on != "stuck"),
+          30
+        )
+
+      assert status.park_kind == nil
+      refute status.blocked_on == "stuck"
+    end
+
     test "a completed run is carried on with a note, in a new run; once, and only with a note",
          %{repo: repo, key: key, workspace: workspace} do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done.", "SYNTHETIC: again."])

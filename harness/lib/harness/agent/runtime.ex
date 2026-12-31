@@ -105,6 +105,15 @@ defmodule Harness.AgentRuntime do
   def prepare_messages(run, messages) do
     messages = drop_replayed_reasoning(messages)
 
+    # A typed stop (`Harness.TypedStop`): a successful `stop` tool call in the current user
+    # turn parks the run for a person with the reason as data, before any further model call.
+    case Harness.TypedStop.from_messages(messages) do
+      {:ok, park} -> {:park, :needs_person, park}
+      :none -> prepare_loop(run, messages)
+    end
+  end
+
+  defp prepare_loop(run, messages) do
     # Compaction's writer (rollout stage three, `compaction: [writer: true]`):
     # summarise once, read the accepted summary back, and hand the model the
     # projected view. Flag off means the conversation is returned untouched.

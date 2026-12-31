@@ -546,6 +546,8 @@ defmodule Harness.Drive do
          deadline_at: run.deadline_at,
          error_code: run.error_code,
          blocked_reason: run.blocked_reason,
+         park_kind: run.park_kind,
+         park_evidence: run.park_evidence,
          parks: run.park_count,
          model: Registry.active()
        }}
@@ -564,7 +566,7 @@ defmodule Harness.Drive do
   Returns `{:ok, %{runs: [row], next_before: datetime | nil}}` where each
   row carries the same fields as `status/1` minus the live reading:
   `run_id, mission_id, status, blocked_on, step, tool_calls, repairs,
-  parks, error_code, created_at`.
+  parks, error_code, park_kind, park_evidence, created_at`.
   """
   def list_runs(opts \\ []) do
     status = opts[:status]
@@ -609,6 +611,8 @@ defmodule Harness.Drive do
           repairs: r.repair_count,
           parks: r.park_count,
           error_code: r.error_code,
+          park_kind: r.park_kind,
+          park_evidence: r.park_evidence,
           created_at: r.created_on
         }
       end
