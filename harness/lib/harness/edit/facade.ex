@@ -51,22 +51,40 @@ defmodule Harness.Edit.Facade do
   def edit(workspace_path, args) do
     name_path = fetch(args, "name_path")
 
-    cond do
-      is_nil(name_path) or name_path == "" ->
-        {:error, {:missing_arguments, ["name_path"]}}
+    with {:ok, app_dir} <- app_dir(workspace_path) do
+      cond do
+        is_nil(name_path) or name_path == "" ->
+          {:error, {:missing_arguments, ["name_path"]}}
 
-      op = fetch(args, "op") || "replace" ->
-        if op in @ops do
-          closed? = is_map(args) and args["__closed_view"] in [true, "closed", :closed]
-          run(workspace_path, name_path, op, args, closed?)
-        else
-          {:error, {:invalid_op, op, "valid ops: #{Enum.join(@ops, ", ")}"}}
-        end
+        op = fetch(args, "op") || "replace" ->
+          if op in @ops do
+            closed? = is_map(args) and args["__closed_view"] in [true, "closed", :closed]
+            run(workspace_path, app_dir, name_path, op, args, closed?)
+          else
+            {:error, {:invalid_op, op, "valid ops: #{Enum.join(@ops, ", ")}"}}
+          end
+      end
     end
   end
 
-  defp run(workspace_path, name_path, op, args, closed?) do
-    harness_dir = Path.join(workspace_path, "harness")
+  # The Mix project the edit task runs in: `harness/` in the harness
+  # checkout, or the repository root in a candidate. No Mix project is a
+  # sentence, not a failed spawn (which in a closed view is a chdir error).
+  defp app_dir(workspace_path) do
+    candidates = [Path.join(workspace_path, "harness"), workspace_path]
+
+    case Enum.find(candidates, &File.regular?(Path.join(&1, "mix.exs"))) do
+      nil ->
+        {:error,
+         {:edit_unavailable,
+          "the edit tool needs a Mix project (mix.exs) in the workspace root or harness/; none was found"}}
+
+      dir ->
+        {:ok, dir}
+    end
+  end
+
+  defp run(workspace_path, app_dir, name_path, op, args, closed?) do
     body = if op == "delete", do: nil, else: fetch(args, "body")
 
     cond do
@@ -75,14 +93,14 @@ defmodule Harness.Edit.Facade do
 
       true ->
         with {:ok, 0, dry} <-
-               task(workspace_path, harness_dir, [op, name_path], body, closed?, anchor: args),
+               task(workspace_path, app_dir, [op, name_path], body, closed?, anchor: args),
              :ok <- dry_clean?(dry),
              :ok <-
-               in_scope(workspace_path, harness_dir, dry["file"], fetch(args, "__write_scope")),
+               in_scope(workspace_path, app_dir, dry["file"], fetch(args, "__write_scope")),
              {:ok, 0, applied} <-
                task(
                  workspace_path,
-                 harness_dir,
+                 app_dir,
                  [op, name_path],
                  body,
                  closed?,
@@ -152,7 +170,7 @@ defmodule Harness.Edit.Facade do
   # a tail of vendor warnings and the task's JSON error was cut off.
   # The body goes to the task on stdin (`--body-file -`): a DSL body is
   # arbitrary text and a file spares the argv of quoting traps.
-  defp task(workspace_path, harness_dir, positional, body, closed?, opts) do
+  defp task(workspace_path, app_dir, positional, body, closed?, opts) do
     mix = System.find_executable("mix")
 
     case mix do
@@ -162,7 +180,7 @@ defmodule Harness.Edit.Facade do
       mix ->
         argv = ["ash_agent.edit" | Enum.map(positional, &to_string/1)] ++ flags(body, opts)
 
-        case spawn_with_body(mix, argv, body, workspace_path, harness_dir, closed?) do
+        case spawn_with_body(mix, argv, body, workspace_path, app_dir, closed?) do
           {:ok, code, stdout, stderr} ->
             interpret(code, stdout, Harness.Edit.Diagnostics.new_only(stderr))
 

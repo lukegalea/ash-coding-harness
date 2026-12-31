@@ -4,7 +4,7 @@
 defmodule Harness.Execution.WorkspaceGitTest do
   use ExUnit.Case, async: false
 
-  alias Harness.Drive.Diff
+  alias Harness.Drive.{AcceptanceSignature, Checkout, Diff}
   alias Harness.Execution.WorkspaceGit
 
   setup do
@@ -100,6 +100,114 @@ defmodule Harness.Execution.WorkspaceGitTest do
     assert {:ok, %{files: files}} = Diff.read(wt, base)
     assert Enum.any?(files, &(&1["path"] == "file.txt"))
     refute File.exists?(marker)
+  end
+
+  test "a workspace without a recorded git directory says it must be made again",
+       %{root: root} do
+    raw = Path.join(root, "unrecorded-worktree")
+    git!(Path.join(root, "repo"), ["worktree", "add", "-q", "-b", "unrecorded", raw, "main"])
+    WorkspaceGit.forget(raw)
+
+    assert {:error, reason} = WorkspaceGit.resolve(raw)
+    assert reason =~ "must be made again"
+
+    assert {:error, same} = WorkspaceGit.resolve(%{path: raw, git_dir: nil, common_git_dir: nil})
+    assert same =~ "must be made again"
+  end
+
+  test "a plain diff through the helper does not fail on external diff",
+       %{worktree: wt} do
+    File.write!(Path.join(wt, "plain.txt"), "one\n")
+    assert {:ok, _} = WorkspaceGit.run(wt, ["add", "plain.txt"])
+
+    assert {:ok, _} =
+             WorkspaceGit.run(wt, [
+               "-c",
+               "user.name=t",
+               "-c",
+               "user.email=t@example.com",
+               "commit",
+               "-qm",
+               "plain"
+             ])
+
+    File.write!(Path.join(wt, "plain.txt"), "two\n")
+    assert {:ok, out} = WorkspaceGit.run(wt, ["diff", "HEAD", "--", "plain.txt"])
+    assert out =~ "diff --git"
+  end
+
+  test "a gitlink does not run a submodule filter on status, diff or commit_all",
+       %{root: root} do
+    {repo, base, marker} = gitlink_repo!(root)
+
+    assert {:ok, _} = WorkspaceGit.run(repo, ["status", "--porcelain"])
+    assert {:ok, _} = Checkout.git(repo, ["status", "--porcelain", "--untracked-files=all"])
+    refute File.exists?(marker)
+
+    File.write!(Path.join(repo, "top.txt"), "changed\n")
+    assert {:ok, _} = WorkspaceGit.run(repo, ["diff", "HEAD", "--", "top.txt"])
+    refute File.exists?(marker)
+
+    assert {:ok, sha} = Checkout.commit_all(repo, "add top", base)
+    assert is_binary(sha) or is_nil(sha)
+    refute File.exists?(marker)
+  end
+
+  test "repo_identity reads the recorded git dir, not a rewritten .git",
+       %{root: root, worktree: wt} do
+    evil = Path.join(root, "evil-origin")
+    File.mkdir_p!(evil)
+
+    File.write!(
+      Path.join(evil, "config"),
+      "[remote \"origin\"]\n\turl = https://secret.example/repo.git\n"
+    )
+
+    File.write!(Path.join(wt, ".git"), "gitdir: #{evil}\n")
+
+    identity = AcceptanceSignature.repo_identity(%{path: wt})
+    refute identity =~ "secret.example"
+    assert identity == Path.absname(wt)
+  end
+
+  defp gitlink_repo!(root) do
+    repo = Path.join(root, "super")
+    sub = Path.join(root, "subrepo")
+    File.mkdir_p!(repo)
+    File.mkdir_p!(sub)
+
+    git!(repo, ["init", "-q", "-b", "main"])
+    File.write!(Path.join(repo, "a.txt"), "a\n")
+    git!(repo, ["add", "a.txt"])
+    git!(repo, ["commit", "-qm", "base"])
+
+    git!(sub, ["init", "-q", "-b", "main"])
+    File.write!(Path.join(sub, "file.txt"), "one\n")
+    git!(sub, ["add", "file.txt"])
+    git!(sub, ["commit", "-qm", "sub base"])
+
+    marker = Path.join(root, "sub-filter-ran")
+    script = Path.join(root, "filter.sh")
+    File.write!(script, "#!/bin/sh\ntouch #{marker}\ncat\n")
+    File.chmod!(script, 0o755)
+    File.write!(Path.join(sub, ".gitattributes"), "* filter=z\n")
+    git!(sub, ["add", ".gitattributes"])
+    git!(sub, ["commit", "-qm", "attributes"])
+    sub_sha = git!(sub, ["rev-parse", "HEAD"])
+
+    git!(repo, ["update-index", "--add", "--cacheinfo", "160000,#{sub_sha},sub"])
+    git!(repo, ["commit", "-qm", "add gitlink"])
+    base = git!(repo, ["rev-parse", "HEAD"])
+
+    {clone_out, 0} =
+      System.cmd("git", ["clone", "-q", sub, Path.join(repo, "sub")], stderr_to_stdout: true)
+
+    _ = clone_out
+
+    git!(Path.join(repo, "sub"), ["config", "filter.z.clean", script])
+    File.write!(Path.join(repo, "sub/file.txt"), "two\n")
+
+    {repo, base, marker}
   end
 
   defp write_git_dir_with_fsmonitor(dir, script) do

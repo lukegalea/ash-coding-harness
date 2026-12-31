@@ -504,6 +504,55 @@ defmodule Harness.Execution.ClosedChildViewTest do
     end
   end
 
+  test "the edit tool refuses a workspace with no Mix project with a sentence" do
+    wt = tmp_dir("edit-no-mix")
+    File.mkdir_p!(wt)
+    git!(wt, ["init", "-q"])
+    git!(wt, ["commit", "-q", "--allow-empty", "-m", "base"])
+
+    result =
+      Harness.Edit.Facade.edit(wt, %{
+        "name_path" => "Some.Entity/attributes/x",
+        "body" => "attribute :x, :string\n",
+        "__closed_view" => "closed"
+      })
+
+    assert {:error, {:edit_unavailable, message}} = result
+    assert message =~ "Mix project"
+    refute inspect(result) =~ "Can't chdir"
+    refute inspect(result) =~ "bwrap"
+    File.rm_rf(wt)
+  end
+
+  test "the edit tool resolves a root Mix project in a closed run instead of chdir to missing harness/" do
+    if ClosedChildView.available?() do
+      wt = tmp_dir("edit-root-mix")
+      File.mkdir_p!(wt)
+
+      File.write!(Path.join(wt, "mix.exs"), """
+      defmodule ClosedEditRoot.MixProject do
+        use Mix.Project
+        def project, do: [app: :closed_edit_root, version: "0.1.0", elixir: "~> 1.20"]
+      end
+      """)
+
+      git!(wt, ["init", "-q"])
+      git!(wt, ["add", "."])
+      git!(wt, ["commit", "-qm", "base"])
+
+      result =
+        Harness.Edit.Facade.edit(wt, %{
+          "name_path" => "Some.Entity/attributes/x",
+          "body" => "attribute :x, :string\n",
+          "__closed_view" => "closed"
+        })
+
+      refute inspect(result) =~ "Can't chdir"
+      refute inspect(result) =~ "bwrap"
+      File.rm_rf(wt)
+    end
+  end
+
   test "the setting is off by default and on under the strict profile" do
     strict = Application.get_env(:harness, :strict_profile, false)
     closed = Application.get_env(:harness, :closed_child_view, false)
