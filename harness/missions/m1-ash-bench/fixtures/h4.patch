@@ -94,7 +94,7 @@ index 04b10ba..374c152 100644
 -          else
 -            task =
 -              Task.async(fn ->
--                System.cmd("/bin/sh", ["-c", cmd], env: ChildEnv.for_child())
+-                System.cmd("/bin/sh", ["-c", cmd], env: child_env)
 -              end)
 -
 -            # Monitored, not linked: killing the task on stop must not take
@@ -120,7 +120,7 @@ index 04b10ba..374c152 100644
 -          end
 +          task =
 +            Task.async(fn ->
-+              System.cmd("/bin/sh", ["-c", cmd], env: ChildEnv.for_child())
++              System.cmd("/bin/sh", ["-c", cmd], env: child_env)
 +            end)
 +
 +          # Monitored, not linked: killing the task on stop must not take

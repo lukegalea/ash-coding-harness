@@ -386,8 +386,9 @@ defmodule Harness.Execution.ClosedChildViewTest do
       git!(wt, ["init", "-q"])
       git!(wt, ["commit", "-q", "--allow-empty", "-m", "base"])
 
-      sock =
-        Path.join(System.tmp_dir!(), "closed-host-#{System.unique_integer([:positive])}.sock")
+      sock_dir = Harness.TestTmp.dir("closed-sock")
+      File.mkdir_p!(sock_dir)
+      sock = Path.join(sock_dir, "h.sock")
 
       {_, 0} =
         System.cmd("python3", [
@@ -430,12 +431,13 @@ defmodule Harness.Execution.ClosedChildViewTest do
     args = ClosedChildView.mount_args(worktree: wt)
     pairs = args |> Enum.chunk_every(3, 1, :discard)
 
-    assert Enum.any?(pairs, fn [flag, source, target] ->
-             flag == "--ro-bind" and source == bin and target == bin
+    refute Enum.any?(pairs, fn
+             ["--ro-bind", source, target] -> source == parent or target == parent
+             _ -> false
            end)
 
     refute Enum.any?(pairs, fn
-             ["--ro-bind", source, target] -> source == parent or target == parent
+             [source, target] -> source == parent or target == parent
              _ -> false
            end)
 

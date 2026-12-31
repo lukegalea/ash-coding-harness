@@ -400,6 +400,8 @@ defmodule Harness.Daemons.Pool do
       # down with it (and killing the task process alone only closes stdio).
       inner = "exec mix ash_agent.serve --port #{port} --no-watch"
 
+      child_env = ChildEnv.for_child(closed_view: false)
+
       cmd =
         "cd #{quote_shell(Path.join(path, "harness"))} && echo $$ > #{quote_shell(pidfile)} && " <>
           "exec sh -c #{quote_shell(inner)} > #{quote_shell(log)} 2>&1"
@@ -443,7 +445,7 @@ defmodule Harness.Daemons.Pool do
           else
             task =
               Task.async(fn ->
-                System.cmd("/bin/sh", ["-c", cmd], env: ChildEnv.for_child(closed_view: false))
+                System.cmd("/bin/sh", ["-c", cmd], env: child_env)
               end)
 
             # Monitored, not linked: killing the task on stop must not take
