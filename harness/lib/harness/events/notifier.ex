@@ -42,7 +42,7 @@ defmodule Harness.Events.Notifier do
          data: %{status: :waiting, blocked_on: :limit, error_code: code} = run
        })
        when code in ["envelope_tool_calls", "max_tool_calls"] do
-    :erlang.spawn(fn ->
+    child = fn ->
       try do
         Harness.Mission.PostLimit.maybe_record(run)
       rescue
@@ -51,9 +51,15 @@ defmodule Harness.Events.Notifier do
             "post_limit: run #{run.id} evidence pass raised #{Exception.message(e)}; run unchanged"
           )
       end
-    end)
+    end
 
-    :ok
+    case Task.Supervisor.start_child(Harness.Mission.PostLimit.TaskSupervisor, child) do
+      {:ok, _pid} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("post_limit: could not start pass for run #{run.id}: #{inspect(reason)}")
+    end
   end
 
   defp trigger_post_limit(_notification), do: :ok

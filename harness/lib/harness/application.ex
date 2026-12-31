@@ -35,6 +35,8 @@ defmodule Harness.Application do
       # Owns the landing lock table: a landing must never run inside a rescue
       # built for a table its own process owned (landing re-test, fault 3).
       Harness.ToolCall.LandingLock,
+      # Runs the post-limit ExUnit evidence pass after a claim parks a run.
+      {Task.Supervisor, name: Harness.Mission.PostLimit.TaskSupervisor},
       # The bus run events are published on (`Harness.Events`).
       {Phoenix.PubSub, name: Harness.PubSub},
       # The telemetry spine: the batching span writer

@@ -17,7 +17,7 @@ defmodule Harness.Mission.PostLimit do
 
   require Ash.Query
 
-  alias Harness.Execution.{Evidence, Mission, Run}
+  alias Harness.Execution.{Mission, Run}
   alias Harness.Mission.{Checks, DoneCondition}
 
   @source "post_limit"
@@ -47,11 +47,18 @@ defmodule Harness.Mission.PostLimit do
   def maybe_record(_run), do: :skip
 
   defp record_once(run) do
+    case recorded?(run.id) do
+      {:ok, true} -> :skip
+      {:error, _reason} -> :skip
+      {:ok, false} -> run_once(run)
+    end
+  end
+
+  defp run_once(run) do
     with {:ok, mission} <- mission(run),
          %{} = workspace <- DoneCondition.workspace(run),
          specs = exunit_specs(mission, workspace.base),
-         true <- specs != [],
-         false <- recorded?(run.id) do
+         true <- specs != [] do
       checks =
         workspace.path
         |> Checks.run(specs)
@@ -66,7 +73,6 @@ defmodule Harness.Mission.PostLimit do
 
       Harness.Mission.Evidence.record(run, checks, tree)
     else
-      true -> :skip
       [] -> :skip
       _no_mission_or_workspace -> :skip
       {:error, _reason} -> :skip
@@ -85,16 +91,9 @@ defmodule Harness.Mission.PostLimit do
   end
 
   defp recorded?(run_id) do
-    case Evidence
-         |> Ash.Query.filter(run_id == ^run_id)
-         |> Ash.read(authorize?: false) do
-      {:ok, rows} ->
-        Enum.any?(rows, fn row ->
-          Enum.any?(row.checks || [], &(&1["source"] == @source))
-        end)
-
-      _ ->
-        false
+    case Harness.Mission.Evidence.post_limit_rows(run_id) do
+      {:ok, rows} -> {:ok, rows != []}
+      {:error, reason} -> {:error, reason}
     end
   end
 end

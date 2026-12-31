@@ -90,6 +90,35 @@ defmodule Harness.Mission.PostLimitTest do
     %{repo: repo, key: key, worktrees: worktrees}
   end
 
+  test "latest/1 keeps the deciding row when a later post_limit row exists" do
+    run_id = Ecto.UUID.generate()
+
+    on_exit(fn ->
+      Ecto.Adapters.SQL.query!(Repo, "DELETE FROM evidence WHERE run_id = $1", [
+        Ecto.UUID.dump!(run_id)
+      ])
+    end)
+
+    run = %{id: run_id, mission_id: nil}
+    deciding = [%{"id" => "task-exunit", "kind" => "test", "exit" => 0}]
+
+    post_limit = [
+      %{"id" => "task-exunit", "kind" => "test", "exit" => 0, "source" => "post_limit"}
+    ]
+
+    assert :ok = Harness.Mission.Evidence.record(run, deciding, nil)
+    Process.sleep(5)
+    assert :ok = Harness.Mission.Evidence.record(run, post_limit, nil)
+
+    latest = Harness.Mission.Evidence.latest(run_id)
+    post = Harness.Mission.Evidence.post_limit(run_id)
+
+    assert latest.checks == deciding
+    assert post.checks == post_limit
+    refute latest.id == post.id
+    assert {:ok, [^post]} = Harness.Mission.Evidence.post_limit_rows(run_id)
+  end
+
   test "only the tool-call limit triggers the pass" do
     assert :skip =
              PostLimit.maybe_record(%{
