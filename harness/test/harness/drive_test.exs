@@ -298,6 +298,41 @@ defmodule Harness.DriveTest do
                Drive.decide(run_id, :accept, digest: digest, actor: @owner)
     end
 
+    test "the verdict lists unformatted Elixir files the run changed", %{
+      repo: repo,
+      key: key,
+      workspace: workspace
+    } do
+      File.write!(Path.join(repo, "mix.exs"), """
+      defmodule TaskRepo.MixProject do
+        use Mix.Project
+        def project, do: [app: :task_repo, version: "0.1.0", deps: []]
+      end
+      """)
+
+      File.write!(Path.join(repo, ".formatter.exs"), "[inputs: [\"lib/**/*.ex\"]]\n")
+      git!(repo, ["add", "mix.exs", ".formatter.exs"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "mix"])
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      File.mkdir_p!(Path.join(repo, "lib"))
+      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
+
+      File.write!(
+        Path.join(repo, "lib/greeting.ex"),
+        "defmodule Greeting do\n  def hi, do:  :hi\nend\n"
+      )
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+
+      assert {:ok, %{formatting: %{result: "not_formatted", unformatted: unformatted}}} =
+               Drive.verdict(run_id)
+
+      assert "lib/greeting.ex" in unformatted
+    end
+
     test "a run the checks cannot decide waits for review; accept is bound to the diff the person read",
          %{repo: repo, key: key, workspace: workspace} do
       # No check records: the test criterion is unknown, and unknown never passes.

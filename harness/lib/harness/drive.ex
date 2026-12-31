@@ -42,6 +42,7 @@ defmodule Harness.Drive do
     Contract,
     Data,
     Diff,
+    Formatting,
     Integration,
     Setup,
     Task
@@ -817,6 +818,7 @@ defmodule Harness.Drive do
     with {:ok, run} <- fetch(run_id) do
       mission = mission(run)
       verdict = run.verdict || %{}
+      formatting = formatting(run)
 
       {:ok,
        %{
@@ -833,6 +835,7 @@ defmodule Harness.Drive do
            end,
          decision: verdict["decision"],
          answer: answer(run),
+         formatting: formatting,
          ended: %{status: run.status, error_code: run.error_code, repairs: run.repair_count},
          cost: %{
            tool_calls: run.tool_call_count,
@@ -847,6 +850,29 @@ defmodule Harness.Drive do
   # What the run said when it finished: the reply a read-only task asks for, the summary of any other.
   defp answer(%{output: %{"value" => value}}), do: value
   defp answer(_run), do: nil
+
+  # Formatting information is read when a run has finished. A formatter that
+  # cannot run is not known, never formatted; this never changes the verdict.
+  defp formatting(run) do
+    if finished?(run) do
+      case run_workspace(run) do
+        {:ok, workspace} ->
+          Formatting.check(workspace,
+            closed_view: Harness.Execution.ClosedChildView.view(run) == "closed"
+          )
+
+        _ ->
+          Formatting.not_known("the run has no workspace to check")
+      end
+    else
+      Formatting.not_known("the run has not finished")
+    end
+  end
+
+  defp finished?(run) do
+    run.status in [:completed, :failed] or
+      (run.status == :waiting and blocked_on(run, nil) != "none")
+  end
 
   # --- decide, cancel ---------------------------------------------------------------------
 
