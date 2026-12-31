@@ -153,7 +153,7 @@ defmodule Harness.Daemons.PoolTest do
         assert outer > 1
         assert File.exists?("/proc/#{outer}")
         assert File.read_link("/proc/#{outer}/cwd") == {:ok, harness_dir}
-        assert pids_with(marker) != []
+        assert wait_for(fn -> pids_with(marker) != [] end, 5_000)
 
         System.put_env("PATH", base_path)
         assert :ok = Pool.stop_for(worktree)
