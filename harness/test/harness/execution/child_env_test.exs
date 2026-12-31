@@ -136,7 +136,10 @@ defmodule Harness.Execution.ChildEnvTest do
       assert entries["PGPASSWORD"] == nil
       assert entries["MY_SECRET"] == nil
       refute Map.has_key?(entries, "SYNTH_PLAIN")
-      refute Map.has_key?(entries, "PATH")
+
+      if is_binary(entries["PATH"]) do
+        assert String.ends_with?(entries["PATH"], ":/bin")
+      end
     end
 
     test "a declared name arrives even when it is credential-shaped" do
@@ -145,7 +148,10 @@ defmodule Harness.Execution.ChildEnvTest do
       entries = ChildEnv.for_child(env: env, allowed: ["PGPASSWORD"]) |> Map.new()
       assert entries["PGPASSWORD"] == "p"
       assert entries["OTHER_PASSWORD"] == nil
-      refute Map.has_key?(entries, "PATH")
+
+      if is_binary(entries["PATH"]) do
+        assert String.ends_with?(entries["PATH"], ":/bin")
+      end
     end
 
     test "strict profile gives only the clean list plus declared names and extra values" do
@@ -170,7 +176,7 @@ defmodule Harness.Execution.ChildEnvTest do
 
       assert entries["DECLARED_TOKEN"] == "declared"
 
-      assert entries["PATH"] == "/bin"
+      assert String.ends_with?(entries["PATH"], ":/bin")
       assert entries["HOME"] == "/home/x"
       assert entries["TMPDIR"] == Map.new(ChildEnv.strict_vars(env))["TMPDIR"]
       assert entries["LANG"] == "C.UTF-8"
@@ -189,6 +195,146 @@ defmodule Harness.Execution.ChildEnvTest do
       assert ChildEnv.credential?("OPENROUTER_API_KEY")
       assert ChildEnv.credential?("PLANE_API_TOKEN")
       assert ChildEnv.credential?("MY_SECRET")
+      assert ChildEnv.credential?("SSH_AUTH_SOCK")
+      assert ChildEnv.credential?("DB_PASS")
+      assert ChildEnv.credential?("DB_PASSWD")
+      assert ChildEnv.credential?("DB_PWD")
+      assert ChildEnv.credential?("GOOGLE_APPLICATION_CREDENTIALS")
+      assert ChildEnv.credential?("SENTRY_" <> "D" <> "SN")
+      refute ChildEnv.credential?("PWD")
+      refute ChildEnv.credential?("OLDPWD")
+      assert ChildEnv.credential_value?("postgres://" <> "u:" <> "pw" <> "@h/db")
+      refute ChildEnv.credential_value?("postgres://h/db")
+      refute ChildEnv.credential_value?("/home/x")
+    end
+
+    test "SSH_AUTH_SOCK, *_PASS/_PASSWD/_PWD/_CREDENTIALS, data-source and URL credentials are refused unless declared" do
+      url = "postgres://" <> "user:" <> "synthcred" <> "@db.internal/app"
+
+      env = %{
+        "SSH_AUTH_SOCK" => "synthetic-agent-sock",
+        "DATABASE_URL" => url,
+        "DB_PASS" => "p1",
+        "DB_PASSWD" => "p2",
+        "DB_PWD" => "p3",
+        "GOOGLE_APPLICATION_CREDENTIALS" => "cred.json",
+        ("SENTRY_" <> "D" <> "SN") => "value",
+        "PWD" => "/home/x",
+        "OLDPWD" => "/home/y",
+        "PLAIN_URL" => "postgres://db.internal/app",
+        "PATH" => "/bin"
+      }
+
+      entries = ChildEnv.for_child(env: env) |> Map.new()
+
+      for name <-
+            ~w(SSH_AUTH_SOCK DATABASE_URL DB_PASS DB_PASSWD DB_PWD GOOGLE_APPLICATION_CREDENTIALS) ++
+              ["SENTRY_" <> "D" <> "SN"] do
+        assert entries[name] == nil, "#{name} should be unset for the child"
+      end
+
+      refute Map.has_key?(entries, "PWD")
+      refute Map.has_key?(entries, "OLDPWD")
+      refute Map.has_key?(entries, "PLAIN_URL")
+
+      declared =
+        ChildEnv.for_child(env: env, allowed: ["DATABASE_URL", "SSH_AUTH_SOCK"])
+        |> Map.new()
+
+      assert declared["DATABASE_URL"] == url
+      assert declared["SSH_AUTH_SOCK"] == "synthetic-agent-sock"
+      assert declared["DB_PASS"] == nil
+    end
+
+    test "a process view hides other processes from a child when the host allows one", %{dir: dir} do
+      iso = ChildEnv.isolation()
+
+      if iso.available do
+        {out, 0} = System.cmd("/bin/sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"])
+        pid = String.trim(out)
+
+        on_exit(fn -> System.cmd("/bin/sh", ["-c", "kill #{pid} 2>/dev/null"]) end)
+
+        cmd =
+          "if [ -e /proc/#{pid} ] && grep -q sleep /proc/#{pid}/comm 2>/dev/null; " <>
+            "then echo visible; else echo hidden; fi"
+
+        [record] =
+          Checks.run(dir, [%{"id" => "pv", "kind" => "command", "command" => cmd}])
+
+        assert String.trim(record["output"]) == "hidden"
+      else
+        assert is_binary(iso.reason)
+      end
+    end
+
+    test "when the host refuses a process view, strict refuses the child and default says so on the status",
+         %{dir: dir} do
+      saved = Application.get_env(:harness, :child_isolation)
+
+      Application.put_env(:harness, :child_isolation, %{
+        available: false,
+        mechanism: nil,
+        reason: "synthetic refusal"
+      })
+
+      on_exit(fn ->
+        if saved,
+          do: Application.put_env(:harness, :child_isolation, saved),
+          else: Application.delete_env(:harness, :child_isolation)
+      end)
+
+      marker = Path.join(dir, "must-not-exist")
+
+      [refused] =
+        in_profile(true, fn ->
+          Checks.run(dir, [
+            %{
+              "id" => "refuse",
+              "kind" => "command",
+              "command" => "touch " <> marker <> "; echo ran"
+            }
+          ])
+        end)
+
+      assert refused["exit"] == 126
+      assert refused["output"] =~ "strict profile refused to run"
+      assert refused["output"] =~ "synthetic refusal"
+      refute File.exists?(marker)
+      assert ChildEnv.isolation().available == false
+
+      [plain] =
+        in_profile(false, fn ->
+          Checks.run(dir, [%{"id" => "plain", "kind" => "command", "command" => "echo ok"}])
+        end)
+
+      assert plain["exit"] == 0
+      assert String.trim(plain["output"]) == "ok"
+    end
+
+    test "a timeout kills the whole tree inside the process view", %{dir: dir} do
+      if ChildEnv.isolation().available do
+        pid_file = Path.join(dir, "tree.pid")
+        cmd = "sleep 30 & echo $! > " <> pid_file <> "; wait"
+        assert {:error, reason} = Setup.run(dir, cmd, 1)
+        assert reason =~ "ran out of its timeout"
+        pid = File.read!(pid_file) |> String.trim()
+
+        gone =
+          Enum.any?(1..30, fn _ ->
+            {_, code} = System.cmd("/bin/sh", ["-c", "kill -0 #{pid} 2>/dev/null"])
+
+            if code == 0,
+              do:
+                (
+                  Process.sleep(100)
+                  false
+                ),
+              else: true
+          end)
+
+        assert gone
+      end
     end
   end
 

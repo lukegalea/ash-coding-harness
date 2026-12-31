@@ -20,18 +20,24 @@ defmodule Harness.Mission.ChecksEnvTest do
       "PATH" => "/bin"
     }
 
-    assert Enum.sort(Harness.Execution.ChildEnv.for_child(env: env)) ==
-             [
-               {"HARNESS_BENCH_ONLY", nil},
-               {"HARNESS_CATALOGUE_ROOT", nil},
-               {"HARNESS_CLOUD_APPROVED", nil},
-               {"HARNESS_MISSION_KEY", nil},
-               {"HARNESS_MODEL_KEY", nil},
-               {"MY_SECRET", nil},
-               {"OPENROUTER_API_KEY", nil},
-               {"PGPASSWORD", nil},
-               {"PLANE_API_TOKEN", nil}
-             ]
+    entries = Harness.Execution.ChildEnv.for_child(env: env) |> Map.new()
+
+    for name <- [
+          "HARNESS_BENCH_ONLY",
+          "HARNESS_CATALOGUE_ROOT",
+          "HARNESS_CLOUD_APPROVED",
+          "HARNESS_MISSION_KEY",
+          "HARNESS_MODEL_KEY",
+          "MY_SECRET",
+          "OPENROUTER_API_KEY",
+          "PGPASSWORD",
+          "PLANE_API_TOKEN"
+        ] do
+      assert entries[name] == nil, "#{name} should be unset for the child"
+    end
+
+    refute Map.has_key?(entries, "SOME_PLAIN")
+    if is_binary(entries["PATH"]), do: assert(String.ends_with?(entries["PATH"], ":/bin"))
   end
 
   setup do

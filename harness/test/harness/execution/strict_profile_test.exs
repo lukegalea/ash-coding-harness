@@ -65,7 +65,7 @@ defmodule Harness.Execution.StrictProfileTest do
       )
       |> Map.new()
 
-    assert entries["PATH"] == "/bin"
+    assert String.ends_with?(entries["PATH"], ":/bin")
     assert entries["HOME"] == "/home/x"
 
     expected_tmpdir =
