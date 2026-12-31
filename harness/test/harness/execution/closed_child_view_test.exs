@@ -20,8 +20,7 @@ defmodule Harness.Execution.ClosedChildViewTest do
   defp restore_probe(nil), do: Application.put_env(:harness, :closed_child_view_probe, nil)
   defp restore_probe(value), do: Application.put_env(:harness, :closed_child_view_probe, value)
 
-  defp tmp_dir(name),
-    do: Path.join(System.tmp_dir!(), "closed-test-#{name}-#{System.unique_integer([:positive])}")
+  defp tmp_dir(name), do: Harness.TestTmp.dir("closed-test-#{name}")
 
   defp git!(dir, args) do
     {out, 0} =
@@ -134,10 +133,7 @@ defmodule Harness.Execution.ClosedChildViewTest do
     other_file = plant!(Path.join(other, "secret"), "OTHER_SECRET")
 
     host_secret =
-      plant!(
-        Path.join(System.tmp_dir!(), "closed-host-secret-#{System.unique_integer([:positive])}"),
-        "HOST_SECRET"
-      )
+      plant!(Path.join(Harness.TestTmp.dir("closed-host-secret"), "secret"), "HOST_SECRET")
 
     File.ln_s!(host_secret, Path.join(worktree, "leak"))
     config = Path.expand("../../../config/runtime.exs", __DIR__)
@@ -267,7 +263,7 @@ defmodule Harness.Execution.ClosedChildViewTest do
           "__closed_view" => "closed"
         })
 
-      assert check["exit"] == 0
+      assert check["exit"] == 0, "ExUnit check failed: " <> inspect(check["output"])
       assert is_map(check["results"])
       assert check["output"] =~ "1 passed"
 
@@ -306,11 +302,7 @@ defmodule Harness.Execution.ClosedChildViewTest do
     File.mkdir_p!(wt)
     git!(wt, ["init", "-q"])
 
-    secret =
-      plant!(
-        Path.join(System.tmp_dir!(), "closed-fd-secret-#{System.unique_integer([:positive])}"),
-        "FD_SECRET"
-      )
+    secret = plant!(Path.join(Harness.TestTmp.dir("closed-fd-secret"), "secret"), "FD_SECRET")
 
     full = "exec 3<#{secret}; cd #{wt} && sh -c 'cat <&3' 2>&1"
     {out, code} = System.cmd("/bin/sh", ["-c", full], env: closed_env(wt), stderr_to_stdout: true)
