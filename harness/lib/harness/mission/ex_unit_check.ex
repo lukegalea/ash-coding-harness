@@ -214,21 +214,19 @@ defmodule Harness.Mission.ExUnitCheck do
 
       before = File.exists?(envelope)
 
-      closed_opts =
-        if spec["__closed_view"] in [true, "closed", :closed],
-          do: [closed_view: true, worktree: worktree, extra_writable: [root]],
-          else: []
+      closed? = spec["__closed_view"] in [true, "closed", :closed]
 
       case System.cmd("/bin/sh", ["-c", full],
              env:
                ChildEnv.for_child(
-                 [
-                   allowed: allowed_env(spec),
-                   extra: [
-                     {"ASH_ACCEPTANCE_CHECKS_OUT", envelope},
-                     {"ASH_ACCEPTANCE_SUITE", suite}
-                   ]
-                 ] ++ closed_opts
+                 allowed: allowed_env(spec),
+                 extra: [
+                   {"ASH_ACCEPTANCE_CHECKS_OUT", envelope},
+                   {"ASH_ACCEPTANCE_SUITE", suite}
+                 ],
+                 closed_view: closed?,
+                 worktree: if(closed?, do: worktree),
+                 extra_writable: if(closed?, do: [root], else: [])
                ),
              stderr_to_stdout: true
            ) do

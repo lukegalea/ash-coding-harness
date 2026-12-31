@@ -198,8 +198,13 @@ defmodule Harness.Action.Run do
     # any profile, and under the strict profile exactly the clean list. The verb's
     # own environment words (MIX_ENV, ...) override on top. The closed view is
     # recorded on the run and mounts only the workspace and the allow-list.
-    closed_opts = if closed?, do: [closed_view: true, worktree: root], else: []
-    child_env = Harness.Execution.ChildEnv.for_child([extra: env] ++ closed_opts)
+    child_env =
+      Harness.Execution.ChildEnv.for_child(
+        extra: env,
+        closed_view: closed?,
+        worktree: if(closed?, do: root)
+      )
+
     {code, out} = Kit.sh(cwd, words, timeout, child_env)
 
     lines = String.split(out, "\n")

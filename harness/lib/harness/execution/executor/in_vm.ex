@@ -68,7 +68,12 @@ defmodule Harness.Execution.Executor.InVm do
         end
 
       tool when tool in @daemon_tools ->
-        Daemon.call(path, tool, args)
+        if is_map(args) and args["__closed_view"] in [true, "closed", :closed] do
+          {:error,
+           {:closed_child_view, "the workspace daemon tools cannot run in a closed child view"}}
+        else
+          Daemon.call(path, tool, args)
+        end
 
       other ->
         {:error, {:unknown_tool, other}}

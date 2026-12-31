@@ -20,7 +20,7 @@ defmodule Harness.Execution.ClosedChildView do
 
   @setting "_harness_child_view"
   @probe_key {__MODULE__, :probe}
-  @system_dirs ["/usr", "/etc", "/opt", "/nix"]
+  @system_dirs ["/usr", "/etc", "/opt"]
 
   @doc "The run variable carrying the setting."
   def setting, do: @setting
@@ -55,13 +55,11 @@ defmodule Harness.Execution.ClosedChildView do
 
   @doc "The view for a run id; a missing run is refused closed rather than silently open."
   @spec view_for_run_id(String.t() | nil) :: String.t()
-  def view_for_run_id(nil), do: "open"
-
   def view_for_run_id(run_id) when is_binary(run_id) do
     try do
       case Ash.get(Harness.Execution.Run, run_id, authorize?: false) do
         {:ok, run} -> view(run)
-        _ -> "open"
+        _ -> "closed"
       end
     rescue
       _ -> "closed"
@@ -69,6 +67,8 @@ defmodule Harness.Execution.ClosedChildView do
       _, _ -> "closed"
     end
   end
+
+  def view_for_run_id(_other), do: "closed"
 
   @doc "Whether a run (or map of variables) is under the closed view."
   def closed?(%{variables: _} = run), do: view(run) == "closed"
@@ -187,7 +187,7 @@ defmodule Harness.Execution.ClosedChildView do
 
     worktree_mounts =
       if worktree do
-        ["--bind", worktree, worktree] ++ git_mount_args(worktree)
+        ["--bind", worktree, worktree] ++ git_mounts(opts[:git], worktree)
       else
         []
       end
@@ -215,6 +215,7 @@ defmodule Harness.Execution.ClosedChildView do
         root = toolchain_root(resolve_links(path)),
         is_binary(root),
         root not in ["/", System.user_home!()],
+        not String.starts_with?(Path.basename(root), "."),
         not covered_by_system?(root) do
       ["--ro-bind", root, root]
     end
@@ -244,7 +245,7 @@ defmodule Harness.Execution.ClosedChildView do
   end
 
   defp covered_by_system?(path) do
-    Enum.any?(["/usr", "/etc", "/opt", "/nix"], fn prefix ->
+    Enum.any?(["/usr", "/etc", "/opt", "/nix/store"], fn prefix ->
       path == prefix or String.starts_with?(path, prefix <> "/")
     end)
   end
@@ -260,7 +261,7 @@ defmodule Harness.Execution.ClosedChildView do
   # directory is mounted read-only; a symlink is recreated as a symlink.
   defp system_mount_args do
     dirs =
-      @system_dirs
+      (@system_dirs ++ ["/nix/store"])
       |> Enum.filter(&File.exists?/1)
       |> Enum.flat_map(fn path ->
         case File.lstat(path) do
@@ -287,67 +288,52 @@ defmodule Harness.Execution.ClosedChildView do
     List.flatten(dirs ++ links)
   end
 
-  # The toolchain needs the directories on PATH. Only the directories themselves
-  # are mounted, read-only; the rest of the home directory stays out of reach.
+  # The toolchain needs the directories on PATH. Only the resolved directory
+  # itself is mounted read-only at its PATH path; the rest of the home
+  # directory stays out of reach, and /nix is not mounted whole.
   defp path_mount_args do
     System.get_env("PATH", "")
     |> String.split(":", trim: true)
     |> Enum.uniq()
     |> Enum.flat_map(fn dir ->
       dir = Path.expand(dir)
+      source = resolve_links(dir)
 
       cond do
-        not File.dir?(dir) -> []
+        not File.dir?(source) -> []
         String.starts_with?(dir, "/usr/") -> []
-        String.starts_with?(dir, "/nix/") -> []
+        String.starts_with?(dir, "/nix/store") -> []
         String.starts_with?(dir, "/etc/") -> []
         String.starts_with?(dir, "/opt/") -> []
         dir == "/bin" or dir == "/sbin" or dir == "/lib" or dir == "/lib64" -> []
         String.starts_with?(dir, "/tmp/") -> []
-        true -> ["--ro-bind", dir, dir]
+        true -> ["--ro-bind", source, dir]
       end
     end)
   end
 
-  # A linked worktree's gitdir is inside the repository's shared .git directory:
-  # the shared store is read-only, and the worktree's own gitdir stays writable
-  # for its index and HEAD.
-  defp git_mount_args(worktree) do
+  # The git directories come from the workspace record (verified against the
+  # worktree by WorkspaceGit.resolve/1), never from the worktree's mutable .git
+  # or commondir. Both the shared directory and the worktree's .git are mounted
+  # read-only.
+  defp git_mounts(nil, _worktree), do: []
+
+  defp git_mounts(%{git_dir: git_dir, common_git_dir: common}, worktree) do
     git_path = Path.join(worktree, ".git")
 
-    cond do
-      File.regular?(git_path) ->
-        with {:ok, text} <- File.read(git_path),
-             [dir] <- Regex.run(~r/^gitdir:\s*(.+)$/m, text, capture: :all_but_first) do
-          gitdir = Path.expand(String.trim(dir), worktree)
-          common = common_git_dir(gitdir)
+    common_args = ["--ro-bind", common, common]
 
-          common_args =
-            if File.dir?(common) and common != gitdir,
-              do: ["--ro-bind", common, common],
-              else: []
+    gitdir_args =
+      if Path.expand(git_dir) != Path.expand(common),
+        do: ["--ro-bind", git_dir, git_dir],
+        else: []
 
-          gitdir_args = if File.dir?(gitdir), do: ["--bind", gitdir, gitdir], else: []
-          common_args ++ gitdir_args
-        else
-          _ -> []
-        end
+    gitfile_args =
+      if File.regular?(git_path),
+        do: ["--ro-bind", git_path, git_path],
+        else: ["--ro-bind", git_dir, git_path]
 
-      File.dir?(git_path) ->
-        ["--ro-bind", git_path, git_path]
-
-      true ->
-        []
-    end
-  end
-
-  defp common_git_dir(gitdir) do
-    commondir = Path.join(gitdir, "commondir")
-
-    case File.read(commondir) do
-      {:ok, text} -> Path.expand(String.trim(text), gitdir)
-      _ -> gitdir
-    end
+    common_args ++ gitdir_args ++ gitfile_args
   end
 
   @doc """

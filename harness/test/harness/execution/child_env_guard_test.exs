@@ -20,6 +20,7 @@ defmodule Harness.Execution.ChildEnvGuardTest do
     # git plumbing
     {"harness/drive/acceptance_signature.ex", "git", "origin URL read"},
     {"harness/drive/checkout.ex", "git", "checkout plumbing"},
+    {"harness/execution/workspace_git.ex", "git", "recorded git dirs"},
     {"harness/drive/diff.ex", "git", "diff and index plumbing"},
     {"harness/mission/ex_unit_check.ex", "git", "base test tree archive"},
     {"harness/mission/sandbox.ex", "git", "sandbox bundle and refs"},
@@ -85,7 +86,7 @@ defmodule Harness.Execution.ChildEnvGuardTest do
     defmodule Sample do
       defp launch do
         System.cmd("/bin/sh", ["-c", "mix test"],
-          env: Harness.Execution.ChildEnv.for_child()
+          env: Harness.Execution.ChildEnv.for_child(closed_view: false)
         )
       end
     end
@@ -100,13 +101,50 @@ defmodule Harness.Execution.ChildEnvGuardTest do
       defp launch do
         full = "cd work && timeout 10 sh -c 'mix test'"
         System.cmd("/bin/sh", ["-c", full],
-          env: Harness.Execution.ChildEnv.for_child()
+          env: Harness.Execution.ChildEnv.for_child(closed_view: false)
         )
       end
     end
     """
 
     assert [] = offences(good)
+  end
+
+  test "every ChildEnv.for_child call states closed_view" do
+    bad =
+      @lib
+      |> Path.join("**/*.ex")
+      |> Path.wildcard()
+      |> Enum.flat_map(fn file ->
+        ast = file |> File.read!() |> Code.string_to_quoted!(file: file)
+
+        {_, hits} =
+          Macro.prewalk(ast, [], fn
+            {{:., _, [{:__aliases__, _, [:Harness, :Execution, :ChildEnv]}, :for_child]}, meta,
+             _args} = node,
+            acc ->
+              {node, [{Path.relative_to(file, @lib), meta[:line], Macro.to_string(node)} | acc]}
+
+            {{:., _, [{:__aliases__, _, [:ChildEnv]}, :for_child]}, meta, _args} = node, acc ->
+              {node, [{Path.relative_to(file, @lib), meta[:line], Macro.to_string(node)} | acc]}
+
+            node, acc ->
+              {node, acc}
+          end)
+
+        hits
+      end)
+
+    assert bad != []
+
+    missing =
+      Enum.reject(bad, fn {_file, _line, text} -> text =~ "closed_view:" end)
+
+    assert missing == [],
+           "ChildEnv.for_child calls must state the view explicitly:\n" <>
+             Enum.map_join(missing, "\n", fn {file, line, text} ->
+               "  #{file}:#{line} #{text}"
+             end)
   end
 
   defp offences(source) do

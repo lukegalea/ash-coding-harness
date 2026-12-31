@@ -78,7 +78,13 @@ defmodule Harness.Mission.DoneCondition do
         nil -> nil
       end
 
-    {:ok, Journeys.entries(opts[:journey_criteria] || [], worktree)}
+    {:ok,
+     Journeys.entries(
+       opts[:journey_criteria] || [],
+       worktree,
+       closed_view: Harness.Execution.ClosedChildView.view(run) == "closed",
+       view_worktree: worktree
+     )}
   end
 
   @impl true

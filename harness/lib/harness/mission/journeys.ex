@@ -45,12 +45,17 @@ defmodule Harness.Mission.Journeys do
   anything. `:ok` with nothing to do when no journey is declared.
   """
   @spec record_before(String.t()) :: :ok | {:error, String.t()}
-  def record_before(worktree) do
+  def record_before(worktree, opts \\ []) do
     if declared?() do
       path = before_path(worktree)
       File.mkdir_p!(Path.dirname(path))
 
-      case runner().(app_dir(worktree), "mix ash_agent.manifest --out #{quote_shell(path)}") do
+      case run_runner(
+             app_dir(worktree),
+             "mix ash_agent.manifest --out #{quote_shell(path)}",
+             opts,
+             worktree
+           ) do
         {:ok, 0, _out} -> :ok
         {:ok, code, out} -> {:error, "mix ash_agent.manifest exited #{code}: #{tail(out)}"}
         :error -> {:error, "mix ash_agent.manifest could not run"}
@@ -66,7 +71,7 @@ defmodule Harness.Mission.Journeys do
   when no journey is declared.
   """
   @spec touched(String.t()) :: {:ok, list() | map()} | {:error, String.t()}
-  def touched(worktree) do
+  def touched(worktree, opts \\ []) do
     path = before_path(worktree)
 
     cond do
@@ -84,7 +89,7 @@ defmodule Harness.Mission.Journeys do
         command =
           "mix ash_agent.journeys --touched #{quote_shell(path)} --out #{quote_shell(out_path)}"
 
-        case runner().(app_dir(worktree), command) do
+        case run_runner(app_dir(worktree), command, opts, worktree) do
           {:ok, 0, _out} ->
             read_report(out_path)
 
@@ -104,7 +109,7 @@ defmodule Harness.Mission.Journeys do
   """
   @spec entries([map()], String.t() | nil, keyword()) :: [map()]
   def entries(criteria, worktree, opts \\ []) do
-    case worktree && touched(worktree) do
+    case worktree && touched(worktree, opts) do
       {:error, reason} ->
         [
           %{
@@ -132,7 +137,7 @@ defmodule Harness.Mission.Journeys do
           root: root(worktree),
           declared: declared(),
           touched: touched
-        ] ++ change(worktree, touched),
+        ] ++ change(worktree, touched, opts),
         opts
       )
     )
@@ -141,12 +146,13 @@ defmodule Harness.Mission.Journeys do
   # The change's tree and commit: HEAD of a clean worktree. Uncommitted changes
   # have neither (HEAD is then the base, whose approved runs say nothing of
   # them). The tree decides; the commit only names the change in reasons.
-  defp change(nil, _touched), do: []
-  defp change(_worktree, []), do: []
+  defp change(nil, _touched, _opts), do: []
+  defp change(_worktree, [], _opts), do: []
 
-  defp change(worktree, _touched) do
-    with {:ok, 0, ""} <- runner().(worktree, "git status --porcelain=v1 -uall"),
-         {:ok, 0, out} <- runner().(worktree, "git rev-parse HEAD 'HEAD^{tree}'"),
+  defp change(worktree, _touched, opts) do
+    with {:ok, 0, ""} <- run_runner(worktree, "git status --porcelain=v1 -uall", opts, worktree),
+         {:ok, 0, out} <-
+           run_runner(worktree, "git rev-parse HEAD 'HEAD^{tree}'", opts, worktree),
          [commit, tree] <- String.split(out, "\n", trim: true) do
       [tree: tree, commit: commit]
     else
@@ -180,11 +186,44 @@ defmodule Harness.Mission.Journeys do
 
   defp config, do: Application.get_env(:harness, __MODULE__, [])
 
+  defp run_runner(cwd, command, opts, worktree) do
+    view = Keyword.get(opts, :closed_view) in [true, "closed", :closed]
+    root = Keyword.get(opts, :view_worktree, worktree)
+
+    previous = {Process.get({__MODULE__, :view}), Process.get({__MODULE__, :worktree})}
+
+    Process.put({__MODULE__, :view}, view)
+    Process.put({__MODULE__, :worktree}, root)
+
+    try do
+      runner().(cwd, command)
+    after
+      {old_view, old_worktree} = previous
+
+      if is_nil(old_view),
+        do: Process.delete({__MODULE__, :view}),
+        else: Process.put({__MODULE__, :view}, old_view)
+
+      if is_nil(old_worktree),
+        do: Process.delete({__MODULE__, :worktree}),
+        else: Process.put({__MODULE__, :worktree}, old_worktree)
+    end
+  end
+
   defp sh(cwd, command) do
+    view = Process.get({__MODULE__, :view}, false)
+    worktree = Process.get({__MODULE__, :worktree})
+
     full =
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
-    case System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child()) do
+    case System.cmd("/bin/sh", ["-c", full],
+           env:
+             Harness.Execution.ChildEnv.for_child(
+               closed_view: view,
+               worktree: if(view, do: worktree)
+             )
+         ) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, out}
     end

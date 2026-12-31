@@ -42,7 +42,10 @@ defmodule Harness.Edit.Validate do
 
     format =
       if Keyword.get(opts, :format, true) and projects != %{},
-        do: Map.new(projects, fn {project, rels} -> {project, format(root, project, rels)} end),
+        do:
+          Map.new(projects, fn {project, rels} ->
+            {project, format(root, project, rels, opts)}
+          end),
         else: :skipped
 
     case gate(root, projects, files, opts) do
@@ -76,7 +79,7 @@ defmodule Harness.Edit.Validate do
 
   defp elixir?(rel), do: Path.extname(rel) in [".ex", ".exs"]
 
-  defp format(root, project, rels) do
+  defp format(root, project, rels, opts) do
     {:ok, abs, _} = Kit.resolve(root, project)
 
     args =
@@ -84,11 +87,16 @@ defmodule Harness.Edit.Validate do
         rel |> Path.expand(Path.expand(root)) |> Path.relative_to(abs) |> Kit.shq()
       end)
 
+    closed? = Keyword.get(opts, :closed_view) in [true, "closed", :closed]
+
     case Kit.sh(
            abs,
            "mix format " <> args,
            @format_timeout_s,
-           Harness.Execution.ChildEnv.for_child()
+           Harness.Execution.ChildEnv.for_child(
+             closed_view: closed?,
+             worktree: if(closed?, do: Keyword.get(opts, :worktree, root))
+           )
          ) do
       {0, _} -> :formatted
       {code, out} -> {:not_formatted, code, tail(out)}
@@ -110,8 +118,18 @@ defmodule Harness.Edit.Validate do
     if Keyword.get(opts, :check, true) do
       results =
         Enum.map(projects, fn {project, rels} ->
+          closed? = Keyword.get(opts, :closed_view) in [true, "closed", :closed]
+
           dopts =
-            [project: project, touched: rels, env: Harness.Execution.ChildEnv.for_child()]
+            [
+              project: project,
+              touched: rels,
+              env:
+                Harness.Execution.ChildEnv.for_child(
+                  closed_view: closed?,
+                  worktree: if(closed?, do: Keyword.get(opts, :worktree, root))
+                )
+            ]
             |> Keyword.merge(opts[:diagnostics_opts] || [])
 
           case Diagnostics.run(root, dopts) do

@@ -97,6 +97,7 @@ defmodule Harness.Drive.TaskEnvTest do
   test "a declared name that the harness does not hold is simply absent from the child" do
     entries =
       Harness.Execution.ChildEnv.for_child(
+        closed_view: false,
         env: %{"PATH" => "/bin", "DECLARED_TOKEN" => "value"},
         allowed: ["DECLARED_TOKEN", "MISSING_DECLARED_TOKEN"]
       )

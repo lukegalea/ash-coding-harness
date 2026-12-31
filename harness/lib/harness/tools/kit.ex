@@ -185,9 +185,15 @@ defmodule Harness.Tools.Kit do
 
     with :ok <- PathScope.check_command(args["__write_scope"], command),
          :ok <- ShellGuard.check(root, command) do
+      closed? = closed_view?(root, args)
+
       Kit.Shell.run(root, command,
         timeout: arg(args, "timeout"),
-        env: Harness.Execution.ChildEnv.for_child(closed_opts(root, args))
+        env:
+          Harness.Execution.ChildEnv.for_child(
+            closed_view: closed?,
+            worktree: if(closed?, do: root)
+          )
       )
     end
   end
@@ -201,40 +207,60 @@ defmodule Harness.Tools.Kit do
 
   # The workspace's Mix app, resolved as the `run` catalog's mix verbs resolve it: one
   # project at the root of a foreign task repository, `harness/` in the harness's own.
-  defp run(root, "diagnostics", args),
-    do:
-      Kit.Diagnostics.run(root,
-        project: app_rel(root),
-        env: Harness.Execution.ChildEnv.for_child(closed_opts(root, args))
-      )
+  defp run(root, "diagnostics", args) do
+    closed? = closed_view?(root, args)
+
+    Kit.Diagnostics.run(root,
+      project: app_rel(root),
+      env:
+        Harness.Execution.ChildEnv.for_child(
+          closed_view: closed?,
+          worktree: if(closed?, do: root)
+        )
+    )
+  end
 
   # Structured edits (engine 3.3).
   defp run(root, "edit_symbol", args) do
+    closed? = closed_view?(root, args)
+
     Edit.Symbol.edit(root, arg(args, "path"), arg(args, "symbol"), arg(args, "new_source"),
       mode: arg(args, "mode"),
-      expected_digest: arg(args, "digest")
+      expected_digest: arg(args, "digest"),
+      closed_view: closed?,
+      worktree: root
     )
   end
 
   defp run(root, "edit_section", args) do
+    closed? = closed_view?(root, args)
+
     Edit.Markdown.edit_section(
       root,
       arg(args, "path"),
       arg(args, "heading"),
       arg(args, "content"),
       mode: arg(args, "mode"),
-      expected_digest: arg(args, "digest")
+      expected_digest: arg(args, "digest"),
+      closed_view: closed?,
+      worktree: root
     )
   end
 
   defp run(root, "edit_json", args) do
+    closed? = closed_view?(root, args)
+
     Edit.Json.edit(root, arg(args, "path"), arg(args, "operations"),
       schema: arg(args, "schema"),
-      expected_digest: arg(args, "digest")
+      expected_digest: arg(args, "digest"),
+      closed_view: closed?,
+      worktree: root
     )
   end
 
   defp run(root, "rewrite", args) do
+    closed? = closed_view?(root, args)
+
     opts =
       [
         paths:
@@ -243,7 +269,9 @@ defmodule Harness.Tools.Kit do
         dry_run: arg(args, "apply") != true,
         scope: args["__write_scope"],
         inside: arg(args, "inside"),
-        not_inside: arg(args, "not_inside")
+        not_inside: arg(args, "not_inside"),
+        closed_view: closed?,
+        worktree: root
       ]
       |> Enum.reject(fn {_k, v} -> is_nil(v) end)
 
@@ -252,10 +280,8 @@ defmodule Harness.Tools.Kit do
 
   defp run(_root, tool, _args), do: {:error, {:unknown_tool, tool}}
 
-  defp closed_opts(root, args) do
-    if is_map(args) and args["__closed_view"] in [true, "closed", :closed],
-      do: [closed_view: true, worktree: root],
-      else: []
+  defp closed_view?(_root, args) do
+    is_map(args) and args["__closed_view"] in [true, "closed", :closed]
   end
 
   # The mechanism's own digest guard refused `call`. When every rule of

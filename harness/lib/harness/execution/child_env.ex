@@ -110,6 +110,11 @@ defmodule Harness.Execution.ChildEnv do
   """
   @spec for_child(keyword()) :: [{String.t(), String.t() | nil}]
   def for_child(opts \\ []) do
+    unless Keyword.has_key?(opts, :closed_view) do
+      raise ArgumentError,
+            "ChildEnv.for_child/1 requires closed_view: true | false (or :closed | :open)"
+    end
+
     parent = Keyword.get(opts, :env) || System.get_env()
     allowed = opts |> Keyword.get(:allowed, []) |> List.wrap() |> Enum.filter(&is_binary/1)
     allowed_set = MapSet.new(allowed)
@@ -146,8 +151,8 @@ defmodule Harness.Execution.ChildEnv do
 
     clean =
       strict_vars(parent, allowed)
-      |> Enum.reject(fn {name, _} -> name in ["HOME", "TMPDIR"] end)
-      |> Kernel.++([{"HOME", "/home/ash"}, {"TMPDIR", "/tmp"}])
+      |> Enum.reject(fn {name, _} -> name in ["HOME", "TMPDIR", "GIT_OPTIONAL_LOCKS"] end)
+      |> Kernel.++([{"HOME", "/home/ash"}, {"TMPDIR", "/tmp"}, {"GIT_OPTIONAL_LOCKS", "0"}])
       |> Kernel.++(
         Enum.reject(ClosedChildView.standard_cache_env(), fn {name, _} ->
           Enum.any?(extra, &(elem(&1, 0) == name))
@@ -172,14 +177,25 @@ defmodule Harness.Execution.ChildEnv do
           put_path(clean, dir)
 
         true ->
-          dir =
-            shim_dir(:closed, %{}, %{
-              worktree: worktree,
-              extra_writable: opts[:extra_writable] || [],
-              package_caches: opts[:package_caches]
-            })
+          case Harness.Execution.WorkspaceGit.resolve(worktree) do
+            {:ok, git} ->
+              dir =
+                shim_dir(:closed, %{}, %{
+                  worktree: worktree,
+                  git: git,
+                  extra_writable: opts[:extra_writable] || [],
+                  package_caches: opts[:package_caches]
+                })
 
-          put_path(clean, dir)
+              put_path(clean, dir)
+
+            {:error, reason} ->
+              message =
+                "closed child view refused to run: the worktree's git directory does not match the recorded workspace (#{reason})"
+
+              dir = shim_dir(:refuse_closed, %{}, %{reason: message})
+              put_path(clean, dir)
+          end
       end
 
     keep = MapSet.new(clean, &elem(&1, 0))

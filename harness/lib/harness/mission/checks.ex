@@ -572,13 +572,13 @@ defmodule Harness.Mission.Checks do
   defp closed_opts(worktree, spec) do
     if spec["__closed_view"] in [true, "closed", :closed],
       do: [closed_view: true, worktree: worktree],
-      else: []
+      else: [closed_view: false]
   end
 
   defp closed_opts_from(worktree, opts) do
     if Keyword.get(opts, :closed_view) in [true, "closed", :closed],
       do: [closed_view: true, worktree: Keyword.get(opts, :worktree, worktree)],
-      else: []
+      else: [closed_view: false]
   end
 
   defp sh(cwd, command, allowed, opts) do
@@ -586,7 +586,14 @@ defmodule Harness.Mission.Checks do
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
     case System.cmd("/bin/sh", ["-c", full],
-           env: Harness.Execution.ChildEnv.for_child([allowed: allowed] ++ opts)
+           env:
+             Harness.Execution.ChildEnv.for_child(
+               [
+                 closed_view: Keyword.get(opts, :closed_view) == true,
+                 worktree: Keyword.get(opts, :worktree)
+               ] ++
+                 Keyword.drop(opts, [:closed_view, :worktree]) ++ [allowed: allowed]
+             )
          ) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, scrub(out)}
@@ -602,7 +609,16 @@ defmodule Harness.Mission.Checks do
     full =
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
-    case System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child(opts)) do
+    case System.cmd("/bin/sh", ["-c", full],
+           env:
+             Harness.Execution.ChildEnv.for_child(
+               [
+                 closed_view: Keyword.get(opts, :closed_view) == true,
+                 worktree: Keyword.get(opts, :worktree)
+               ] ++
+                 Keyword.drop(opts, [:closed_view, :worktree])
+             )
+         ) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, out}
     end

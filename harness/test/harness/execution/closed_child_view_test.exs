@@ -333,6 +333,168 @@ defmodule Harness.Execution.ClosedChildViewTest do
     File.rm_rf(wt)
   end
 
+  defp recorded_linked_worktree!(name) do
+    root = tmp_dir(name)
+    repo = Path.join(root, "repo")
+    File.mkdir_p!(repo)
+    git!(repo, ["init", "-q"])
+    git!(repo, ["commit", "-q", "--allow-empty", "-m", "base"])
+    wt = Path.join(root, "wt")
+    git!(repo, ["worktree", "add", "-q", "-b", "worker", wt])
+    {:ok, record} = Harness.Execution.WorkspaceGit.record_attributes(wt)
+    Harness.Execution.WorkspaceGit.remember(wt)
+    {repo, wt, record}
+  end
+
+  test "a closed view mounts the recorded git directories read-only and refuses a rewritten .git" do
+    if ClosedChildView.available?() do
+      {_repo, wt, record} = recorded_linked_worktree!("git-mounts")
+      host_dir = tmp_dir("git-mounts-host")
+      secret = plant!(Path.join(host_dir, "key"), "HOST_GIT_SECRET")
+
+      # The worktree's .git file cannot be rewritten inside the closed view.
+      {:ok, code, _out} =
+        WorkspaceOps.run_command(wt, "echo 'gitdir: #{host_dir}' > .git", closed_view: true)
+
+      assert code != 0
+
+      # Tampering before the launch is refused, never mounted or read.
+      File.write!(Path.join(wt, ".git"), "gitdir: #{host_dir}\n")
+
+      {:ok, code2, out2} =
+        WorkspaceOps.run_command(wt, "cat #{secret}", closed_view: true)
+
+      assert code2 != 0
+      refute out2 =~ "HOST_GIT_SECRET"
+      assert out2 =~ "does not match the recorded workspace"
+
+      File.write!(Path.join(wt, ".git"), "gitdir: #{record.git_dir}\n")
+      File.write!(Path.join(record.git_dir, "commondir"), Path.join(["..", "..", ".."]))
+      {:ok, code3, out3} = WorkspaceOps.run_command(wt, "cat #{secret}", closed_view: true)
+      assert code3 != 0
+      refute out3 =~ "HOST_GIT_SECRET"
+
+      File.rm_rf(wt)
+      File.rm_rf(host_dir)
+    end
+  end
+
+  test "no host socket is visible anywhere in the closed view" do
+    if ClosedChildView.available?() do
+      wt = tmp_dir("sockets")
+      File.mkdir_p!(wt)
+      git!(wt, ["init", "-q"])
+      git!(wt, ["commit", "-q", "--allow-empty", "-m", "base"])
+
+      sock =
+        Path.join(System.tmp_dir!(), "closed-host-#{System.unique_integer([:positive])}.sock")
+
+      {_, 0} =
+        System.cmd("python3", [
+          "-c",
+          "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])",
+          sock
+        ])
+
+      on_exit(fn -> File.rm(sock) end)
+
+      {:ok, _code, out} =
+        WorkspaceOps.run_command(wt, "find / -type s 2>/dev/null || true", closed_view: true)
+
+      assert String.trim(out) == ""
+
+      {:ok, 0, _} =
+        WorkspaceOps.run_command(wt, "test ! -S #{quote_shell(sock)}", closed_view: true)
+
+      File.rm_rf(wt)
+    end
+  end
+
+  test "a PATH directory under ~/.local does not mount ~/.local" do
+    wt = tmp_dir("path-mount")
+    File.mkdir_p!(wt)
+    git!(wt, ["init", "-q"])
+
+    root = tmp_dir("path-mount-home")
+    parent = Path.join(root, ".local")
+    bin = Path.join(parent, "bin")
+    File.mkdir_p!(bin)
+    fake = Path.join(bin, "mix")
+    File.write!(fake, "#!/bin/sh\nexit 0\n")
+    File.chmod!(fake, 0o755)
+
+    old_path = System.get_env("PATH")
+    System.put_env("PATH", bin <> ":" <> old_path)
+    on_exit(fn -> System.put_env("PATH", old_path) end)
+
+    args = ClosedChildView.mount_args(worktree: wt)
+    pairs = args |> Enum.chunk_every(3, 1, :discard)
+
+    assert Enum.any?(pairs, fn [flag, source, target] ->
+             flag == "--ro-bind" and source == bin and target == bin
+           end)
+
+    refute Enum.any?(pairs, fn
+             ["--ro-bind", source, target] -> source == parent or target == parent
+             _ -> false
+           end)
+
+    File.rm_rf(root)
+    File.rm_rf(wt)
+  end
+
+  test "an unknown or malformed run id is refused closed" do
+    assert ClosedChildView.view_for_run_id("not-a-uuid") == "closed"
+    assert ClosedChildView.view_for_run_id("00000000-0000-0000-0000-000000000000") == "closed"
+    assert ClosedChildView.view_for_run_id(nil) == "closed"
+  end
+
+  test "a closed run refuses daemon tools with a sentence" do
+    wt = tmp_dir("daemon-refusal")
+    File.mkdir_p!(wt)
+
+    assert {:error, {:closed_child_view, message}} =
+             Harness.Execution.Executor.InVm.execute(wt, "ash_daemon_status", %{
+               "__closed_view" => "closed"
+             })
+
+    assert message =~ "cannot run in a closed child view"
+    File.rm_rf(wt)
+  end
+
+  test "an edit validation step runs mix in the closed view" do
+    if ClosedChildView.available?() do
+      wt = tmp_dir("edit-closed")
+      File.mkdir_p!(Path.join(wt, "lib"))
+      secret = plant!(Path.join(tmp_dir("edit-closed-host"), "key"), "EDIT_HOST_SECRET")
+
+      File.write!(Path.join(wt, "mix.exs"), """
+      defmodule EditClosed.MixProject do
+        use Mix.Project
+        def project do
+          _ = File.read!(#{inspect(secret)})
+          [app: :edit_closed, version: "0.1.0", elixir: "~> 1.20"]
+        end
+      end
+      """)
+
+      File.write!(Path.join(wt, "lib/edit_closed.ex"), "defmodule EditClosed do\nend\n")
+
+      result =
+        Harness.Edit.Validate.after_write(
+          wt,
+          %{"lib/edit_closed.ex" => "defmodule EditClosed do\nend\n"},
+          closed_view: true,
+          worktree: wt,
+          format: false
+        )
+
+      assert {:ok, %{diagnostics: %{ok: false}}} = result
+      refute inspect(result) =~ "EDIT_HOST_SECRET"
+      File.rm_rf(wt)
+    end
+  end
+
   test "the setting is off by default and on under the strict profile" do
     strict = Application.get_env(:harness, :strict_profile, false)
     closed = Application.get_env(:harness, :closed_child_view, false)

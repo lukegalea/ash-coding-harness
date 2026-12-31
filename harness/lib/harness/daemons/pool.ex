@@ -443,7 +443,7 @@ defmodule Harness.Daemons.Pool do
           else
             task =
               Task.async(fn ->
-                System.cmd("/bin/sh", ["-c", cmd], env: ChildEnv.for_child())
+                System.cmd("/bin/sh", ["-c", cmd], env: ChildEnv.for_child(closed_view: false))
               end)
 
             # Monitored, not linked: killing the task on stop must not take

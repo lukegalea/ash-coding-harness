@@ -60,6 +60,7 @@ defmodule Harness.Execution.StrictProfileTest do
   test "the strict child environment is the clean list plus extra values" do
     entries =
       Harness.Execution.ChildEnv.for_child(
+        closed_view: false,
         env: %{"PATH" => "/bin", "HOME" => "/home/x", "STRICT_CANARY" => "v"},
         extra: [{"MIX_ENV", "test"}]
       )

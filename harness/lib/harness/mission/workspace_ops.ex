@@ -417,15 +417,16 @@ defmodule Harness.Mission.WorkspaceOps do
       # fails the model still gets the shell's message instead of empty output.
       full = "(cd #{quote_shell(cwd)} && sh -c #{quote_shell(command)}) 2>&1"
 
-      closed_opts =
-        if Keyword.get(opts, :closed_view) in [true, "closed", :closed],
-          do: [closed_view: true, worktree: Keyword.get(opts, :worktree, cwd)],
-          else: []
+      closed? = Keyword.get(opts, :closed_view) in [true, "closed", :closed]
 
       result =
         try do
           System.cmd("/bin/sh", ["-c", full],
-            env: Harness.Execution.ChildEnv.for_child(closed_opts)
+            env:
+              Harness.Execution.ChildEnv.for_child(
+                closed_view: closed?,
+                worktree: if(closed?, do: Keyword.get(opts, :worktree, cwd))
+              )
           )
         rescue
           e -> {:spawn_failed, Exception.message(e)}
