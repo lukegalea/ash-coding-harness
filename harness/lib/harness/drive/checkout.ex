@@ -81,7 +81,8 @@ defmodule Harness.Drive.Checkout do
           {:ok, String.t() | nil} | {:error, String.t()}
   def commit_all(path, message, base_ref) do
     with {:ok, base} <- tracked_at(path, base_ref),
-         {:ok, _} <- git(path, ["add", "-A"]),
+         {:ok, add_args} <- Harness.Execution.WorkspaceGit.add_all_args(path),
+         {:ok, _} <- git(path, add_args),
          :ok <- drop_new_caches(path, base),
          {:ok, status} <- git(path, ["status", "--porcelain", "--untracked-files=all"]) do
       visible =

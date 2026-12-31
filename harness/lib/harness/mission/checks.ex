@@ -192,7 +192,10 @@ defmodule Harness.Mission.Checks do
     tampered = tampered(worktree, opts)
 
     with {:ok, 0, status} <-
-           sh_raw(worktree, "#{git_cmd(worktree)} status --porcelain=v1 -z -uall"),
+           sh_raw(
+             worktree,
+             "#{git_cmd(worktree)} status --ignore-submodules=dirty --porcelain=v1 -z -uall"
+           ),
          {:ok, committed} <- committed(worktree, base) do
       uncommitted =
         status
@@ -346,7 +349,7 @@ defmodule Harness.Mission.Checks do
     #{git} config --local --list 2>/dev/null | grep -iE '^core\\.(excludesfile|fsmonitor|untrackedcache|worktree|sparsecheckout|hookspath)=' | cut -d= -f1 | sed 's/^/config:/'
     { { find . \\( -type d \\( #{gitignore_pruned()} \\) \\) -prune -o -name .gitignore -print | sed 's|^\\./||'
         #{git} ls-files -- .gitignore '*/.gitignore'; } | sort | uniq -u
-      #{git} diff --name-only HEAD -- .gitignore '*/.gitignore' 2>/dev/null; } | sort -u | sed 's/^/gitignore:/'
+      #{git} diff --ignore-submodules=dirty --no-ext-diff --no-textconv --name-only HEAD -- .gitignore '*/.gitignore' 2>/dev/null; } | sort -u | sed 's/^/gitignore:/'
     """
 
     found =
@@ -474,7 +477,7 @@ defmodule Harness.Mission.Checks do
     # `-z` keeps non-ASCII paths raw instead of quoted.
     case sh_raw(
            worktree,
-           "#{git_cmd(worktree)} diff --name-status --no-renames -z #{quote_shell(base)}...HEAD"
+           "#{git_cmd(worktree)} diff --ignore-submodules=dirty --no-ext-diff --no-textconv --name-status --no-renames -z #{quote_shell(base)}...HEAD"
          ) do
       {:ok, 0, out} ->
         entries =
@@ -520,7 +523,10 @@ defmodule Harness.Mission.Checks do
   """
   @spec clean?(String.t()) :: boolean()
   def clean?(worktree) do
-    match?({:ok, 0, ""}, sh(worktree, "git status --porcelain=v1 -uall"))
+    match?(
+      {:ok, 0, ""},
+      sh(worktree, "#{git_cmd(worktree)} status --ignore-submodules=dirty --porcelain=v1 -uall")
+    )
   end
 
   @doc "The worktree's HEAD as `%{\"commit\", \"id\"}` (full SHAs), or `nil`."

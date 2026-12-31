@@ -106,7 +106,8 @@ defmodule Harness.Drive.Diff do
       if copied, do: {:ok, nil}, else: git_env(worktree, env, ["read-tree", "HEAD"])
 
     with {:ok, _} <- base,
-         {:ok, _} <- git_env(worktree, env, ["add", "-A"]),
+         {:ok, add_args} <- Harness.Execution.WorkspaceGit.add_all_args(worktree),
+         {:ok, _} <- git_env(worktree, env, add_args),
          :ok <- drop_new_caches(worktree, env, base_ref),
          tree = git_env_out(worktree, env, ["write-tree"]) do
       File.rm(index)

@@ -25,8 +25,6 @@ defmodule Harness.Execution.WorkspaceGit do
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
-    "diff.external=",
-    "-c",
     "core.pager=cat"
   ]
 
@@ -229,6 +227,41 @@ defmodule Harness.Execution.WorkspaceGit do
     match?({:ok, %{type: :directory}}, File.lstat(dir))
   end
 
+  @doc """
+  Arguments for `git add` staging the worktree without entering gitlink
+  submodules. `git add -A` runs git inside a submodule when one is dirty; the
+  gitlink paths are excluded explicitly instead.
+  """
+  @spec add_all_args(String.t() | map()) :: {:ok, [String.t()]} | {:error, String.t()}
+  def add_all_args(path) do
+    with {:ok, out} <- run(path, ["ls-files", "-s", "-z"]) do
+      links =
+        out
+        |> String.split(<<0>>, trim: true)
+        |> Enum.flat_map(fn entry ->
+          case String.split(entry, "\t", parts: 2) do
+            [meta, file] ->
+              case String.split(meta, " ", trim: true) do
+                ["160000" | _] -> [file]
+                _ -> []
+              end
+
+            _ ->
+              []
+          end
+        end)
+
+      args =
+        if links == [] do
+          ["add", "-A"]
+        else
+          ["add", "-A", "--", "."] ++ Enum.map(links, &(":(exclude,literal)" <> &1))
+        end
+
+      {:ok, args}
+    end
+  end
+
   @doc "Run git against `path` (a worktree or a recorded git dir); `{:ok, out}` or `{:error, out}`."
   @spec run(String.t() | map(), [String.t()], keyword()) ::
           {:ok, String.t()} | {:error, String.t()}
@@ -322,12 +355,30 @@ defmodule Harness.Execution.WorkspaceGit do
   end
 
   defp git_argv(%{mode: :git_dir, git_dir: git_dir}, args) do
-    ["--git-dir", git_dir] ++ @git_options ++ args
+    ["--git-dir", git_dir] ++ @git_options ++ guarded_args(args)
   end
 
   defp git_argv(%{mode: :worktree, git_dir: git_dir, worktree: worktree}, args) do
-    ["--git-dir", git_dir, "--work-tree", worktree] ++ @git_options ++ args
+    ["--git-dir", git_dir, "--work-tree", worktree] ++ @git_options ++ guarded_args(args)
   end
+
+  # The command line wins over repository config and .gitmodules: a child
+  # cannot make git enter a submodule (and run its filters) by writing
+  # .gitmodules, and a repository's diff.external or textconv driver never
+  # runs on the host.
+  defp guarded_args(["status" | rest]),
+    do: ["status", "--ignore-submodules=dirty" | rest]
+
+  defp guarded_args(["diff" | rest]),
+    do: ["diff", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv" | rest]
+
+  defp guarded_args(["diff-index" | rest]),
+    do: ["diff-index", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv" | rest]
+
+  defp guarded_args(["diff-files" | rest]),
+    do: ["diff-files", "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv" | rest]
+
+  defp guarded_args(args), do: args
 
   defp git_env(extra) do
     base = [
