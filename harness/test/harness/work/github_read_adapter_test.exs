@@ -16,7 +16,12 @@ defmodule Harness.Work.GitHubReadAdapterTest do
   @owner Identity.owner_actor()
   @non_owner %{id: "not-the-owner", type: :person, roles: []}
   @live %{execution_context: :live}
-  @fixtures Path.expand("../../fixtures", __DIR__)
+  @issues_page_1 Path.join([__DIR__, "..", "..", "fixtures", "github_issues_page_1.json"])
+  @issues_page_2 Path.join([__DIR__, "..", "..", "fixtures", "github_issues_page_2.json"])
+  @issue Path.join([__DIR__, "..", "..", "fixtures", "github_issue.json"])
+  @check_runs_page_1 Path.join([__DIR__, "..", "..", "fixtures", "github_check_runs_page_1.json"])
+  @check_runs_page_2 Path.join([__DIR__, "..", "..", "fixtures", "github_check_runs_page_2.json"])
+  @combined_status Path.join([__DIR__, "..", "..", "fixtures", "github_combined_status.json"])
 
   setup do
     previous = Application.get_env(:ash_operations_github, AshOperationsGithub.Transport)
@@ -44,7 +49,7 @@ defmodule Harness.Work.GitHubReadAdapterTest do
     end
   end
 
-  defp fixture(name), do: @fixtures |> Path.join(name) |> File.read!() |> Jason.decode!()
+  defp fixture(path), do: path |> File.read!() |> Jason.decode!()
 
   defp stub_json(fun) do
     Req.Test.stub(__MODULE__, fn conn ->
@@ -64,8 +69,8 @@ defmodule Harness.Work.GitHubReadAdapterTest do
   end
 
   test "list_issues pages until a short page and drops pull_request entries" do
-    page1 = fixture("github_issues_page_1.json")
-    page2 = fixture("github_issues_page_2.json")
+    page1 = fixture(@issues_page_1)
+    page2 = fixture(@issues_page_2)
 
     stub_json(fn conn, query ->
       case query["page"] do
@@ -91,9 +96,9 @@ defmodule Harness.Work.GitHubReadAdapterTest do
   end
 
   test "list_check_runs_for_ref and get_combined_status_for_ref keep GitHub's map shapes" do
-    page1 = fixture("github_check_runs_page_1.json")
-    page2 = fixture("github_check_runs_page_2.json")
-    status = fixture("github_combined_status.json")
+    page1 = fixture(@check_runs_page_1)
+    page2 = fixture(@check_runs_page_2)
+    status = fixture(@combined_status)
 
     stub_json(fn conn, _query ->
       case conn.request_path do
@@ -127,7 +132,7 @@ defmodule Harness.Work.GitHubReadAdapterTest do
   end
 
   test "a call through the resource interface returns a decoded map in :live" do
-    stub_json(fn conn, _query -> Req.Test.json(conn, fixture("github_issue.json")) end)
+    stub_json(fn conn, _query -> Req.Test.json(conn, fixture(@issue)) end)
 
     assert {:ok, %{"id" => 1001, "number" => 7, "title" => "Fix the thing"}} =
              Api.get_issue(%{owner: "example-org", repo: "site", issue_number: 7},
