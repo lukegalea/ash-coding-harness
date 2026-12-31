@@ -19,7 +19,7 @@ defmodule Harness.Drive.StartingCheck do
   person accepting the run.
   """
 
-  alias Harness.Drive.Task
+  alias Harness.Drive.{Task, ThrowawayCopy}
   alias Harness.Mission.Checks
 
   @key "_harness_starting_check"
@@ -52,10 +52,10 @@ defmodule Harness.Drive.StartingCheck do
           not_known("the task has no visible check")
 
         is_binary(Map.get(task, :test)) and Map.get(task, :test) != "" ->
-          command_check(task, path, closed?)
+          in_copy(path, fn copy -> command_check(task, copy, closed?) end)
 
         is_map(Map.get(task, :exunit)) ->
-          exunit_check(task, path, base, closed?)
+          in_copy(path, fn copy -> exunit_check(task, copy, base, closed?) end)
 
         true ->
           not_known("the task has no visible check")
@@ -88,6 +88,15 @@ defmodule Harness.Drive.StartingCheck do
   @doc "The plain-data view of a run's starting check for status, runs and verdicts."
   @spec view(map() | nil) :: map()
   def view(run), do: atomize(for_run(run))
+
+  defp in_copy(path, fun) when is_binary(path) do
+    case ThrowawayCopy.with_copy(path, fun) do
+      %{} = result -> result
+      {:error, reason} -> not_known("the workspace could not be copied: #{reason}")
+    end
+  end
+
+  defp in_copy(_path, _fun), do: not_known("the workspace is not a directory")
 
   defp command_check(task, path, closed?) do
     command = Map.get(task, :test)

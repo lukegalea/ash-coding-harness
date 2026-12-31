@@ -67,4 +67,123 @@ defmodule Harness.Drive.StartingCheckTest do
     assert %{result: "not_known", message: "the starting-tree check result is not known"} =
              StartingCheck.view(%{variables: %{}})
   end
+
+  defp git!(dir, args) do
+    {out, 0} =
+      System.cmd(
+        "git",
+        ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com" | args],
+        stderr_to_stdout: true
+      )
+
+    String.trim(out)
+  end
+
+  defp snapshot(dir) do
+    %{
+      status: git!(dir, ["status", "--porcelain=v1", "-uall", "--ignored"]),
+      diff: git!(dir, ["diff", "--no-ext-diff"]),
+      index: git!(dir, ["diff", "--cached", "--no-ext-diff"]),
+      files: File.ls!(dir) |> Enum.sort()
+    }
+  end
+
+  test "the starting check never writes into the agent's workspace" do
+    dir = Harness.TestTmp.dir("starting-copy-command")
+    File.mkdir_p!(Path.join(dir, "lib"))
+    File.write!(Path.join(dir, "lib/keep.txt"), "keep\n")
+    on_exit(fn -> File.rm_rf!(dir) end)
+    git!(dir, ["init", "-q"])
+    git!(dir, ["add", "."])
+    git!(dir, ["commit", "-qm", "base"])
+    before = snapshot(dir)
+
+    command =
+      "sh -c 'echo x > outside.txt; echo y > lib/left.txt; echo z >> lib/keep.txt; exit 1'"
+
+    result = StartingCheck.run(task(command), dir, closed_view: false)
+
+    assert result["result"] == "failed"
+    assert snapshot(dir) == before
+  end
+
+  test "a check that fails half way leaves the workspace unchanged" do
+    dir = Harness.TestTmp.dir("starting-copy-halfway")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    File.write!(Path.join(dir, "keep.txt"), "keep\n")
+    git!(dir, ["init", "-q"])
+    git!(dir, ["add", "."])
+    git!(dir, ["commit", "-qm", "base"])
+    before = snapshot(dir)
+
+    result = StartingCheck.run(task("echo made > made.txt; false"), dir, closed_view: false)
+
+    assert result["result"] == "failed"
+    assert snapshot(dir) == before
+  end
+
+  test "an ExUnit starting check runs in a copy and passes without touching the workspace" do
+    dir = Harness.TestTmp.dir("starting-copy-exunit")
+    File.mkdir_p!(Path.join(dir, "lib"))
+    File.mkdir_p!(Path.join(dir, "test"))
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    File.write!(Path.join(dir, "mix.exs"), """
+    defmodule CopyExUnit.MixProject do
+      use Mix.Project
+      def project, do: [app: :copy_exunit, version: "0.1.0", elixir: "~> 1.20"]
+    end
+    """)
+
+    File.write!(
+      Path.join(dir, "lib/copy_exunit.ex"),
+      "defmodule CopyExUnit do\n  def value, do: :ok\nend\n"
+    )
+
+    File.write!(Path.join(dir, "test/test_helper.exs"), "ExUnit.start()\n")
+
+    File.write!(Path.join(dir, "test/copy_test.exs"), """
+    defmodule CopyTest do
+      use ExUnit.Case
+      test "works" do
+        assert CopyExUnit.value() == :ok
+      end
+    end
+    """)
+
+    git!(dir, ["init", "-q"])
+    git!(dir, ["add", "."])
+    git!(dir, ["commit", "-qm", "base"])
+    base = git!(dir, ["rev-parse", "HEAD"])
+    before = snapshot(dir)
+
+    {:ok, task} =
+      Task.parse("""
+      ---
+      title: ExUnit starting check
+      scope:
+        - lib/**
+        - test/**
+      exunit:
+        suite: unit
+        test: test/copy_test.exs::works
+      ---
+      Keep the test passing.
+      """)
+
+    result = StartingCheck.run(task, %{path: dir, base: base}, closed_view: false)
+
+    assert result["result"] == "passed"
+    assert snapshot(dir) == before
+  end
+
+  test "a check that cannot be copied records not_known and never runs in place" do
+    missing =
+      Path.join(System.tmp_dir!(), "no-such-workspace-#{System.unique_integer([:positive])}")
+
+    result = StartingCheck.run(task("echo mutated > mutated.txt"), missing, closed_view: false)
+    assert result["result"] == "not_known"
+    refute File.exists?(Path.join(missing, "mutated.txt"))
+  end
 end
