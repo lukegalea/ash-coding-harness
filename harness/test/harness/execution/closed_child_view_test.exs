@@ -576,6 +576,25 @@ defmodule Harness.Execution.ClosedChildViewTest do
     end
   end
 
+  test "required refuses an explicit open view and defaults an unset one to closed" do
+    closed = Application.get_env(:harness, :closed_child_view, false)
+    on_exit(fn -> Application.put_env(:harness, :closed_child_view, closed) end)
+    Application.put_env(:harness, :closed_child_view, "required")
+
+    assert ClosedChildView.required?()
+    assert ClosedChildView.record(%{})["_harness_child_view"] == "closed"
+
+    for value <- ["open", "Open", "none", nil, true] do
+      variables = %{"_harness_child_view" => value}
+      assert ClosedChildView.record(variables)["_harness_child_view"] == "closed"
+      assert ClosedChildView.view_for_variables(variables) == "closed"
+    end
+
+    assert ClosedChildView.view(%{variables: nil}) == "closed"
+    assert ClosedChildView.view(%{variables: %{"_harness_child_view" => "open"}}) == "closed"
+    assert ClosedChildView.view(nil) == "closed"
+  end
+
   test "the setting is off by default and on under the strict profile" do
     strict = Application.get_env(:harness, :strict_profile, false)
     closed = Application.get_env(:harness, :closed_child_view, false)

@@ -1,0 +1,13 @@
+[Unit]
+Description=Ash coding harness Postgres (account deployment, Unix socket only)
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/ash-coding-harness/postgres.env
+ExecStart=%h/ash-coding-harness/deploy/ash-harness/postgres.sh
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

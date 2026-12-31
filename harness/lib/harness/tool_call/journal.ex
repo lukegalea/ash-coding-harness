@@ -16,7 +16,7 @@ defmodule Harness.ToolCall.Journal do
   write failed: the journal never fails the tool).
 
   `attrs` holds `:run_id`, `:tool`, and any of `:args`, `:result`, `:exit_code`, `:duration_ms`,
-  `:status`, `:paths`, `:workspace_id`, `:digest_before`, `:digest_after`. `opts` goes to the
+  `:status`, `:paths`, `:workspace_id`, `:digest_before`, `:digest_after`, `:symbols`. `opts` goes to the
   Ash call (`:actor`, `:tenant`, `:authorize?`).
   """
   @spec record(map(), keyword()) :: String.t() | nil

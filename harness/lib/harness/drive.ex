@@ -302,42 +302,54 @@ defmodule Harness.Drive do
   # harness's own variables are never passed to a child and cannot be declared; a
   # refused name is named, never its value.
   defp check_closed_view(task, opts) do
+    requested =
+      Map.fetch(opts[:variables] || %{}, Harness.Execution.ClosedChildView.setting())
+
     variables = Harness.Execution.ClosedChildView.record(opts[:variables] || %{})
 
-    if Harness.Execution.ClosedChildView.view_for_variables(variables) == "closed" do
-      cond do
-        not Harness.Execution.ClosedChildView.available?() ->
-          {:error,
-           [
-             "closed child view is not available on this host: " <>
-               Harness.Execution.ClosedChildView.refusal_reason()
-           ]}
+    cond do
+      Harness.Execution.ClosedChildView.required?() and
+          match?({:ok, value} when value != "closed", requested) ->
+        {:error,
+         [
+           "the closed child view is required on this host; a run asking for anything other than closed is refused"
+         ]}
 
-        true ->
-          case Harness.Execution.ClosedChildView.db_env_names(task.env) do
-            [] ->
-              case Harness.Execution.ClosedChildView.package_toolchain_problems() do
-                [] ->
-                  :ok
+      Harness.Execution.ClosedChildView.view_for_variables(variables) == "closed" ->
+        cond do
+          not Harness.Execution.ClosedChildView.available?() ->
+            {:error,
+             [
+               "closed child view is not available on this host: " <>
+                 Harness.Execution.ClosedChildView.refusal_reason()
+             ]}
 
-                problems ->
-                  {:error,
-                   [
-                     "closed child view cannot run Mix offline: " <>
-                       Enum.join(problems, "; ")
-                   ]}
-              end
+          true ->
+            case Harness.Execution.ClosedChildView.db_env_names(task.env) do
+              [] ->
+                case Harness.Execution.ClosedChildView.package_toolchain_problems() do
+                  [] ->
+                    :ok
 
-            names ->
-              {:error,
-               [
-                 "closed child view provides no database; this task declares database settings " <>
-                   "(#{Enum.join(names, ", ")}) and is refused under the closed view"
-               ]}
-          end
-      end
-    else
-      :ok
+                  problems ->
+                    {:error,
+                     [
+                       "closed child view cannot run Mix offline: " <>
+                         Enum.join(problems, "; ")
+                     ]}
+                end
+
+              names ->
+                {:error,
+                 [
+                   "closed child view provides no database; this task declares database settings " <>
+                     "(#{Enum.join(names, ", ")}) and is refused under the closed view"
+                 ]}
+            end
+        end
+
+      true ->
+        :ok
     end
   end
 

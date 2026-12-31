@@ -1,0 +1,18 @@
+[
+  {
+    "id": 1001,
+    "number": 7,
+    "title": "Fix the thing",
+    "body": "A recorded issue body",
+    "state": "open",
+    "labels": [{"name": "bug"}],
+    "user": {"login": "alice"}
+  },
+  {
+    "id": 1002,
+    "number": 8,
+    "title": "A pull request in the issues list",
+    "state": "open",
+    "pull_request": {"url": "https://api.github.test/repos/example-org/site/pulls/8"}
+  }
+]

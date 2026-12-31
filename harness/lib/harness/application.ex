@@ -9,6 +9,8 @@ defmodule Harness.Application do
   """
   use Application
 
+  require Logger
+
   @impl true
   def start(_type, _args) do
     # The host callback modules are referenced from resource config as bare
@@ -37,6 +39,8 @@ defmodule Harness.Application do
       Harness.ToolCall.LandingLock,
       # Runs the post-limit ExUnit evidence pass after a claim parks a run.
       {Task.Supervisor, name: Harness.Mission.PostLimit.TaskSupervisor},
+      # Runs the bounded promotion judge seam recording off the caller's link.
+      {Task.Supervisor, name: Harness.Promotion.Judged.TaskSupervisor},
       # The bus run events are published on (`Harness.Events`).
       {Phoenix.PubSub, name: Harness.PubSub},
       # The telemetry spine: the batching span writer
@@ -55,7 +59,11 @@ defmodule Harness.Application do
       {Finch, name: Harness.Finch},
       # One domain holds all the harness resources (Harness.Domain); the
       # queues are configured directly above.
-      {Oban, AshOban.config([Harness.Domain], Application.get_env(:harness, :oban))},
+      # AshOban's require?: true contract holds: every trigger has its queue
+      # registered, while the production lint test proves the ShadowRun replay
+      # queue is unused and Harness.Oban.Config drops the reading and purge
+      # sweep crons.
+      {Oban, Harness.Oban.Config.build([Harness.Domain], Application.get_env(:harness, :oban))},
       # Fails parked runs past their deadline (the vendor enforces the
       # deadline only at claim; a `waiting` run is never claimed).
       Harness.Execution.DeadlineReaper,
@@ -74,6 +82,18 @@ defmodule Harness.Application do
 
     with {:ok, pid} <- Supervisor.start_link(children, strategy: :one_for_one) do
       Harness.Telemetry.attach()
+
+      # The promotion slot's boot seed (idempotent, cheap, never raising):
+      # the slot `mission.judge.admission` and — when the judge is
+      # configured — the judge as its initial resident. Off the supervision
+      # tree on purpose: a seed problem logs and waits for the next boot.
+      Task.start(fn ->
+        case Harness.Promotion.Seed.ensure() do
+          :ok -> :ok
+          {:error, reason} -> Logger.warning("promotion seed: #{inspect(reason)}")
+        end
+      end)
+
       {:ok, pid}
     end
   end

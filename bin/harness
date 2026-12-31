@@ -16,7 +16,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NODE="harness_drive@127.0.0.1"
+NODE="${HARNESS_DRIVE_NODE:-harness_drive@127.0.0.1}"
 COOKIE_FILE="${HARNESS_DRIVE_COOKIE_FILE:-$HOME/.config/ash-coding-harness/drive.cookie}"
 
 cookie() {

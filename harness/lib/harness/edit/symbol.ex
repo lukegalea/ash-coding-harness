@@ -23,6 +23,7 @@ defmodule Harness.Edit.Symbol do
   """
 
   alias AshAgentTools.CodeSubjects.ElixirSource
+  alias AshAgentTools.FunctionSelector
   alias AshAgentTools.Kit
   alias Harness.Edit.{Report, Validate}
 
@@ -53,14 +54,21 @@ defmodule Harness.Edit.Symbol do
          {:ok, checked} <- Validate.after_write(root, %{rel => before}, opts) do
       final = Map.fetch!(checked.texts, rel)
 
-      {:ok,
-       Report.report(rel, before, final, %{
-         symbol: symbol,
-         kind: unit.kind,
-         mode: mode,
-         format: checked.format,
-         diagnostics: checked.diagnostics
-       })}
+      extra = %{
+        symbol: symbol,
+        kind: unit.kind,
+        mode: mode,
+        format: checked.format,
+        diagnostics: checked.diagnostics
+      }
+
+      extra =
+        case selectors(before, final, rel, symbol, unit.kind) do
+          list when is_list(list) -> Map.put(extra, :symbols, list)
+          _ -> extra
+        end
+
+      {:ok, Report.report(rel, before, final, extra)}
     end
   end
 
@@ -90,6 +98,66 @@ defmodule Harness.Edit.Symbol do
         :error ->
           {:error, {:symbol_not_found, symbol, suggestions(units, symbol)}}
       end
+    end
+  end
+
+  # The code symbols this edit touched, as `AshAgentTools.FunctionSelector`
+  # selectors for functions (and the semantic DSL id for a DSL entity). nil
+  # means the edit did not resolve a selector it could name; [] means it
+  # resolved them and touched none.
+  defp selectors(_before, _final, _rel, symbol, :function), do: function_selector(symbol)
+
+  defp selectors(_before, _final, _rel, symbol, :doc) do
+    symbol |> String.trim_trailing("@doc") |> function_selector()
+  end
+
+  defp selectors(_before, _final, _rel, symbol, :dsl_entity), do: dsl_selector(symbol)
+
+  defp selectors(before, final, rel, module, :module) do
+    paths =
+      (function_units(before, rel, module) ++ function_units(final, rel, module))
+      |> Enum.map(& &1.name_path)
+      |> Enum.uniq()
+
+    selectors =
+      Enum.map(paths, fn path ->
+        case function_selector(path) do
+          [selector] -> selector
+          _ -> nil
+        end
+      end)
+
+    if Enum.any?(selectors, &is_nil/1), do: nil, else: selectors
+  end
+
+  defp selectors(_before, _final, _rel, _symbol, _kind), do: nil
+
+  defp function_units(source, path, module) do
+    case extract(source, path) do
+      {:ok, units, _} -> Enum.filter(units, &(&1.kind == :function and &1.module == module))
+      _ -> []
+    end
+  end
+
+  defp function_selector(symbol) when is_binary(symbol) do
+    case Regex.run(~r/\A(.+)\.([^.\/]+)\/(\d+)\z/, symbol) do
+      [_, module, name, arity] ->
+        with {arity, ""} <- Integer.parse(arity),
+             {:ok, selector} <- FunctionSelector.new(module, name, arity) do
+          [selector]
+        else
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp dsl_selector(symbol) when is_binary(symbol) do
+    case String.split(symbol, "/", parts: 2) do
+      [module, rest] when module != "" and rest != "" -> ["ash:v0:" <> module <> "#" <> rest]
+      _ -> nil
     end
   end
 

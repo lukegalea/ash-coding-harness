@@ -194,7 +194,7 @@ defmodule Harness.Exemplar.Runner do
     case Harness.Mission.DoneCondition.evidence(run, mission, output, []) do
       {:ok, record} ->
         for _ <- 1..n do
-          entry = Harness.Mission.Judge.verdict(judged, run, evidence: {:ok, record})
+          entry = Harness.Promotion.Judged.verdict(judged, run, evidence: {:ok, record})
           result = List.first(entry["judged"] || []) || %{}
 
           %{
@@ -229,7 +229,7 @@ defmodule Harness.Exemplar.Runner do
             Enum.map(record.checks, &if(&1["id"] == "rejection-dossier", do: dossier, else: &1))
 
           entry =
-            Harness.Mission.Judge.verdict(judged, run,
+            Harness.Promotion.Judged.verdict(judged, run,
               evidence: {:ok, %{record | checks: checks}}
             )
 

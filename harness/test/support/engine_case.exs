@@ -157,7 +157,7 @@ defmodule Harness.EngineCase do
       |> Keyword.update!(:queues, fn queues ->
         for {queue, limit} <- queues, do: {queue, limit: limit, paused: true}
       end)
-      |> then(&AshOban.config([Harness.Domain], &1))
+      |> then(&Harness.Oban.Config.build([Harness.Domain], &1))
 
     Keyword.update!(config, :cron, &Keyword.put(&1, :crontab, []))
   end

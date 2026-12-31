@@ -11,9 +11,10 @@ defmodule Harness.Execution.ClosedChildView do
   The setting is recorded with the run (`_harness_child_view`): off by
   default, on under the strict profile (`HARNESS_STRICT_PROFILE=1`), or when
   the host sets `HARNESS_CLOSED_CHILD_VIEW=1` (or the app env
-  `:harness, :closed_child_view`). There is no fallback to the open view: if
-  the host cannot provide the closed view the run is refused, and a child
-  asked for it exits 126 with the reason.
+  `:harness, :closed_child_view`). With `HARNESS_CLOSED_CHILD_VIEW=required` a
+  run asking explicitly for the open view is refused. There is no fallback to
+  the open view: if the host cannot provide the closed view the run is refused,
+  and a child asked for it exits 126 with the reason.
   """
 
   alias Harness.Execution.StrictProfile
@@ -25,33 +26,54 @@ defmodule Harness.Execution.ClosedChildView do
   @doc "The run variable carrying the setting."
   def setting, do: @setting
 
+  @doc "Whether the host requires the closed view and refuses an explicit open view."
+  @spec required?() :: boolean()
+  def required? do
+    Application.get_env(:harness, :closed_child_view, false) in ["required", :required]
+  end
+
   @doc "Whether the host sets the closed view as the default (strict profile or explicit setting)."
   @spec enabled_default?() :: boolean()
   def enabled_default? do
-    StrictProfile.enabled?() or Application.get_env(:harness, :closed_child_view, false) == true
+    StrictProfile.enabled?() or enabled?()
   end
 
-  @doc "Record the setting with a run's variables; an explicit value is kept."
+  defp enabled? do
+    case Application.get_env(:harness, :closed_child_view, false) do
+      true -> true
+      value -> value in ["required", :required]
+    end
+  end
+
+  @doc "Record the setting with a run's variables; when required it is always closed."
   @spec record(map()) :: map()
   def record(variables) when is_map(variables) do
-    Map.put_new(variables, @setting, if(enabled_default?(), do: "closed", else: "open"))
+    if required?() do
+      Map.put(variables, @setting, "closed")
+    else
+      Map.put_new(variables, @setting, if(enabled_default?(), do: "closed", else: "open"))
+    end
   end
 
   def record(variables), do: record(variables || %{})
 
-  @doc "The view recorded on a run (`\"closed\"` or `\"open\"`)."
+  @doc "The view recorded on a run (`\"closed\"` or `\"open\"`); required means closed even without variables."
   @spec view(map() | nil) :: String.t()
-  def view(%{variables: variables}) when is_map(variables), do: view_for_variables(variables)
-  def view(_), do: "open"
+  def view(%{variables: variables}), do: view_for_variables(variables)
+  def view(_), do: if(required?(), do: "closed", else: "open")
 
   def view_for_variables(variables) when is_map(variables) do
-    case Map.get(variables, @setting) do
-      "closed" -> "closed"
-      _ -> "open"
+    if required?() do
+      "closed"
+    else
+      case Map.get(variables, @setting) do
+        "closed" -> "closed"
+        _ -> "open"
+      end
     end
   end
 
-  def view_for_variables(_), do: "open"
+  def view_for_variables(_), do: if(required?(), do: "closed", else: "open")
 
   @doc "The view for a run id; a missing run is refused closed rather than silently open."
   @spec view_for_run_id(String.t() | nil) :: String.t()

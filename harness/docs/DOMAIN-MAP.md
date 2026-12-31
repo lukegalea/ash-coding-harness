@@ -17,7 +17,7 @@ below is generated from the JSON.
 flowchart LR
 
   subgraph execution["Execution"]
-    ctx_harness["Harness<br/>30 resources"]
+    ctx_harness["Harness<br/>35 resources"]
     ctx_business-exemplar["Business exemplar<br/>4 resources"]
   end
   subgraph observability["Observability"]
@@ -35,7 +35,7 @@ flowchart LR
 
 | Context | Plane | Domain | Mission |
 |---|---|---|---|
-| [Harness](#harness) | Execution | `Harness.Domain` | The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes. |
+| [Harness](#harness) | Execution | `Harness.Domain` | The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes, and the promotion plane (the `ash_promotion` fragments: the slot that serves the judge and changes only by promotion). |
 | [Business exemplar](#business-exemplar) | Execution | `Harness.Exemplar.Domain` | A non-coding business mission on the same engine: invoice reconciliation. Dev and test support, never in the coder toolset; its data is generated. An agent proposes decisions for an invoice's lines under real policies, the mission's criteria (seven deterministic, one judged) decide whether it is done, and the result is a proposal a person approves. |
 | [Span store](#span-store) | Observability | `Harness.Telemetry.SpanStore` | The span store's own domain, kept apart from the harness domain so the telemetry capture never observes its own writes. |
 
@@ -46,9 +46,9 @@ flowchart LR
 
 <!-- domain-map:context:harness:start -->
 
-Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance`
+Plane: **Execution** · Domain: `Harness.Domain` · Packages: `ash_agent`, `ash_acceptance`, `ash_promotion`
 
-The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes.
+The one domain of the harness, kept small on purpose: one tenant, one owner. Its resources are the execution plane (the `ash_agent` fragments), the project catalog, missions and workspaces, the model-call journal, memory and notes, and the promotion plane (the `ash_promotion` fragments: the slot that serves the judge and changes only by promotion).
 
 **Ubiquitous language**
 
@@ -63,7 +63,7 @@ The one domain of the harness, kept small on purpose: one tenant, one owner. Its
 | **ModelCall** | The journal row for one model call: opened at call time, closed with its usage. |
 | **Note** | A note an agent recorded: a run's output, or an observation mid-loop. Owners only. |
 
-**Resources** — 30 introspected
+**Resources** — 35 introspected
 
 | Resource | Description | Aggregates | Calculations |
 |---|---|---|---|
@@ -91,6 +91,11 @@ The one domain of the harness, kept small on purpose: one tenant, one owner. Its
 | `Harness.Note` | — | 0 | 0 |
 | `Harness.Objection` | — | 0 | 0 |
 | `Harness.ParkRequest` | — | 0 | 0 |
+| `Harness.Promotion.Candidate` | — | 0 | 0 |
+| `Harness.Promotion.CheckRecord` | — | 0 | 0 |
+| `Harness.Promotion.SeamRow` | — | 0 | 0 |
+| `Harness.Promotion.ShadowRun` | — | 0 | 0 |
+| `Harness.Promotion.Slot` | — | 0 | 0 |
 | `Harness.RepoFile` | — | 0 | 0 |
 | `Harness.ToolCall` | — | 0 | 0 |
 | `Harness.Work.Assertion` | — | 0 | 0 |

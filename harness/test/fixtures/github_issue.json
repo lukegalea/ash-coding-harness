@@ -1,0 +1,9 @@
+{
+  "id": 1001,
+  "number": 7,
+  "title": "Fix the thing",
+  "body": "A recorded issue body",
+  "state": "open",
+  "labels": [{"name": "bug"}],
+  "user": {"login": "alice"}
+}

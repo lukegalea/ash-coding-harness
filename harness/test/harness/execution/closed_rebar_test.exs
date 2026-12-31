@@ -56,6 +56,10 @@ defmodule Harness.Execution.ClosedRebarTest do
     assert hex_problem =~ "mix local.hex --force"
   end
 
+  # A real `mix test` child inside the closed view; a developer may opt out
+  # on a host that cannot provide one with HARNESS_SKIP_CLOSED_VIEW_TESTS=1
+  # (never in CI or a required view).
+  @tag :closed_view
   test "mix test runs in the closed view on a project with a Rebar dependency and an empty ~/.mix",
        %{root: root} do
     if match?({:ok, _, _}, ClosedChildView.rebar3()) and ClosedChildView.hex_archive() != nil do
