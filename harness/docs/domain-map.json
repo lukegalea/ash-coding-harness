@@ -46,22 +46,6 @@
         {
           "term": "Note",
           "definition": "A note an agent recorded: a run's output, or an observation mid-loop. Owners only."
-        },
-        {
-          "term": "PromotionSlot",
-          "definition": "A named implementation point that serves one current implementation and changes only by promotion (the mission-judge admission slot)."
-        },
-        {
-          "term": "PromotionCandidate",
-          "definition": "One versioned implementation proposed to a slot: kind, artifact hash, claim and the proposal it was filed under."
-        },
-        {
-          "term": "ShadowRun",
-          "definition": "One recorded comparison of a candidate against the seam journal; a promote accepts only the run that measured its exact hash."
-        },
-        {
-          "term": "SeamRow",
-          "definition": "One recorded ask on a slot: epoch, sequence, request, result, latency — with the shadow's answer in its shadow lane."
         }
       ]
     },
