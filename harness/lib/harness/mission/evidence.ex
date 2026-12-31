@@ -31,7 +31,10 @@ defmodule Harness.Mission.Evidence do
   A `Harness.Execution.Evidence` row, written synchronously each time the
   done-condition gathers evidence: the run and its mission, its tree and the
   stamped checks. The newest row of a run is what it was decided on, and a
-  reader can point at the row by its id (`latest/1`).
+  reader can point at the row by its id (`latest/1`). A post-limit row (every
+  check stamped `"source" => "post_limit"`, written after a run parks on its
+  tool-call limit) is not a deciding row: `latest/1` never returns one, and
+  `post_limit/1` / `post_limit_rows/1` are the separate reader for them.
 
   ## The read (`decided_runs/2`)
 
@@ -109,17 +112,48 @@ defmodule Harness.Mission.Evidence do
     end
   end
 
-  @doc "The newest evidence row of `run_id`, or nil when none was recorded."
+  @doc """
+  The newest deciding evidence row of `run_id`, or nil when none was recorded.
+  A post-limit row is never returned here; use `post_limit/1` for those.
+  """
   @spec latest(String.t()) :: Evidence.t() | nil
   def latest(run_id) do
-    Evidence
-    |> Ash.Query.for_read(:latest_for_run, %{run_id: run_id}, authorize?: false)
-    |> Ash.read_one()
-    |> case do
-      {:ok, row} -> row
+    case rows(run_id) do
+      {:ok, rows} -> Enum.find(rows, &(not post_limit_row?(&1)))
       _ -> nil
     end
   end
+
+  @doc "The newest post-limit evidence row of `run_id`, or nil when none exists."
+  @spec post_limit(String.t()) :: Evidence.t() | nil
+  def post_limit(run_id) do
+    case post_limit_rows(run_id) do
+      {:ok, [row | _]} -> row
+      _ -> nil
+    end
+  end
+
+  @doc "The post-limit rows of `run_id`, newest first, or the read error."
+  @spec post_limit_rows(String.t()) :: {:ok, [Evidence.t()]} | {:error, term()}
+  def post_limit_rows(run_id) do
+    case rows(run_id) do
+      {:ok, rows} -> {:ok, Enum.filter(rows, &post_limit_row?/1)}
+      error -> error
+    end
+  end
+
+  defp rows(run_id) do
+    Evidence
+    |> Ash.Query.filter(run_id == ^run_id)
+    |> Ash.Query.sort(recorded_at: :desc)
+    |> Ash.read(authorize?: false)
+  end
+
+  defp post_limit_row?(%{checks: checks}) when is_list(checks) and checks != [] do
+    Enum.all?(checks, &(&1["source"] == "post_limit"))
+  end
+
+  defp post_limit_row?(_row), do: false
 
   @doc "The decided runs of the mission with goal item `mission` (see the moduledoc)."
   @spec decided_runs(String.t(), keyword()) :: {:ok, [map()]} | {:error, term()}

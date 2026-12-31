@@ -15,6 +15,8 @@ defmodule Harness.Events.Notifier do
   """
   use Ash.Notifier
 
+  require Logger
+
   alias Harness.Events
   alias Harness.Events.Event
 
@@ -27,7 +29,40 @@ defmodule Harness.Events.Notifier do
   @impl true
   def notify(%Ash.Notifier.Notification{} = notification) do
     notification |> events() |> Enum.each(&Events.broadcast/1)
+    trigger_post_limit(notification)
   end
+
+  # A run that just parked on its tool-call limit gets one evidence pass of
+  # its mission's ExUnit checks (Harness.Mission.PostLimit), outside the
+  # transaction that parked it. The run stays parked; a failure is logged and
+  # never changes the run.
+  defp trigger_post_limit(%{
+         resource: Harness.Execution.Run,
+         action: %{name: :claim_step},
+         data: %{status: :waiting, blocked_on: :limit, error_code: code} = run
+       })
+       when code in ["envelope_tool_calls", "max_tool_calls"] do
+    child = fn ->
+      try do
+        Harness.Mission.PostLimit.maybe_record(run)
+      rescue
+        e ->
+          Logger.error(
+            "post_limit: run #{run.id} evidence pass raised #{Exception.message(e)}; run unchanged"
+          )
+      end
+    end
+
+    case Task.Supervisor.start_child(Harness.Mission.PostLimit.TaskSupervisor, child) do
+      {:ok, _pid} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("post_limit: could not start pass for run #{run.id}: #{inspect(reason)}")
+    end
+  end
+
+  defp trigger_post_limit(_notification), do: :ok
 
   # A recorded step is a `:step`, and a `:run` too when it moved the run (the last turn of a run
   # ends it in the same write).
