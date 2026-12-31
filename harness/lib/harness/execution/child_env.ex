@@ -21,7 +21,9 @@ defmodule Harness.Execution.ChildEnv do
 
   Under the strict profile (`Harness.Execution.StrictProfile`) the child gets
   exactly the clean list — `PATH`, `HOME`, `TMPDIR`, `LANG=C.UTF-8` and
-  `TERM=dumb` — plus the names the task declared.
+  `TERM=dumb` — plus the names the task declared. A closed child view also sets
+  `SHELL=/bin/sh`, the shell the view mounts, so Mix and tools that spawn a
+  shell through `$SHELL` find it.
 
   A task names the variables a check really needs (a test database password,
   say) in its `env:` front matter, so they are part of the approved criterion.
@@ -151,8 +153,15 @@ defmodule Harness.Execution.ChildEnv do
 
     clean =
       strict_vars(parent, allowed)
-      |> Enum.reject(fn {name, _} -> name in ["HOME", "TMPDIR", "GIT_OPTIONAL_LOCKS"] end)
-      |> Kernel.++([{"HOME", "/home/ash"}, {"TMPDIR", "/tmp"}, {"GIT_OPTIONAL_LOCKS", "0"}])
+      |> Enum.reject(fn {name, _} ->
+        name in ["HOME", "TMPDIR", "GIT_OPTIONAL_LOCKS", "SHELL"]
+      end)
+      |> Kernel.++([
+        {"HOME", "/home/ash"},
+        {"TMPDIR", "/tmp"},
+        {"GIT_OPTIONAL_LOCKS", "0"},
+        {"SHELL", "/bin/sh"}
+      ])
       |> Kernel.++(
         Enum.reject(ClosedChildView.standard_cache_env(), fn {name, _} ->
           Enum.any?(extra, &(elem(&1, 0) == name))

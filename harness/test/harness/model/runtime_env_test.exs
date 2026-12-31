@@ -8,7 +8,7 @@ defmodule Harness.Model.RuntimeEnvTest do
   # async: false, because the test changes the process environment.
   use ExUnit.Case, async: false
 
-  @vars ~w(HARNESS_MODEL_KEY HARNESS_CLOUD_APPROVED HARNESS_PROVIDER_ORDER HARNESS_LLM_PROVIDER OPENROUTER_API_KEY)
+  @vars ~w(HARNESS_MODEL_KEY HARNESS_CLOUD_APPROVED HARNESS_PROVIDER_ORDER HARNESS_LLM_PROVIDER OPENROUTER_API_KEY HARNESS_LOCAL_URL)
   @runtime Path.expand("../../../config/runtime.exs", __DIR__)
 
   setup do
@@ -37,5 +37,24 @@ defmodule Harness.Model.RuntimeEnvTest do
 
     registry = read(:dev) |> get_in([:harness, Harness.Model.Registry])
     assert registry[:active] == "deepseek-v41-flash"
+  end
+
+  test "the older variables default to the registry entry's local URL" do
+    # the older-variables path: no registry key, no override
+    System.delete_env("HARNESS_MODEL_KEY")
+    System.delete_env("HARNESS_LOCAL_URL")
+
+    assert read(:dev)
+           |> get_in([:harness, :local_model, :models])
+           |> Map.values()
+           |> hd()
+           |> Map.fetch!(:base_url) == "http://localhost:8080/v1"
+  end
+
+  test "an older-variables setup refuses a public local URL" do
+    System.delete_env("HARNESS_MODEL_KEY")
+    System.put_env("HARNESS_LOCAL_URL", "https://api.openai.com/v1")
+
+    assert_raise ArgumentError, ~r/HARNESS_LOCAL_URL names a public host/, fn -> read(:dev) end
   end
 end

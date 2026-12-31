@@ -48,7 +48,7 @@ defmodule Harness.Mission.Explainer do
   require Ash.Query
 
   alias AshProvenance.{Address, EntityRef}
-  alias Harness.Execution.{Identity, Mission, Run}
+  alias Harness.Execution.{Identity, Invocation, Mission, Run}
 
   @default_base "http://harness.local"
 
@@ -72,7 +72,9 @@ defmodule Harness.Mission.Explainer do
          mission: mission_map(mission),
          approved_by: approver(mission),
          verdict: run.verdict,
-         evidence: evidence
+         evidence: evidence,
+         open_world: run.tainted?,
+         unsettled: unsettled(run)
        }}
     else
       {:error, reason} -> {:error, reason}
@@ -95,6 +97,14 @@ defmodule Harness.Mission.Explainer do
          {:ok, run} <- run_map(run_id) do
       AshProvenance.AgentRun.explain(subject, run, opts)
     end
+  end
+
+  # The run's invocations that started and have no settled outcome.
+  defp unsettled(run) do
+    Invocation
+    |> Ash.Query.filter(run_id == ^run.id and status == :outcome_unknown)
+    |> Ash.read!(authorize?: false)
+    |> length()
   end
 
   # The harness's environment class as an atom, the vocabulary the journeys
