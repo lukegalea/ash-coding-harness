@@ -12,7 +12,7 @@ github.com can bootstrap them.
 | `ash_agent` | `3632f8c` | `main` (merge of #124, 2026-12-30: needs and fails on the effects declaration — the closed set, the read_only? interaction, digest stability; ash_agent_tools#75 consumes it) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
-| `ash_acceptance` | `5b82dcc83a263ba5a8f400d71d26acd0e98a065c` | `main` (head after #60, 2026-12-30: a certified band table states the minimum verdict confidence it admits; the verdict ask-again cascade records attempts/asks; agent-run state observations; `untranslated: except:`) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_acceptance` | `6f7bbc6c30166ad34058c5ae92310fb98bafbdf7` | `main` (head after #61, 2026-12-31: an ExUnit observation on agent runs decides one test by `file::test name` or `ac` tag through `AshAcceptance.Checks`; the formatter records a passing test as passed) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 | `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
@@ -24,6 +24,12 @@ the upstream issue it closes and shows the harness gate (`mix test`, the lint te
 checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
 
 ## Pin log
+
+2026-12-31: `ash_acceptance` `5b82dcc` → `6f7bbc6` — an `exunit` observation on an agent run reads
+the checks envelope recorded on a `test` check and decides one committed ExUnit test by
+`file::test name` or `ac` tag through `AshAcceptance.Checks` (`#61`); the ExUnit formatter records a
+passing test as `passed` rather than `skipped`. Nothing in the harness uses it yet; the pin enables
+the ExUnit check kind that runs the file and loads the envelope.
 
 2026-12-30: `ash_judgments` `a8db513` → `48e8631` and `ash_acceptance` `abc4cf22` → `5b82dcc` — the
 verdict question answers the instrument's confidence (`#85`) and a declared packet asks a companion
