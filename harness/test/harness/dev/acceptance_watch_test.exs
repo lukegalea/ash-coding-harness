@@ -36,7 +36,7 @@ defmodule Harness.Dev.AcceptanceWatchTest do
   end
 
   test "the host-parked reasons still end the watch, with or without the option" do
-    for reason <- [:budget, :limit, :human] do
+    for reason <- [:budget, :limit, :human, :needs_person] do
       run = parked(reason)
 
       ExUnit.CaptureIO.capture_io(fn ->

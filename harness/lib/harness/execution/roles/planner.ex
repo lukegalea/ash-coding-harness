@@ -23,6 +23,7 @@ defmodule Harness.Execution.Roles.Planner do
       {Harness.ToolCall, :kit_read},
       {Harness.ToolCall, :kit_grep},
       {Harness.ToolCall, :kit_glob},
-      {Harness.Execution.Run, :delegate}
+      {Harness.Execution.Run, :delegate},
+      {Harness.ToolCall, :stop}
     ]
 end
