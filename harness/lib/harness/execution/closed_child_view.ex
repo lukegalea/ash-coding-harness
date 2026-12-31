@@ -236,21 +236,11 @@ defmodule Harness.Execution.ClosedChildView do
   end
 
   defp toolchain_root(real) do
-    real
-    |> Path.dirname()
-    |> ancestors(5)
-    |> Enum.find(fn dir ->
-      File.dir?(Path.join(dir, "lib")) or
-        Enum.any?(File.ls(dir) |> then(&(&1 || [])), &String.starts_with?(&1, "erts-"))
-    end)
-  end
+    parent = real |> Path.dirname() |> Path.dirname()
 
-  defp ancestors(_dir, 0), do: []
-  defp ancestors("/", _n), do: []
-
-  defp ancestors(dir, n) do
-    parent = Path.dirname(dir)
-    if parent == dir, do: [], else: [parent | ancestors(parent, n - 1)]
+    if String.starts_with?(Path.basename(parent), "erts-"),
+      do: Path.dirname(parent),
+      else: parent
   end
 
   defp covered_by_system?(path) do
