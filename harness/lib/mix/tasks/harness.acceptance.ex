@@ -94,7 +94,7 @@ defmodule Mix.Tasks.Harness.Acceptance do
 
       case starting.override do
         %{kind: kind, reason: reason} ->
-          IO.puts(:stderr, "# check already passed: #{kind}: #{reason}")
+          IO.puts(:stderr, "# override declared: #{kind}: #{reason}")
 
         _ ->
           :ok

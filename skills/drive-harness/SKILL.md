@@ -50,8 +50,14 @@ One markdown file per task: a front matter between two `---` lines, then the goa
 Unknown front matter keys are refused. A task that changes files needs a `test` command and a
 `scope`; without them "done" would be the agent's own word, so it is refused. A question is
 `read_only: true` and takes neither: its one criterion is that no file changed, and the reply is
-in `verdict`'s `answer`. The keys are `title`, `test`, `scope` (a list), `read_only` and `model`;
-the goal is the text after the front matter, not a key.
+in `verdict`'s `answer`. The keys are `title`, `test`, `scope` (a list), `read_only`,
+`check_already_passes` and `model`; the goal is the text after the front matter, not a key.
+
+A submit is refused when the task's visible check already passes on the starting tree: it cannot
+show that the change works. A documentation or refactoring task may override that with one line and
+a written reason, `check_already_passes: refactoring: <why>` (or `documentation: <why>`). An empty
+reason or another kind is refused; the override is part of the approved criterion and is shown in
+status, the verdict and the acceptance text.
 
 ```markdown
 ---

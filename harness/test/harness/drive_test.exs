@@ -360,7 +360,24 @@ defmodule Harness.DriveTest do
       {_stdout, stderr} =
         capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", passed_id]) end)
 
-      assert stderr =~ "# check already passed: refactoring: tidy the greeting helper"
+      assert stderr =~ "# override declared: refactoring: tidy the greeting helper"
+
+      failed_override =
+        String.replace(
+          @task,
+          "title: Add a greeting",
+          "title: Add a greeting\ncheck_already_passes: documentation: explain the failing check"
+        )
+
+      assert {:ok, %{run_id: failed_override_id}} =
+               Drive.submit(failed_override, workspace: workspace.id, agent: key)
+
+      {_stdout, failed_stderr} =
+        capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", failed_override_id]) end)
+
+      assert failed_stderr =~ "# starting check: this check did not pass before the change"
+      assert failed_stderr =~ "# override declared: documentation: explain the failing check"
+      refute failed_stderr =~ "# check already passed:"
 
       missing_task = String.replace(@task, "test -f lib/greeting.txt", "no_such_command_xyz")
 
