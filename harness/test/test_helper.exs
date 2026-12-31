@@ -66,12 +66,73 @@ on_demand = [nightly: true, engine: true, chaos: true, live_sandbox: true]
 # assert real closed-view runs cannot pass; they carry the `:closed_view` tag
 # and are excluded here, so the suite stays green on such hosts. The refusal
 # itself stays covered by the probe tests, which run everywhere.
+# The closed-view tests run by default, including on hosts that refuse the
+# view (they are a security canary and must fail there). A developer may opt
+# out explicitly on such a host; CI and a required view never opt out.
+#   HARNESS_SKIP_CLOSED_VIEW_TESTS=1 mix test
+defmodule Harness.TestSkip do
+  @moduledoc false
+
+  @opt_in_env "HARNESS_SKIP_CLOSED_VIEW_TESTS"
+  def opt_in_env, do: @opt_in_env
+
+  def skip_closed_view? do
+    opt_in? = System.get_env(@opt_in_env) in ["1", "true", "yes"]
+    ci? = System.get_env("CI") not in [nil, ""]
+    required? = System.get_env("HARNESS_CLOSED_CHILD_VIEW") in ["required", "1", "true"]
+
+    available? =
+      Code.ensure_loaded?(Harness.Execution.ClosedChildView) and
+        Harness.Execution.ClosedChildView.available?()
+
+    not available? and opt_in? and not ci? and not required?
+  end
+
+  @doc "How many test declarations carry the :closed_view tag in this suite."
+  def closed_view_test_count do
+    Path.wildcard(Path.expand("**/*_test.exs", __DIR__))
+    |> Enum.map(&File.read!/1)
+    |> Enum.map(&count_tagged/1)
+    |> Enum.sum()
+  end
+
+  defp count_tagged(source) do
+    {_mode, count} =
+      source
+      |> String.split("\n")
+      |> Enum.reduce({nil, 0}, fn line, {mode, count} ->
+        cond do
+          line =~ ~r/^\s*@describetag :closed_view/ ->
+            {:describe, count}
+
+          line =~ ~r/^\s*@tag :closed_view/ ->
+            {:one, count}
+
+          mode == :describe and line =~ ~r/^  end\s*$/ ->
+            {nil, count}
+
+          mode in [:describe, :one] and line =~ ~r/^\s*test\s+"/ ->
+            {if(mode == :one, do: nil, else: :describe), count + 1}
+
+          true ->
+            {mode, count}
+        end
+      end)
+
+    count
+  end
+end
+
 closed_view_tags =
-  if Code.ensure_loaded?(Harness.Execution.ClosedChildView) and
-       Harness.Execution.ClosedChildView.available?() do
-    []
-  else
+  if Harness.TestSkip.skip_closed_view?() do
+    IO.puts(
+      "[test_helper] skipping #{Harness.TestSkip.closed_view_test_count()} :closed_view tests " <>
+        "(developer opt-in #{Harness.TestSkip.opt_in_env()})"
+    )
+
     [closed_view: true]
+  else
+    []
   end
 
 ExUnit.start(
