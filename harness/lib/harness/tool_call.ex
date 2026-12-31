@@ -631,12 +631,14 @@ defmodule Harness.ToolCall do
     # the tool executes shell-shaped commands, so it rides kit_shell's lane.
     action(:kit_run, kind: :execute, read_only?: false, open_world?: true, needs: [:tasks])
     action(:kit_test, kind: :execute, read_only?: false, open_world?: true, needs: [:tasks])
+
     action(:kit_diagnostics,
       kind: :execute,
       read_only?: false,
       open_world?: true,
       needs: [:tasks]
     )
+
     action(:stop, kind: :read, idempotent?: true)
 
     action(:kit_edit_symbol,
@@ -1225,3 +1227,4 @@ defmodule Harness.ToolCall do
     end
   end
 end
+
