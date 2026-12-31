@@ -294,7 +294,7 @@ defmodule Harness.Drive do
 
     if repo do
       dir = workspace.path
-      warm(dir, repo)
+      warm(workspace, repo)
 
       case Contract.load(repo) do
         :none -> :ok
@@ -314,58 +314,83 @@ defmodule Harness.Drive do
   @warm_dirs ~w(_build deps)
 
   @doc false
-  def warm(dir, repo) do
+  def warm(%{path: dir, id: id} = workspace, repo) when is_binary(id) do
     copied =
       for name <- @warm_dirs,
           source = Path.join(repo, name),
           target = Path.join(dir, name),
           File.dir?(source) and not File.exists?(target),
           {:ok, _} <- [File.cp_r(source, target)] do
-        "/" <> name
+        {"/" <> name <> "/", target}
       end
 
     case copied do
       [] ->
         :ok
 
-      dirs ->
-        lines = dirs |> Enum.map(&(&1 <> "/")) |> Enum.uniq()
+      entries ->
+        lines = entries |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
         entry = Enum.map_join(lines, "", &(&1 <> "\n"))
 
-        # A worktree's `.git` is a file pointing at its gitdir, so the exclude lives in that
-        # gitdir, not under the checkout; `--git-path` resolves it either way.
-        case Checkout.git(dir, ["rev-parse", "--git-path", "info/exclude"]) do
-          {:ok, rel} ->
-            path =
-              case String.trim(rel) do
-                "/" <> _ = absolute -> absolute
-                relative -> Path.join(dir, relative)
-              end
+        # The record lives on the workspace row: an ordinary drive never reads
+        # a file outside the worktree for allowed exclude lines. If recording
+        # fails, drop the copied dirs and run cold rather than hide them.
+        case record_warm_exclude(workspace, lines) do
+          :ok ->
+            write_exclude(dir, entry)
 
-            File.mkdir_p!(Path.dirname(path))
-
-            existing = File.read(path)
-
-            case File.write(
-                   path,
-                   entry <>
-                     case(existing,
-                       do: (
-                         {:ok, text} -> text
-                         _ -> ""
-                       )
-                     ),
-                   [:write]
-                 ) do
-              :ok -> Harness.Mission.Checks.record_exclude_baseline(dir, lines)
-              _ -> :ok
-            end
-
-          {:error, _} ->
-            # The exclude could not be written: the run still works cold. The dirs stay
-            # visible to git, so a later clean check would name them instead of hiding them.
+          :error ->
+            Enum.each(entries, fn {_line, target} -> File.rm_rf(target) end)
             :ok
         end
+    end
+  end
+
+  def warm(_workspace, _repo), do: :ok
+
+  defp record_warm_exclude(workspace, lines) do
+    case Ash.update(workspace, %{warm_exclude: lines},
+           action: :record_warm_exclude,
+           actor: Identity.owner_actor()
+         ) do
+      {:ok, _} -> :ok
+      {:error, _} -> :error
+    end
+  end
+
+  defp write_exclude(dir, entry) do
+    # A worktree's `.git` is a file pointing at its gitdir, so the exclude lives in that
+    # gitdir, not under the checkout; `--git-path` resolves it either way.
+    case Checkout.git(dir, ["rev-parse", "--git-path", "info/exclude"]) do
+      {:ok, rel} ->
+        path =
+          case String.trim(rel) do
+            "/" <> _ = absolute -> absolute
+            relative -> Path.join(dir, relative)
+          end
+
+        File.mkdir_p!(Path.dirname(path))
+
+        existing = File.read(path)
+
+        case File.write(
+               path,
+               entry <>
+                 case(existing,
+                   do: (
+                     {:ok, text} -> text
+                     _ -> ""
+                   )
+                 ),
+               [:write]
+             ) do
+          _ -> :ok
+        end
+
+      {:error, _} ->
+        # The exclude could not be written: the run still works cold. The dirs stay
+        # visible to git, so a later clean check would name them instead of hiding them.
+        :ok
     end
   end
 
@@ -703,7 +728,8 @@ defmodule Harness.Drive do
   def diff(run_id) do
     with {:ok, run} <- fetch(run_id),
          {:ok, workspace} <- run_workspace(run),
-         {:ok, diff} <- Diff.read(workspace.path, workspace.base) do
+         {:ok, diff} <-
+           Diff.read(workspace.path, workspace.base, warm_exclude: workspace.warm_exclude || []) do
       scope = scope(run)
 
       {:ok,

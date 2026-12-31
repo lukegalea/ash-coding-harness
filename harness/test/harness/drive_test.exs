@@ -2515,6 +2515,37 @@ defmodule Harness.DriveTest do
       assert [%{base_gate: "red", gate: "ran"}] = Harness.Drive.Landing.for_run(run_id)
     end
 
+    test "a warmed worktree is clean in the footprint, the digest and the landing", %{
+      repo: repo,
+      key: key,
+      worktrees: worktrees
+    } do
+      File.mkdir_p!(Path.join(repo, "_build/test"))
+      File.write!(Path.join(repo, "_build/test/warm.txt"), "built\n")
+      File.mkdir_p!(Path.join(repo, "deps/demo"))
+      File.write!(Path.join(repo, "deps/demo/mix.exs"), "# dependency\n")
+
+      run_id = accepted_run!(repo, worktrees, key, @task)
+      workspace = Ash.get!(Workspace, run_workspace_id!(run_id), actor: @owner)
+
+      assert workspace.warm_exclude == ["/_build/", "/deps/"]
+      assert Checks.tampered(workspace.path, warm_exclude: workspace.warm_exclude) == []
+
+      changes =
+        Checks.changes(workspace.path, workspace.base, warm_exclude: workspace.warm_exclude)
+
+      assert Enum.any?(changes, &(&1["path"] == "lib/greeting.txt"))
+
+      refute Enum.any?(changes, fn %{"path" => path} ->
+               String.starts_with?(path, ".git/tampered") or
+                 String.starts_with?(path, "_build/") or String.starts_with?(path, "deps/")
+             end)
+
+      assert {:ok, %{run_id: ^run_id, branch: "main"}} = Drive.land(run_id, task: @task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+      refute git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "_build"
+    end
+
     test "a commit added after acceptance does not land (review A)",
          %{repo: repo, key: key, worktrees: worktrees} do
       run_id = accepted_run!(repo, worktrees, key, @task)

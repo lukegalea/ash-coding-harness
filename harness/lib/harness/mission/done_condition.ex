@@ -162,7 +162,10 @@ defmodule Harness.Mission.DoneCondition do
           # The row records the checks as they ran (a sandbox check keeps its
           # kind); the acceptance run reading them gets the package's kinds.
           checks: Evidence.agent_run_checks(checks),
-          changes: Checks.changes(workspace.path, workspace.base),
+          changes:
+            Checks.changes(workspace.path, workspace.base,
+              warm_exclude: workspace.warm_exclude || []
+            ),
           tree: tree
         ]
         |> Enum.reject(fn {_key, value} -> is_nil(value) end)

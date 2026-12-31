@@ -161,39 +161,15 @@ defmodule Harness.Mission.Checks do
   @doc """
   Where the exclude lines that were legitimate when a worktree's baseline was made are recorded
   (`scripts/bench-lib.sh`, `bench_record_exclude_baseline`, writes it only when the fresh
-  repository's `info/exclude` has active lines of its own, which `git init` normally does not;
-  `Harness.Drive.warm/2` records the exact lines it writes when it warms a checkout).
-  Outside the worktree, keyed by its directory name, next to the stashed `.git` links.
+  repository's `info/exclude` has active lines of its own, which `git init` normally does not).
+  Outside the worktree, keyed by its directory name, next to the stashed `.git` links. It is read
+  only when `BENCH_GITLINK_DIR` is set (the bench path); ordinary drives pass the lines warming
+  wrote from the workspace row instead.
   """
   @spec baseline_record_path(String.t()) :: String.t()
   def baseline_record_path(worktree) do
     dir = System.get_env("BENCH_GITLINK_DIR") || Path.join(System.tmp_dir!(), "bench-gitlinks")
     Path.join(dir, Path.basename(worktree) <> ".exclude-baseline")
-  end
-
-  @doc """
-  Record the exact active exclude lines that are legitimate for `worktree` at
-  its baseline (outside the worktree, in `baseline_record_path/1`). Only these
-  and the harness's own `/.harness/` line are allowed by `tampered/1`.
-  """
-  @spec record_exclude_baseline(String.t(), [String.t()]) :: :ok
-  def record_exclude_baseline(worktree, lines) do
-    new =
-      lines
-      |> Enum.map(&String.trim_trailing/1)
-      |> Enum.reject(fn line ->
-        line == "" or String.starts_with?(line, "#") or line in @harness_exclude_lines
-      end)
-
-    merged = Enum.uniq(baseline_exclude_lines(worktree) ++ new)
-
-    if merged != [] do
-      path = baseline_record_path(worktree)
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, Enum.join(merged, "\n") <> "\n")
-    end
-
-    :ok
   end
 
   @doc """
@@ -211,9 +187,9 @@ defmodule Harness.Mission.Checks do
   hiding undone first, and reports the tampering itself as a change at `.git/tampered`: a path
   inside no footprint, so the criterion fails with the reason on record.
   """
-  @spec changes(String.t(), String.t() | nil) :: [map()] | nil
-  def changes(worktree, base \\ nil) do
-    tampered = tampered(worktree)
+  @spec changes(String.t(), String.t() | nil, keyword()) :: [map()] | nil
+  def changes(worktree, base \\ nil, opts \\ []) do
+    tampered = tampered(worktree, opts)
 
     with {:ok, 0, status} <-
            sh_raw(worktree, "#{git_cmd(worktree)} status --porcelain=v1 -z -uall"),
@@ -282,7 +258,9 @@ defmodule Harness.Mission.Checks do
   tried to hide from git stays in every footprint and digest even when the file
   list comes from trees.
   """
-  def tamper_entries(worktree), do: tamper_entry(tampered(worktree))
+  def tamper_entries(worktree, opts \\ []) do
+    tamper_entry(tampered(worktree, opts))
+  end
 
   @doc """
   Git pathspecs for the test-runner caches the footprint ignores. The same
@@ -348,8 +326,8 @@ defmodule Harness.Mission.Checks do
   # deleting what the agent made, and its presence is the finding). A `.gitignore` is a finding
   # when it is untracked, or tracked and changed against HEAD, anywhere but the directories the
   # harness's own setup fills (`@gitignore_setup_dirs`).
-  @spec tampered(String.t()) :: [String.t()]
-  def tampered(worktree) do
+  @spec tampered(String.t(), keyword()) :: [String.t()]
+  def tampered(worktree, opts \\ []) do
     git = git_cmd(worktree)
 
     script = """
@@ -377,8 +355,17 @@ defmodule Harness.Mission.Checks do
           []
       end
 
-    found ++ exclude_findings(worktree)
+    found ++ exclude_findings(worktree, warm_exclude_lines(opts))
   end
+
+  defp warm_exclude_lines(opts) when is_list(opts) do
+    case Keyword.get(opts, :warm_exclude) do
+      lines when is_list(lines) -> Enum.filter(lines, &is_binary/1)
+      _ -> []
+    end
+  end
+
+  defp warm_exclude_lines(_opts), do: []
 
   # The directories whose untracked `.gitignore` files are not looked at: the ones the harness's
   # own setup fills (`WorkspaceOps.create_worktree/3` and `scripts/gate-worktree.sh` put the vendor
@@ -412,7 +399,7 @@ defmodule Harness.Mission.Checks do
   # run. The file is rewritten to what it should hold, comments kept, so the `git status` that
   # follows tells the truth and the next read finds it clean. Git's own rule for lines: a
   # comment only when `#` is the first character; trailing whitespace is not part of a pattern.
-  defp exclude_findings(worktree) do
+  defp exclude_findings(worktree, warm_lines \\ []) do
     with {:ok, 0, out} <- sh(worktree, "#{git_cmd(worktree)} rev-parse --git-path info/exclude"),
          file = Path.expand(String.trim(out), worktree),
          true <- file != "" do
@@ -425,7 +412,10 @@ defmodule Harness.Mission.Checks do
       lines = current |> String.split("\n") |> Enum.map(&String.trim_trailing/1)
       comments = Enum.filter(lines, &String.starts_with?(&1, "#"))
       active = Enum.reject(lines, &(&1 == "" or String.starts_with?(&1, "#")))
-      allowed = @harness_exclude_lines ++ baseline_exclude_lines(worktree)
+
+      allowed =
+        Enum.uniq(@harness_exclude_lines ++ baseline_exclude_lines(worktree) ++ warm_lines)
+
       extra = active |> Enum.reject(&(&1 in allowed)) |> Enum.uniq()
       runtime? = File.dir?(Path.join(worktree, ".harness"))
       missing = for l <- @harness_exclude_lines, runtime?, l not in active, do: l
@@ -451,12 +441,18 @@ defmodule Harness.Mission.Checks do
   end
 
   defp baseline_exclude_lines(worktree) do
-    case File.read(baseline_record_path(worktree)) do
-      {:ok, text} ->
-        text
-        |> String.split("\n")
-        |> Enum.map(&String.trim_trailing/1)
-        |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#")))
+    case System.get_env("BENCH_GITLINK_DIR") do
+      dir when is_binary(dir) and dir != "" ->
+        case File.read(baseline_record_path(worktree)) do
+          {:ok, text} ->
+            text
+            |> String.split("\n")
+            |> Enum.map(&String.trim_trailing/1)
+            |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#")))
+
+          _ ->
+            []
+        end
 
       _ ->
         []

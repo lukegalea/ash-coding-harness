@@ -257,22 +257,18 @@ defmodule Harness.Mission.ChecksTamperTest do
       assert active_lines(Path.join(dir, ".git/info/exclude")) == []
     end
 
-    test "a baseline record names the extra lines that were legitimate at baseline", %{
+    test "workspace warm lines are allowed while other exclude lines are still tampering", %{
       dir: dir,
       base: base
     } do
       exclude = kit_runtime!(dir)
-      record = Checks.baseline_record_path(dir)
-      File.mkdir_p!(Path.dirname(record))
-      on_exit(fn -> File.rm(record) end)
-      File.write!(record, "/editor-scratch/\n")
       File.write!(exclude, File.read!(exclude) <> "/editor-scratch/\n")
 
-      assert Checks.tampered(dir) == []
-      assert Checks.changes(dir, base) == []
-      # a line that is not in the record is still tampering
+      assert Checks.tampered(dir, warm_exclude: ["/editor-scratch/"]) == []
+      assert Checks.changes(dir, base, warm_exclude: ["/editor-scratch/"]) == []
+      # a line that is not in the workspace record is still tampering
       File.write!(exclude, File.read!(exclude) <> "harness/lib/\n")
-      assert tampered?(Checks.changes(dir, base))
+      assert tampered?(Checks.changes(dir, base, warm_exclude: ["/editor-scratch/"]))
       assert active_lines(exclude) == ["/.harness/", "/editor-scratch/"]
     end
   end

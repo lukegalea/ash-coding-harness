@@ -19,8 +19,8 @@ defmodule Harness.Drive.Diff do
   non-ASCII characters cannot be lost to git's quoting — the patch is the whole tree diff,
   never a per-file lookup by a quoted name.
   """
-  @spec read(String.t(), String.t() | nil) :: {:ok, map()} | {:error, :git_unreadable}
-  def read(worktree, base) do
+  @spec read(String.t(), String.t() | nil, keyword()) :: {:ok, map()} | {:error, :git_unreadable}
+  def read(worktree, base, opts \\ []) do
     # The file list comes from the SAME tree diff as the patch: one source, so
     # the list cannot change shape when the change is committed (a rename read
     # as rename before and delete-plus-add after was the landing re-test's
@@ -35,7 +35,7 @@ defmodule Harness.Drive.Diff do
       files =
         entries
         |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
-        |> Enum.concat(Checks.tamper_entries(worktree))
+        |> Enum.concat(Checks.tamper_entries(worktree, opts))
         |> Enum.sort_by(& &1["path"])
 
       digest =

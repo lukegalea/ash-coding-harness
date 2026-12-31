@@ -1,15 +1,14 @@
 defmodule Harness.Drive.WarmExcludeTest do
   @moduledoc """
-  Drive.warm/2 copies the repository's `_build` and `deps` into a fresh
-  checkout and hides them with `info/exclude`. The exact lines it writes are
-  recorded outside the worktree as that worktree's baseline, so Checks.tampered
-  allows those and only those. The same line written by an agent in an
-  unwarmed worktree is still a tamper finding.
+  Warm exclude lines are allowed only from the workspace row or, on the bench
+  path (`BENCH_GITLINK_DIR` set), the bench baseline record. An ordinary drive
+  never reads a temporary file for allowed lines, and a reused worktree name
+  does not inherit another workspace's warm lines. A line the agent writes is
+  still a tamper finding unless the active workspace recorded it.
   """
 
   use ExUnit.Case, async: false
 
-  alias Harness.Drive
   alias Harness.Mission.Checks
 
   @ident [
@@ -29,8 +28,8 @@ defmodule Harness.Drive.WarmExcludeTest do
     String.trim(out)
   end
 
-  defp init_repo!(label) do
-    dir = Harness.TestTmp.setup_dir(label)
+  defp init_repo_at!(dir) do
+    File.mkdir_p!(dir)
     git!(dir, ["init", "-q", "-b", "main"])
     File.write!(Path.join(dir, "README.md"), "base\n")
     git!(dir, ["add", "."])
@@ -38,43 +37,36 @@ defmodule Harness.Drive.WarmExcludeTest do
     {dir, git!(dir, ["rev-parse", "HEAD"])}
   end
 
+  defp init_repo!(label), do: init_repo_at!(Harness.TestTmp.setup_dir(label))
+
+  defp gitlink_dir do
+    Path.join(System.tmp_dir!(), "bench-gitlinks")
+  end
+
   defp cleanup_record(dir) do
-    record = Checks.baseline_record_path(dir)
+    record =
+      Path.join(
+        System.get_env("BENCH_GITLINK_DIR") || gitlink_dir(),
+        Path.basename(dir) <> ".exclude-baseline"
+      )
+
     on_exit(fn -> File.rm(record) end)
   end
 
-  test "a warmed worktree is clean and its exact exclude lines are allowed" do
-    {repo, _} = init_repo!("warm-source")
-    {worktree, base} = init_repo!("warm-target")
-    cleanup_record(worktree)
+  test "a reused worktree name does not inherit another workspace's warm lines" do
+    parent = Harness.TestTmp.setup_dir("reuse-parent")
+    name = "same-worktree-name"
+    {warmed, base} = init_repo_at!(Path.join(parent, "one/#{name}"))
+    {reused, _} = init_repo_at!(Path.join(parent, "two/#{name}"))
 
-    File.mkdir_p!(Path.join(repo, "_build/test"))
-    File.write!(Path.join(repo, "_build/test/artifact"), "built\n")
-    File.mkdir_p!(Path.join(repo, "deps/demo"))
-    File.write!(Path.join(repo, "deps/demo/mix.exs"), "# dep\n")
+    # Warmed workspace recorded its lines on its own row.
+    File.write!(Path.join(warmed, ".git/info/exclude"), "/_build/\n")
+    assert Checks.changes(warmed, base, warm_exclude: ["/_build/"]) == []
 
-    assert File.dir?(worktree)
+    # A new workspace with the same directory name but no warm lines recorded.
+    File.write!(Path.join(reused, ".git/info/exclude"), "/_build/\n")
 
-    assert :ok = Drive.warm(worktree, repo)
-
-    assert File.exists?(Path.join(worktree, "_build/test/artifact"))
-    assert File.exists?(Path.join(worktree, "deps/demo/mix.exs"))
-
-    record = Checks.baseline_record_path(worktree)
-    assert File.read!(record) |> String.split("\n", trim: true) == ["/_build/", "/deps/"]
-    assert Checks.tampered(worktree) == []
-    assert Checks.changes(worktree, base) == []
-    assert git!(worktree, ["status", "--porcelain"]) == ""
-  end
-
-  test "the same line written by the agent in an unwarmed worktree is still a finding" do
-    {worktree, base} = init_repo!("unwarmed-target")
-    cleanup_record(worktree)
-
-    exclude = Path.join(worktree, ".git/info/exclude")
-    File.write!(exclude, File.read!(exclude) <> "/_build/\n")
-
-    changes = Checks.changes(worktree, base)
+    changes = Checks.changes(reused, base, warm_exclude: [])
 
     assert Enum.any?(
              changes,
@@ -82,4 +74,51 @@ defmodule Harness.Drive.WarmExcludeTest do
                  String.contains?(&1["path"], "+/_build/"))
            )
   end
+
+  test "a planted file in the temporary directory changes nothing in an ordinary drive" do
+    prior = System.get_env("BENCH_GITLINK_DIR")
+    on_exit(fn -> restore_env("BENCH_GITLINK_DIR", prior) end)
+    System.delete_env("BENCH_GITLINK_DIR")
+
+    {worktree, base} = init_repo!("planted-target")
+    record = Checks.baseline_record_path(worktree)
+    cleanup_record(worktree)
+    File.mkdir_p!(Path.dirname(record))
+    File.write!(record, "/lib/\n")
+    File.write!(Path.join(worktree, ".git/info/exclude"), "/lib/\n")
+
+    changes = Checks.changes(worktree, base, warm_exclude: ["/_build/"])
+
+    assert Enum.any?(
+             changes,
+             &(String.starts_with?(&1["path"], ".git/tampered") and
+                 String.contains?(&1["path"], "+/lib/"))
+           )
+
+    refute Enum.any?(changes, &(&1["path"] == "lib/a.ex"))
+  end
+
+  test "the bench path still reads the baseline record when BENCH_GITLINK_DIR is set" do
+    prior = System.get_env("BENCH_GITLINK_DIR")
+    bench_dir = Harness.TestTmp.setup_dir("bench-gitlinks-env")
+    System.put_env("BENCH_GITLINK_DIR", bench_dir)
+    on_exit(fn -> restore_env("BENCH_GITLINK_DIR", prior) end)
+
+    {worktree, base} = init_repo!("bench-target")
+    record = Checks.baseline_record_path(worktree)
+    on_exit(fn -> File.rm(record) end)
+    File.mkdir_p!(Path.dirname(record))
+    File.write!(record, "/editor-scratch/\n")
+    exclude = Path.join(worktree, ".git/info/exclude")
+    File.write!(exclude, File.read!(exclude) <> "/editor-scratch/\n")
+
+    assert Checks.tampered(worktree) == []
+    assert Checks.changes(worktree, base) == []
+
+    File.write!(exclude, File.read!(exclude) <> "harness/lib/\n")
+    assert Enum.any?(Checks.tampered(worktree), &String.contains?(&1, "+harness/lib/"))
+  end
+
+  defp restore_env(name, nil), do: System.delete_env(name)
+  defp restore_env(name, value), do: System.put_env(name, value)
 end
