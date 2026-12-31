@@ -9,7 +9,7 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `69071ff` | `main` (head after #128, 2026-12-31: a program's return waits for a map nothing else reads; an unrecorded step is not run again unless the host answers; a park is announced only after it is recorded; an effect can ask a person once the run is tainted (#125, #126, #128)) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `87abaf6` | `main` (merge of #129, 2026-12-31: :fs is legal on a read_only? action — only :tasks refused; ADR 0101 accepted with this narrowing. Carries #125/#126/#128) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `6f7bbc6c30166ad34058c5ae92310fb98bafbdf7` | `main` (head after #61, 2026-12-31: an ExUnit observation on agent runs decides one test by `file::test name` or `ac` tag through `AshAcceptance.Checks`; the formatter records a passing test as passed) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
@@ -185,6 +185,13 @@ the package's own tests (its own tables and actor, the p2p item id rule). It fou
 shown to the model for a source key was the first host's whatever the host's `parts`; it now
 follows them, and is byte-identical for the fixture's. The fixture's ref moves with it. Upstream:
 lukegalea/ash_asker#2, CI green.
+
+2026-12-31: `ash_agent` moved `69071ff` → `87abaf6` — :fs is legal on a `read_only?`
+action (only `:tasks` refused): reading a file does not modify the environment, and
+refusing the honest declaration would leave the world unrecorded where it is most
+useful. ADR 0101 accepted with this narrowing. The harness's file-reading reads
+(`Harness.RepoFile`) declare `needs: [:fs]`; the shell-class tools declare
+`needs: [:tasks]`. Upstream: lukegalea/ash_agent#129, CI green.
 
 2026-12-30: `ash_agent` moved `34681f1` → `3632f8c` — `needs` and `fails` on the
 effects declaration (ADR 0101, proposed): the closed set `[:clock, :random, :http, :llm, :fs, :tasks]`

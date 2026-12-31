@@ -603,7 +603,7 @@ defmodule Harness.ToolCall do
     action(:ash_daemon_status, kind: :read, idempotent?: true, open_world?: true)
     action(:read_file, kind: :read, idempotent?: true, open_world?: true)
     action(:list_files, kind: :read, idempotent?: true, open_world?: true)
-    action(:run_tests, kind: :read, read_only?: false, open_world?: true)
+    action(:run_tests, kind: :read, read_only?: false, open_world?: true, needs: [:tasks])
     action(:ash_edit, kind: :edit, destructive?: false, open_world?: true, edits: @journal_writes)
     action(:memory_search, kind: :read, idempotent?: true, open_world?: true, needs: [:http])
     action(:kit_read, kind: :read, idempotent?: true, open_world?: true)
@@ -626,12 +626,12 @@ defmodule Harness.ToolCall do
       edits: @journal_writes
     )
 
-    action(:kit_shell, kind: :execute, read_only?: false, open_world?: true)
+    action(:kit_shell, kind: :execute, read_only?: false, open_world?: true, needs: [:tasks])
     # The catalog's declaration carries the effect class per verb;
     # the tool executes shell-shaped commands, so it rides kit_shell's lane.
-    action(:kit_run, kind: :execute, read_only?: false, open_world?: true)
-    action(:kit_test, kind: :execute, read_only?: false, open_world?: true)
-    action(:kit_diagnostics, kind: :execute, read_only?: false, open_world?: true)
+    action(:kit_run, kind: :execute, read_only?: false, open_world?: true, needs: [:tasks])
+    action(:kit_test, kind: :execute, read_only?: false, open_world?: true, needs: [:tasks])
+    action(:kit_diagnostics, kind: :execute, read_only?: false, open_world?: true, needs: [:tasks])
     action(:stop, kind: :read, idempotent?: true)
 
     action(:kit_edit_symbol,
