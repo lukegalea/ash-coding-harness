@@ -562,4 +562,3 @@ defmodule Harness.Contracts.AshAgentTest do
     end
   end
 end
-
