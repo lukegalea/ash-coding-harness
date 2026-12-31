@@ -42,6 +42,11 @@ defmodule Harness.Drive.Task do
       ride on the `AC-check` observation, so they are part of the approved criterion lock.
       The harness's own variables (`HARNESS_*`) cannot be declared: a refusal names the
       variable, never its value. A read-only task has no env.
+    * `check_already_passes`: an override for a task whose visible check already passes on the
+      starting tree (`documentation` or `refactoring` only), written on one line with a reason:
+      `check_already_passes: refactoring: <why>`. It is part of the approved criterion (the
+      criterion lock) and is shown in status, the verdict and the acceptance text. An empty
+      reason or another kind is refused.
     * `base`: the commit-ish the checkout is cut from (a chained task names the branch of the
       task before it), instead of `HEAD`. A submit that names another base is refused.
     * `sandbox`: a named check on the sandbox runner (`Harness.Mission.Sandbox`), as two fields:
@@ -89,10 +94,11 @@ defmodule Harness.Drive.Task do
           exunit: map() | nil,
           env: [String.t()],
           envelope: keyword(pos_integer()),
+          check_already_passes: %{kind: String.t(), reason: String.t()} | nil,
           base: String.t() | nil
         }
 
-  @keys ~w(title test scope read_only model kind data setup envelope base sandbox env exunit)
+  @keys ~w(title test scope read_only model kind data setup envelope check_already_passes base sandbox env exunit)
   # The prompt cap counts provider-reported input tokens, cached ones included
   # (`AshAgent.Run.Budget` settles what the provider reports). A long round that the window
   # guard keeps at a steady ~100–140k context re-reads that context every call from the
@@ -139,6 +145,7 @@ defmodule Harness.Drive.Task do
       {setup, setup_problems} = setup(fields)
       {sandbox, sandbox_problems} = sandbox(fields)
       {exunit, exunit_problems} = exunit(fields)
+      {override, override_problems} = check_already_passes(fields)
       {envelope, envelope_problems} = envelope_overrides(fields)
 
       task = %{
@@ -155,13 +162,14 @@ defmodule Harness.Drive.Task do
         exunit: exunit,
         env: if(is_map(fields["env"]), do: [], else: List.wrap(fields["env"])),
         envelope: envelope,
+        check_already_passes: override,
         base: scalar(fields["base"])
       }
 
       case problems(task, fields) ++
              data_problems ++
              setup_problems ++
-             sandbox_problems ++ exunit_problems ++ envelope_problems do
+             sandbox_problems ++ exunit_problems ++ override_problems ++ envelope_problems do
         [] -> {:ok, task}
         problems -> {:error, problems}
       end
@@ -188,7 +196,9 @@ defmodule Harness.Drive.Task do
         is_map(fields["env"]) && "env is a list of variable names, one `- NAME` line each",
         Enum.any?(task.env, &(not env_name?(&1))) &&
           "env names must be environment variable names (letters, digits, _): " <>
-            Enum.map_join(Enum.reject(task.env, &env_name?/1), ", ", &inspect/1)
+            Enum.map_join(Enum.reject(task.env, &env_name?/1), ", ", &inspect/1),
+        task.check_already_passes && task.read_only &&
+          "a read-only task has no visible check; remove check_already_passes"
       ]
 
     needs =
@@ -392,6 +402,50 @@ defmodule Harness.Drive.Task do
     end
   end
 
+  # `check_already_passes: refactoring: <why>` is one line: kind and a written reason;
+  # only documentation and refactoring may already pass their check.
+  defp check_already_passes(%{"check_already_passes" => nil}), do: {nil, []}
+
+  defp check_already_passes(%{"check_already_passes" => value}) when is_binary(value) do
+    case String.split(value, ":", parts: 2) do
+      [kind, reason] ->
+        kind = String.trim(kind)
+        reason = String.trim(reason)
+
+        cond do
+          kind not in ["documentation", "refactoring"] ->
+            {nil,
+             [
+               "check_already_passes is only allowed for documentation or refactoring, not #{inspect(kind)}"
+             ]}
+
+          reason == "" ->
+            {nil,
+             [
+               "check_already_passes needs a written reason: check_already_passes: #{kind}: <why>"
+             ]}
+
+          true ->
+            {%{kind: kind, reason: reason}, []}
+        end
+
+      _other ->
+        {nil,
+         [
+           "check_already_passes needs a kind and a reason: check_already_passes: refactoring: <why>"
+         ]}
+    end
+  end
+
+  defp check_already_passes(%{"check_already_passes" => _other}) do
+    {nil,
+     [
+       "check_already_passes needs a kind and a reason on one line: check_already_passes: refactoring: <why>"
+     ]}
+  end
+
+  defp check_already_passes(_fields), do: {nil, []}
+
   defp envelope_overrides(%{"envelope" => %{} = fields}) when map_size(fields) > 0 do
     unknown =
       for k <- Map.keys(fields),
@@ -557,8 +611,9 @@ defmodule Harness.Drive.Task do
           task.test &&
             criterion(item_key, "AC-check", "The task's test command exits 0 on the result.", [
               observe
-            ]),
-          task.exunit && exunit_criterion(item_key, task),
+            ])
+            |> put_override(task),
+          task.exunit && exunit_criterion(item_key, task) |> put_override(task),
           criterion(item_key, "AC-scope", "Only the task's scope changed.", [
             %{"type" => "footprint", "within" => task.scope}
           ])
@@ -681,6 +736,18 @@ defmodule Harness.Drive.Task do
         ]
       )
     ]
+  end
+
+  defp put_override(nil, _task), do: nil
+
+  defp put_override(criterion, task) do
+    case Map.get(task, :check_already_passes) do
+      %{kind: kind, reason: reason} ->
+        Map.put(criterion, "check_already_passes", %{"kind" => kind, "reason" => reason})
+
+      _ ->
+        criterion
+    end
   end
 
   defp criterion(key, ac, wording, observe),

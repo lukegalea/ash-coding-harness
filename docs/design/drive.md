@@ -79,7 +79,12 @@ Add a `reply_count` calculation to `Note`, counting its replies.
 ```
 
 A task that changes files needs a `test` command and a `scope`; without them "done" would be the
-agent's own word, so it is refused. A question is `read_only: true`: it takes neither, and no file may
+agent's own word, so it is refused. A submit is also refused when the task's visible check already
+passes on the starting tree: it cannot show that the change works. A documentation or refactoring
+task may override that in the front matter with a written reason,
+`check_already_passes: refactoring: <why>` (or `documentation: <why>`); an empty reason or another
+kind is refused, and the override is part of the approved criterion and shown in status, the
+verdict and the acceptance text. A question is `read_only: true`: it takes neither, and no file may
 change. `model` is optional and must match the model the runtime runs; the runtime picks the model
 (`HARNESS_MODEL_KEY`, a cloud model only with its approval variable, checked when it boots).
 

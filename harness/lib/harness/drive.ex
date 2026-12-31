@@ -117,6 +117,7 @@ defmodule Harness.Drive do
                closed_view:
                  Harness.Execution.ClosedChildView.view_for_variables(variables) == "closed"
              ),
+           :ok <- check_starting_check(task, starting_check),
            variables = StartingCheck.record(variables, starting_check),
            {:ok, mission} <- Missions.define_and_approve_item(item, mission_opts),
            {:ok, run} <- start(mission, task, workspace, key, actor, variables) do
@@ -134,6 +135,22 @@ defmodule Harness.Drive do
       end
     end
   end
+
+  # A visible check that already passes on the starting tree cannot show that the
+  # change works; refuse before any model call unless the task says it is a
+  # documentation or refactoring change and gives a reason.
+  defp check_starting_check(task, %{"result" => "passed"}) do
+    case Map.get(task, :check_already_passes) do
+      %{kind: kind, reason: reason}
+      when kind in ["documentation", "refactoring"] and is_binary(reason) and reason != "" ->
+        :ok
+
+      _ ->
+        {:error, StartingCheck.passed_message()}
+    end
+  end
+
+  defp check_starting_check(_task, _starting_check), do: :ok
 
   defp parse(%{goal: _} = task), do: {:ok, task}
 

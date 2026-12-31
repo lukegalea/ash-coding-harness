@@ -26,12 +26,41 @@ defmodule Harness.Drive.StartingCheckTest do
     result = StartingCheck.run(task("true"), dir, closed_view: false)
 
     assert result["result"] == "passed"
-    assert result["message"] == "this check already passed before the change"
+
+    assert result["message"] ==
+             "this check already passed before the change, so it cannot show that the change works"
+
     assert result["exit"] == 0
 
     view = StartingCheck.view(%{variables: StartingCheck.record(%{}, result)})
     assert view.result == "passed"
-    assert view.message == "this check already passed before the change"
+
+    assert view.message ==
+             "this check already passed before the change, so it cannot show that the change works"
+  end
+
+  test "the override from the task rides on the starting-check result" do
+    dir = Harness.TestTmp.dir("starting-override")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    {:ok, task} =
+      Task.parse("""
+      ---
+      title: Override
+      test: true
+      scope:
+        - lib/**
+      check_already_passes: refactoring: move the helper
+      ---
+      Move the helper.
+      """)
+
+    result = StartingCheck.run(task, dir, closed_view: false)
+    assert result["override"] == %{"kind" => "refactoring", "reason" => "move the helper"}
+
+    view = StartingCheck.view(%{variables: StartingCheck.record(%{}, result)})
+    assert view.override == %{kind: "refactoring", reason: "move the helper"}
   end
 
   test "a failing command records failed" do

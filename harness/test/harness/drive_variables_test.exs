@@ -18,7 +18,7 @@ defmodule Harness.DriveVariablesTest do
   @task """
   ---
   title: Review the change
-  test: test -f lib/keep.txt
+  test: test -f lib/greeting.txt
   scope:
     - lib/**
   ---
