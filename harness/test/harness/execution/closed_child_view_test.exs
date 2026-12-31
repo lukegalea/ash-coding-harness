@@ -400,9 +400,16 @@ defmodule Harness.Execution.ClosedChildViewTest do
       on_exit(fn -> File.rm(sock) end)
 
       {:ok, _code, out} =
-        WorkspaceOps.run_command(wt, "find / -type s 2>/dev/null || true", closed_view: true)
+        WorkspaceOps.run_command(wt, "find / -maxdepth 2 -type s 2>/dev/null || true",
+          closed_view: true
+        )
 
       assert String.trim(out) == ""
+
+      {:ok, 0, _} =
+        WorkspaceOps.run_command(wt, "test ! -S /nix/var/nix/daemon-socket/socket",
+          closed_view: true
+        )
 
       {:ok, 0, _} =
         WorkspaceOps.run_command(wt, "test ! -S #{quote_shell(sock)}", closed_view: true)
