@@ -94,7 +94,13 @@ defmodule Harness.Tools.Kit do
   # `"__write_scope"` and `"__call"` it never reaches the model.
   defp note_applied({:ok, %{path: path, digest: after_digest} = payload}, before)
        when is_binary(path) and is_binary(after_digest) do
-    {:ok, Map.put(payload, :__applied, %{path: path, before: before, after: after_digest})}
+    {symbols, payload} = Map.pop(payload, :symbols)
+    applied = %{path: path, before: before, after: after_digest}
+
+    applied =
+      if is_list(symbols), do: Map.put(applied, :symbols, symbols), else: applied
+
+    {:ok, Map.put(payload, :__applied, applied)}
   end
 
   defp note_applied(outcome, _before), do: outcome
