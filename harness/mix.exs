@@ -96,7 +96,7 @@ defmodule Harness.MixProject do
       # the override wins over any other declaration of it.
       {:ash_provenance,
        github: "lukegalea/ash_provenance",
-       ref: "0de973b389ad1997c519cf0a953fc96494840daa",
+       ref: "c6bb3ae85b2d5cdd99cd532bea44c1056dc4f93c",
        override: true},
       # The mapping engine behind `Harness.Work` (#174, #175): versioned
       # schema mappings, the survivorship fold and attribute assertions as
