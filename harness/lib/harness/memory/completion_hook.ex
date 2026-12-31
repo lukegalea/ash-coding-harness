@@ -41,10 +41,14 @@ defmodule Harness.Memory.CompletionHook do
   end
 
   defp observe(%Run{id: run_id}, result) do
-    case outcome_of(result) do
-      :completed -> spawn_memory(run_id)
-      _ -> :ok
+    outcome = outcome_of(result)
+
+    if outcome in [:completed, :failed, :cancelled] do
+      Harness.Drive.Formatting.record_run(run_id)
     end
+
+    if outcome == :completed, do: spawn_memory(run_id)
+    :ok
   end
 
   # The stepper wraps `run_claimed/2` in a telemetry span: `result` is
@@ -54,6 +58,8 @@ defmodule Harness.Memory.CompletionHook do
   # is the run-completion job.
   defp outcome_of({{:ok, outcome}, _metadata}), do: outcome
   defp outcome_of({{:error, _reason}, _metadata}), do: nil
+  defp outcome_of({:ok, outcome}) when is_atom(outcome), do: outcome
+  defp outcome_of({:error, _reason}), do: nil
   defp outcome_of(outcome) when is_atom(outcome), do: outcome
   defp outcome_of(_), do: nil
 

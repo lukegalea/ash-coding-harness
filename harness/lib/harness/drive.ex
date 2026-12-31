@@ -831,7 +831,7 @@ defmodule Harness.Drive do
     with {:ok, run} <- fetch(run_id) do
       mission = mission(run)
       verdict = run.verdict || %{}
-      formatting = formatting(run)
+      formatting = Formatting.view(run)
 
       {:ok,
        %{
@@ -864,29 +864,6 @@ defmodule Harness.Drive do
   # What the run said when it finished: the reply a read-only task asks for, the summary of any other.
   defp answer(%{output: %{"value" => value}}), do: value
   defp answer(_run), do: nil
-
-  # Formatting information is read when a run has finished. A formatter that
-  # cannot run is not known, never formatted; this never changes the verdict.
-  defp formatting(run) do
-    if finished?(run) do
-      case run_workspace(run) do
-        {:ok, workspace} ->
-          Formatting.check(workspace,
-            closed_view: Harness.Execution.ClosedChildView.view(run) == "closed"
-          )
-
-        _ ->
-          Formatting.not_known("the run has no workspace to check")
-      end
-    else
-      Formatting.not_known("the run has not finished")
-    end
-  end
-
-  defp finished?(run) do
-    run.status in [:completed, :failed] or
-      (run.status == :waiting and blocked_on(run, nil) != "none")
-  end
 
   # --- decide, cancel ---------------------------------------------------------------------
 
@@ -922,14 +899,18 @@ defmodule Harness.Drive do
          {:ok, decided} <- accept(run, opts[:note], opts),
          {:ok, decided} <-
            record_signed(run, workspace, opts[:digest], fingerprint, opts, decided) do
-      commit_accepted(run, decided, accepted_tree)
+      result = commit_accepted(run, decided, accepted_tree)
+      Formatting.record_run(run.id)
+      result
     end
   end
 
   def decide(run_id, :reject, opts) do
     with {:ok, run} <- fetch(run_id),
          :ok <- require_text(opts[:reason], :reason_required) do
-      apply_decision(run, :reject, opts[:reason])
+      result = apply_decision(run, :reject, opts[:reason])
+      Formatting.record_run(run.id)
+      result
     end
   end
 

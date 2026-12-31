@@ -51,7 +51,7 @@ defmodule Harness.Drive.FormattingTest do
 
       File.write!(Path.join(dir, "lib/probe.ex"), "defmodule Probe do\n  def x, do:  :ok\nend\n")
 
-      assert %{result: "not_formatted", unformatted: ["lib/probe.ex"]} =
+      assert %{result: "not_formatted", unformatted: ["lib/probe.ex"], unchecked: []} =
                Formatting.check(%{path: dir, base: base}, closed_view: true)
 
       File.write!(
@@ -59,7 +59,7 @@ defmodule Harness.Drive.FormattingTest do
         "defmodule Probe do\n  def x, do: :ok\n  def y, do: :ok\nend\n"
       )
 
-      assert %{result: "formatted", unformatted: []} =
+      assert %{result: "formatted", unformatted: [], unchecked: []} =
                Formatting.check(%{path: dir, base: base}, closed_view: true)
     end)
   end
@@ -147,8 +147,95 @@ defmodule Harness.Drive.FormattingTest do
         "defmodule Probe do\n  def x, do: :ok\n  def y, do: :ok\nend\n"
       )
 
-      assert %{result: "formatted", unformatted: []} =
+      assert %{result: "formatted", unformatted: [], unchecked: []} =
                Formatting.check(%{path: dir, base: base}, closed_view: true)
+    end)
+  end
+
+  test "no changed Elixir files is nothing_to_check" do
+    {dir, base} = project!("nothing", %{"README.md" => "readme\n"})
+    File.write!(Path.join(dir, "README.md"), "changed\n")
+
+    assert %{result: "nothing_to_check", unformatted: [], unchecked: []} =
+             Formatting.check(%{path: dir, base: base}, closed_view: true)
+  end
+
+  test "a broken project lists its files as unchecked while a good project lists its unformatted files" do
+    closed(fn ->
+      dir = Harness.TestTmp.dir("formatting-two-projects")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      for name <- ["good", "bad"] do
+        pdir = Path.join(dir, name)
+        File.mkdir_p!(Path.join(pdir, "lib"))
+
+        File.write!(Path.join(pdir, "mix.exs"), """
+        defmodule #{String.capitalize(name)}Probe.MixProject do
+          use Mix.Project
+          def project, do: [app: :#{name}_probe, version: "0.1.0", deps: []]
+        end
+        """)
+
+        File.write!(
+          Path.join(pdir, ".formatter.exs"),
+          if(name == "bad",
+            do: "raise \"bad formatter\"\n",
+            else: "[inputs: [\"lib/**/*.ex\"]]\n"
+          )
+        )
+
+        File.write!(
+          Path.join(pdir, "lib/#{name}.ex"),
+          "defmodule Probe#{String.capitalize(name)} do\n  def x, do: :ok\nend\n"
+        )
+      end
+
+      git!(dir, ["init", "-q"])
+      git!(dir, ["add", "."])
+      git!(dir, ["commit", "-qm", "base"])
+      base = git!(dir, ["rev-parse", "HEAD"])
+
+      File.write!(
+        Path.join(dir, "good/lib/good.ex"),
+        "defmodule ProbeGood do\n  def x, do:  :ok\nend\n"
+      )
+
+      File.write!(
+        Path.join(dir, "bad/lib/bad.ex"),
+        "defmodule ProbeBad do\n  def x, do:  :ok\nend\n"
+      )
+
+      assert %{
+               result: "not_known",
+               unformatted: ["good/lib/good.ex"],
+               unchecked: ["bad/lib/bad.ex"],
+               reason: reason
+             } = Formatting.check(%{path: dir, base: base}, closed_view: true)
+
+      assert is_binary(reason)
+    end)
+  end
+
+  test "a hanging formatter times out as not_known" do
+    closed(fn ->
+      {dir, base} =
+        project!("hang", %{"lib/probe.ex" => "defmodule Probe do\n  def x, do: :ok\nend\n"})
+
+      File.write!(
+        Path.join(dir, ".formatter.exs"),
+        "Process.sleep(60_000)\n[inputs: [\"lib/**/*.ex\"]]\n"
+      )
+
+      git!(dir, ["add", ".formatter.exs"])
+      git!(dir, ["commit", "-qm", "hanging formatter"])
+      base = git!(dir, ["rev-parse", "HEAD"])
+      File.write!(Path.join(dir, "lib/probe.ex"), "defmodule Probe do\n  def x, do:  :ok\nend\n")
+
+      assert %{result: "not_known", unchecked: ["lib/probe.ex"], reason: reason} =
+               Formatting.check(%{path: dir, base: base}, closed_view: true, timeout_ms: 250)
+
+      assert reason =~ "timed out"
     end)
   end
 end
