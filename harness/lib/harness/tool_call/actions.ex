@@ -514,14 +514,22 @@ defmodule Harness.ToolCall.Actions do
     end
   end
 
-  # The `test` tool runs the test command the run's task declared, when it did (an Ash-free repository
-  # has no `mix test`). Set here, from the mission, over anything the model sent under that name.
+  # The `test` tool runs the test check the run's task declared, when it did
+  # (an Ash-free repository has no `mix test`): a command, or an ExUnit check
+  # with the same spec and base the done-condition uses. Set here, from the
+  # mission, over anything the model sent under either name.
   defp run_args("test", args, input) do
-    args = Map.delete(args, "__task_test")
+    args = args |> Map.delete("__task_test") |> Map.delete("__task_exunit")
 
     case Harness.Mission.TaskTest.for_run(run_id_of(input)) do
-      nil -> args
-      command -> Map.put(args, "__task_test", command)
+      command when is_binary(command) ->
+        Map.put(args, "__task_test", command)
+
+      nil ->
+        case Harness.Mission.TaskTest.exunit_for_run(run_id_of(input)) do
+          nil -> args
+          spec -> Map.put(args, "__task_exunit", spec)
+        end
     end
   end
 

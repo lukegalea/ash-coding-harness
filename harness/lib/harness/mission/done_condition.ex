@@ -147,12 +147,11 @@ defmodule Harness.Mission.DoneCondition do
         []
 
       workspace ->
-        specs = specs(mission)
         # Read before the checks run: the code they run on is HEAD plus whatever
         # is uncommitted at this moment.
         clean? = Checks.clean?(workspace.path)
         tree = Evidence.tree(Checks.tree(workspace.path), clean?)
-        checks = Evidence.stamp(runner().(workspace.path, with_base(specs, workspace.base)))
+        checks = Evidence.stamp(runner().(workspace.path, check_specs(mission, workspace.base)))
 
         # Recorded before the verdict uses it, so the run's trace holds what it
         # was decided on (`Harness.Mission.Evidence`). A failed write loses only
@@ -184,6 +183,15 @@ defmodule Harness.Mission.DoneCondition do
     end)
   end
 
+  @doc """
+  The check specs the mission's criteria read, with the workspace's base
+  attached for checks that read the committed base tree (sandbox, exunit).
+  The done-condition and the agent's `test` tool both use this.
+  """
+  def check_specs(mission, base) do
+    mission |> specs() |> with_base(base)
+  end
+
   defp specs(mission) do
     case Catalogue.item(mission.goal_item) do
       {:ok, item} -> Catalogue.checks_for(item.checks, mission.criteria || [])
@@ -197,9 +205,10 @@ defmodule Harness.Mission.DoneCondition do
     |> Keyword.get(:checks, &Checks.run/2)
   end
 
-  defp workspace(%{subject_type: type, subject_id: id})
-       when type in ["Harness.Mission.Workspace", "Elixir.Harness.Mission.Workspace"] and
-              is_binary(id) do
+  @doc false
+  def workspace(%{subject_type: type, subject_id: id})
+      when type in ["Harness.Mission.Workspace", "Elixir.Harness.Mission.Workspace"] and
+             is_binary(id) do
     case Ash.get(Harness.Mission.Workspace, id, authorize?: false, not_found_error?: false) do
       {:ok, %{path: path} = workspace} when is_binary(path) -> workspace
       _ -> nil
@@ -208,7 +217,8 @@ defmodule Harness.Mission.DoneCondition do
     _ -> nil
   end
 
-  defp workspace(_run), do: nil
+  @doc false
+  def workspace(_run), do: nil
 
   defp stringify(%{} = map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
 end

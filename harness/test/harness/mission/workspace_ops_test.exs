@@ -30,6 +30,11 @@ defmodule Harness.Mission.WorkspaceOpsTest do
       assert WorkspaceOps.list_files(root, "sub/nested") == ["sub/nested/deep.txt"]
     end
 
+    test "run_tests in a worktree without harness/ returns a plain sentence", %{root: root} do
+      assert {:ok, 2, message} = WorkspaceOps.run_tests(root)
+      assert message =~ "project folder harness/ does not exist in this worktree"
+    end
+
     test "list_files' fallback walk skips deps/_build and never follows a symlink", %{root: root} do
       File.mkdir_p!(Path.join(root, "deps/ash"))
       File.write!(Path.join(root, "deps/ash/mix.exs"), "dep")
