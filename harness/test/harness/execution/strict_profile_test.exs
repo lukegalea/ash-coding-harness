@@ -57,10 +57,26 @@ defmodule Harness.Execution.StrictProfileTest do
     refute String.contains?(output, "secret-session-value")
   end
 
-  test "clean_words composes env -i with the quoted allow-list and the command's own env" do
-    words = StrictProfile.clean_words("mix compile", [{"MIX_ENV", "test"}])
-    assert words =~ ~r/^env -i 'PATH'='[^']*' 'HOME'='[^']*'/
-    assert words =~ "'MIX_ENV'='test'"
-    assert words =~ ~r/mix compile$/
+  test "the strict child environment is the clean list plus extra values" do
+    entries =
+      Harness.Execution.ChildEnv.for_child(
+        env: %{"PATH" => "/bin", "HOME" => "/home/x", "STRICT_CANARY" => "v"},
+        extra: [{"MIX_ENV", "test"}]
+      )
+      |> Map.new()
+
+    assert entries["PATH"] == "/bin"
+    assert entries["HOME"] == "/home/x"
+
+    expected_tmpdir =
+      Harness.Execution.ChildEnv.strict_vars(%{"PATH" => "/bin", "HOME" => "/home/x"})
+      |> Map.new()
+      |> Map.fetch!("TMPDIR")
+
+    assert entries["TMPDIR"] == expected_tmpdir
+    assert entries["LANG"] == "C.UTF-8"
+    assert entries["TERM"] == "dumb"
+    assert entries["MIX_ENV"] == "test"
+    assert entries["STRICT_CANARY"] == nil
   end
 end

@@ -1845,6 +1845,68 @@ defmodule Harness.DriveTest do
       )
     end
 
+    test "a task-declared env name reaches the landing gate, and harness variables never do", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      saved_model = System.get_env("HARNESS_MODEL_KEY")
+      saved_declared = System.get_env("GATE_DECLARED_TOKEN")
+      System.put_env("HARNESS_MODEL_KEY", "sk-gate-synthetic-secret")
+      System.put_env("GATE_DECLARED_TOKEN", "gate-declared-value")
+
+      on_exit(fn ->
+        if saved_model,
+          do: System.put_env("HARNESS_MODEL_KEY", saved_model),
+          else: System.delete_env("HARNESS_MODEL_KEY")
+
+        if saved_declared,
+          do: System.put_env("GATE_DECLARED_TOKEN", saved_declared),
+          else: System.delete_env("GATE_DECLARED_TOKEN")
+      end)
+
+      done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs -> [] end
+      )
+
+      on_exit(fn ->
+        if done,
+          do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+          else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+      end)
+
+      task = """
+      ---
+      title: Add a greeting
+      test: test "$GATE_DECLARED_TOKEN" = "gate-declared-value" && test -z "$HARNESS_MODEL_KEY" && test -f lib/greeting.txt
+      scope:
+        - lib/**
+        - test/**
+      env:
+        - GATE_DECLARED_TOKEN
+      ---
+      Create lib/greeting.txt saying hello.
+      """
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(task, repo: repo, agent: key, key: key)
+      worktree = Path.join(wts, key)
+      File.mkdir_p!(Path.join(worktree, "lib"))
+      File.write!(Path.join(worktree, "lib/greeting.txt"), "hello\n")
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+      sig = suite_sign!(run_id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
+      assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
     defp accepted_run!(repo, worktrees, key, task) do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
 

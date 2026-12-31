@@ -88,6 +88,7 @@ defmodule Harness.Drive do
 
     with {:ok, task} <- parse(task),
          :ok <- check_model(task),
+         :ok <- check_env(task),
          {:ok, opts} <- check_base(task, opts),
          :ok <- check_data_given(task, opts),
          {:ok, opts} <- check_variables(task, opts),
@@ -250,6 +251,8 @@ defmodule Harness.Drive do
   # and `ready` run in the fresh checkout and a failure refuses the submit with the failing
   # command named (issue #171) — the agent never bootstraps.
   defp prepare(task, workspace, opts) do
+    env = env_names(task)
+
     with :ok <- contract_gate(workspace, opts),
          :ok <-
            prepare_data(
@@ -258,7 +261,28 @@ defmodule Harness.Drive do
              workspace.path,
              opts[:data]
            ) do
-      run_setup(Map.get(task, :setup), workspace.path)
+      run_setup(Map.get(task, :setup), workspace.path, env)
+    end
+  end
+
+  defp env_names(task), do: Map.get(task, :env, []) |> List.wrap() |> Enum.filter(&is_binary/1)
+
+  # The task's declared env names (`env:`) are its own checks' variables. The
+  # harness's own variables are never passed to a child and cannot be declared; a
+  # refused name is named, never its value.
+  defp check_env(task) do
+    refused = task |> env_names() |> Enum.filter(&Harness.Execution.ChildEnv.harness_name?/1)
+
+    case refused do
+      [] ->
+        :ok
+
+      names ->
+        {:error,
+         [
+           "task env names the harness's own variable(s) #{Enum.join(names, ", ")}: " <>
+             "HARNESS_* never reaches a child and cannot be declared"
+         ]}
     end
   end
 
@@ -391,24 +415,24 @@ defmodule Harness.Drive do
     end
   end
 
-  defp run_setup(nil, dir), do: default_setup(dir)
+  defp run_setup(nil, dir, env), do: default_setup(dir, env)
 
-  defp run_setup(%{command: command, timeout: timeout}, dir) do
-    case Setup.run(dir, command, timeout) do
+  defp run_setup(%{command: command, timeout: timeout}, dir, env) do
+    case Setup.run(dir, command, timeout, env: env) do
       :ok -> ensure_clean(dir, "setup")
       {:error, reason} -> {:error, reason}
     end
   end
 
   # No filesystem checkout (a workspace of its own without a path): nothing to fetch into.
-  defp default_setup(nil), do: :ok
+  defp default_setup(nil, _env), do: :ok
 
-  defp default_setup(dir) do
+  defp default_setup(dir, env) do
     case Harness.Action.Run.app_dir(dir) do
       {:ok, rel} ->
         dir = if rel == ".", do: dir, else: Path.join(dir, rel)
 
-        case Setup.run(dir, "mix deps.get", @default_deps_s) do
+        case Setup.run(dir, "mix deps.get", @default_deps_s, env: env) do
           :ok -> ensure_clean(dir, "the default deps setup")
           {:error, reason} -> {:error, "the default deps setup failed: " <> reason}
         end

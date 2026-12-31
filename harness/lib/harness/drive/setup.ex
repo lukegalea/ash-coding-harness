@@ -4,22 +4,32 @@ defmodule Harness.Drive.Setup do
   starts, outside the agent's tools, under the task's own timeout. Its output is not kept; a
   failure is reported with the tail of it.
 
-  The command's environment drops the bench driver's variables, as a check's does
-  (`Harness.Mission.Checks.child_env/1`).
+  The command runs with the one child environment (`Harness.Execution.ChildEnv`):
+  no credentials in any profile, and the clean list under strict. The task's
+  declared `env:` names (`opts[:env]`) arrive in both profiles.
   """
 
+  alias Harness.Execution.ChildEnv
   alias Harness.Mission.Checks
 
   @tail_bytes 2_000
 
-  @doc "Run `command` in `dir` for at most `timeout` seconds. `:ok` or `{:error, reason}`."
-  @spec run(String.t(), String.t(), pos_integer()) :: :ok | {:error, String.t()}
-  def run(dir, command, timeout) when is_integer(timeout) and timeout > 0 do
+  @doc """
+  Run `command` in `dir` for at most `timeout` seconds. `:ok` or `{:error, reason}`.
+  `opts[:env]` lists the variable names the task declared (`Harness.Drive.Task`).
+  """
+  @spec run(String.t(), String.t(), pos_integer(), keyword()) :: :ok | {:error, String.t()}
+  def run(dir, command, timeout, opts \\ []) when is_integer(timeout) and timeout > 0 do
+    allowed = Keyword.get(opts, :env, [])
+
     # `System.cmd` only (AGENTS.md): the cwd rides on `sh -c`, the limit on `timeout`.
     full =
       "cd #{quote_shell(dir)} && timeout -k 10 #{timeout} sh -c #{quote_shell(command)} 2>&1"
 
-    case System.cmd("/bin/sh", ["-c", full], env: Checks.child_env(), stderr_to_stdout: true) do
+    case System.cmd("/bin/sh", ["-c", full],
+           env: ChildEnv.for_child(allowed: allowed),
+           stderr_to_stdout: true
+         ) do
       {_out, 0} ->
         :ok
 

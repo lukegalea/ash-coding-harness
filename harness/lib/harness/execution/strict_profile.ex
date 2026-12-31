@@ -17,21 +17,15 @@ defmodule Harness.Execution.StrictProfile do
   2. **Per-command admission.** Catalog verbs that evaluate arbitrary code are refused
      — `mix.eval` today; the list is data here so the round can extend it without
      touching the dispatch.
-  3. **A cleaned environment for child processes.** A strict shell child runs under
-     `env -i` with exactly the variables this module composes: the harness session's
-     environment (keys, tokens, whatever the operator exported) does not reach code
-     the run executes.
+  3. **A cleaned environment for child processes.** `Harness.Execution.ChildEnv`
+     composes one environment for every child that runs repository or agent code;
+     under strict a child gets exactly the clean list — `PATH`, `HOME`, `TMPDIR`,
+     `LANG=C.UTF-8`, `TERM=dumb` — plus the names a task declared, so the harness
+     session's environment does not reach code the run executes. In both profiles
+     credentials are kept out of every child.
 
   The refusal messages teach the way back, the way every gate in this harness does.
   """
-
-  @clean_defaults [
-    {"PATH", "PATH"},
-    {"HOME", "HOME"},
-    {"TMPDIR", "TMPDIR"},
-    {"LANG", "C.UTF-8"},
-    {"TERM", "dumb"}
-  ]
 
   # Catalog verbs that run code the task wrote or chose: arbitrary evaluation, the
   # hole per-command admission exists to close.
@@ -77,29 +71,4 @@ defmodule Harness.Execution.StrictProfile do
         "declared verbs (mix compile, mix test and the rest)"
     end
   end
-
-  @doc """
-  The command words a strict run executes, cleaned: `env -i` with exactly the composed
-  variables, then the command's own leading NAME=value words folded in. The harness
-  session's environment — keys, tokens, operator exports — does not reach the child.
-  """
-  @spec clean_words(String.t(), [{String.t(), String.t()}]) :: String.t()
-  def clean_words(command, command_env \\ []) do
-    # One pass resolves values, one quotes: tuples stay tuples until the quoting.
-    vars =
-      for {name, source} <- @clean_defaults do
-        {name, (source && System.get_env(source)) || default_for(name)}
-      end
-      |> Kernel.++(command_env)
-      |> Enum.map(fn {name, value} ->
-        AshAgentTools.Kit.shq(name) <> "=" <> AshAgentTools.Kit.shq(value)
-      end)
-      |> Enum.join(" ")
-
-    "env -i " <> vars <> " " <> command
-  end
-
-  defp default_for("TMPDIR"), do: "/tmp"
-  defp default_for("HOME"), do: System.user_home!()
-  defp default_for(_), do: ""
 end

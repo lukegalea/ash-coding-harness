@@ -34,6 +34,14 @@ defmodule Harness.Drive.Task do
       does not ignore.
     * `envelope`: the task's own limits over `envelope/0`, any of `max_prompt_tokens`,
       `max_output_tokens`, `max_tool_calls` and `deadline` (seconds), each a positive integer.
+    * `env`: variable names (one `- NAME` line each) the task's checks and setup really need
+      from the harness's environment — a test database password, say. Children run with one
+      clean environment (`Harness.Execution.ChildEnv`): in every profile no `HARNESS_*`
+      variable and no credential-shaped name reaches a child unless the task declares it
+      here, and under the strict profile only the clean list plus these names. The names
+      ride on the `AC-check` observation, so they are part of the approved criterion lock.
+      The harness's own variables (`HARNESS_*`) cannot be declared: a refusal names the
+      variable, never its value. A read-only task has no env.
     * `base`: the commit-ish the checkout is cut from (a chained task names the branch of the
       task before it), instead of `HEAD`. A submit that names another base is refused.
     * `sandbox`: a named check on the sandbox runner (`Harness.Mission.Sandbox`), as two fields:
@@ -73,11 +81,12 @@ defmodule Harness.Drive.Task do
           data: %{path: String.t(), digest: String.t()} | nil,
           setup: %{command: String.t(), timeout: pos_integer()} | nil,
           sandbox: %{check: String.t(), deadline_s: pos_integer()} | nil,
+          env: [String.t()],
           envelope: keyword(pos_integer()),
           base: String.t() | nil
         }
 
-  @keys ~w(title test scope read_only model kind data setup envelope base sandbox)
+  @keys ~w(title test scope read_only model kind data setup envelope base sandbox env)
   # The prompt cap counts provider-reported input tokens, cached ones included
   # (`AshAgent.Run.Budget` settles what the provider reports). A long round that the window
   # guard keeps at a steady ~100–140k context re-reads that context every call from the
@@ -102,6 +111,7 @@ defmodule Harness.Drive.Task do
   @sandbox_keys ~w(check deadline_s)
   @max_sandbox_deadline_s 3_600
   @default_sandbox_deadline_s 900
+  @env_name ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/
   @max_setup_s 86_400
   @digest ~r/\Asha256:[0-9a-f]{64}\z/
   # A data path is quoted into a shell command and named in git: plain characters only.
@@ -134,6 +144,7 @@ defmodule Harness.Drive.Task do
         data: data,
         setup: setup,
         sandbox: sandbox,
+        env: if(is_map(fields["env"]), do: [], else: List.wrap(fields["env"])),
         envelope: envelope,
         base: scalar(fields["base"])
       }
@@ -162,7 +173,11 @@ defmodule Harness.Drive.Task do
         (fields["base"] != nil and not ref?(fields["base"])) &&
           "base must be a branch, tag or commit git accepts (not an option, a range or a reflog entry)",
         task.data && covered?(task.data.path, task.scope) &&
-          "the data path #{task.data.path} is read-only: no scope glob may cover it"
+          "the data path #{task.data.path} is read-only: no scope glob may cover it",
+        is_map(fields["env"]) && "env is a list of variable names, one `- NAME` line each",
+        Enum.any?(task.env, &(not env_name?(&1))) &&
+          "env names must be environment variable names (letters, digits, _): " <>
+            Enum.map_join(Enum.reject(task.env, &env_name?/1), ", ", &inspect/1)
       ]
 
     needs =
@@ -170,7 +185,8 @@ defmodule Harness.Drive.Task do
         [
           task.test && "a read-only task has no test command",
           task.scope != [] && "a read-only task has no scope",
-          task.sandbox && "a read-only task has no sandbox check"
+          task.sandbox && "a read-only task has no sandbox check",
+          task.env != [] && "a read-only task has no env"
         ]
       else
         [
@@ -186,6 +202,9 @@ defmodule Harness.Drive.Task do
   end
 
   defp blank?(value), do: value in [nil, ""]
+
+  defp env_name?(name) when is_binary(name), do: Regex.match?(@env_name, name)
+  defp env_name?(_name), do: false
 
   # A field written as a map or a list where a value belongs is no value.
   defp scalar(value) when is_binary(value), do: value
@@ -450,9 +469,17 @@ defmodule Harness.Drive.Task do
           ])
         ]
       else
+        observe = %{"type" => "probe", "check" => "task-test", "command" => task.test}
+
+        observe =
+          case Map.get(task, :env, []) do
+            [] -> observe
+            names -> Map.put(observe, "env", names)
+          end
+
         [
           criterion(item_key, "AC-check", "The task's test command exits 0 on the result.", [
-            %{"type" => "probe", "check" => "task-test", "command" => task.test}
+            observe
           ]),
           criterion(item_key, "AC-scope", "Only the task's scope changed.", [
             %{"type" => "footprint", "within" => task.scope}

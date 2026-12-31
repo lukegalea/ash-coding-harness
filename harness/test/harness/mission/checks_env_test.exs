@@ -5,23 +5,32 @@ defmodule Harness.Mission.ChecksEnvTest do
 
   alias Harness.Mission.Checks
 
-  test "child_env unsets the driver's variables and nothing else" do
+  test "the child environment unsets every harness variable, credential and bench switch" do
     env = %{
       "HARNESS_CATALOGUE_ROOT" => "/pristine/missions",
       "HARNESS_BENCH_ONLY" => "r2",
-      "HARNESS_BENCH_BASELINE" => "abc",
       "HARNESS_MISSION_KEY" => "m1-ab-1",
-      "HARNESS_MODEL" => "default",
+      "HARNESS_MODEL_KEY" => "sk-harness",
       "HARNESS_CLOUD_APPROVED" => "openrouter",
+      "OPENROUTER_API_KEY" => "sk-or",
+      "PLANE_API_TOKEN" => "plane-tok",
+      "MY_SECRET" => "sec",
+      "PGPASSWORD" => "pg-pass",
+      "SOME_PLAIN" => "plain",
       "PATH" => "/bin"
     }
 
-    assert Enum.sort(Checks.child_env(env)) ==
+    assert Enum.sort(Harness.Execution.ChildEnv.for_child(env: env)) ==
              [
-               {"HARNESS_BENCH_BASELINE", nil},
                {"HARNESS_BENCH_ONLY", nil},
                {"HARNESS_CATALOGUE_ROOT", nil},
-               {"HARNESS_MISSION_KEY", nil}
+               {"HARNESS_CLOUD_APPROVED", nil},
+               {"HARNESS_MISSION_KEY", nil},
+               {"HARNESS_MODEL_KEY", nil},
+               {"MY_SECRET", nil},
+               {"OPENROUTER_API_KEY", nil},
+               {"PGPASSWORD", nil},
+               {"PLANE_API_TOKEN", nil}
              ]
   end
 
