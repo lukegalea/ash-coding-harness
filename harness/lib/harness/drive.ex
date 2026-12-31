@@ -512,7 +512,7 @@ defmodule Harness.Drive do
         agent: mission.agent_key,
         run_key: "drive-" <> key,
         input: task.goal,
-        variables: variables,
+        variables: Harness.Loop.CallsLeft.record(variables),
         subject_type: "Harness.Mission.Workspace",
         subject_id: workspace.id,
         mission_id: mission.id

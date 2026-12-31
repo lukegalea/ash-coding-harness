@@ -131,6 +131,7 @@ defmodule Harness.AgentRuntime do
     |> guard_window(loop_opts[:context_window])
     |> add_edit_policy_note(messages, run)
     |> add_observation_note(run)
+    |> add_calls_left_note(run)
   end
 
   @doc """
@@ -412,6 +413,28 @@ defmodule Harness.AgentRuntime do
   end
 
   defp add_observation_note(fail, _run), do: fail
+
+  # The remaining tool-call budget notice (Harness.Loop.CallsLeft): only when
+  # the run's recorded setting is on, and only to the newest tool result once
+  # 20% or fewer of the calls remain. A run started without the recorded
+  # setting (including a frozen bench row) is left untouched.
+  defp add_calls_left_note({:ok, prepared}, run) do
+    if Harness.Loop.CallsLeft.enabled?(run) do
+      max = tool_call_limit(run)
+      {:ok, Harness.Loop.CallsLeft.annotate(prepared, max, run_tool_calls(run))}
+    else
+      {:ok, prepared}
+    end
+  end
+
+  defp add_calls_left_note(fail, _run), do: fail
+
+  defp tool_call_limit(run) do
+    envelope = Map.get(run, :envelope) || Map.get(run, "envelope") || %{}
+    Map.get(envelope, "tool_calls")
+  end
+
+  defp run_tool_calls(run), do: Map.get(run, :tool_call_count) || 0
 
   # The run's first model call: no tool result and no assistant turn yet —
   # any assistant message means a call already happened. Shape mirrors
