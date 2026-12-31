@@ -65,7 +65,8 @@ defmodule Harness.Drive.Port do
 
       true ->
         argv = [verb] ++ positional ++ params_token(params)
-        run(exe, argv, root, opts[:env] || %{}, timeout)
+        closed? = opts[:closed_view] in [true, "closed", :closed]
+        run(exe, argv, root, opts[:env] || %{}, timeout, closed?)
     end
   end
 
@@ -79,14 +80,19 @@ defmodule Harness.Drive.Port do
   # The launcher is an outer `/bin/sh` that execs an inner `sh -c`: the inner
   # `sh` is resolved through ChildEnv's shim, so the port runs in the child's
   # environment and (where the host allows) its own process view.
-  defp run(exe, argv, root, env, timeout) do
+  defp run(exe, argv, root, env, timeout, closed?) do
     inner = Enum.map_join([exe | argv], " ", &quote_shell/1)
     full = "cd #{quote_shell(root)} && exec sh -c #{quote_shell("exec " <> inner)}"
 
     task =
       Task.async(fn ->
         System.cmd("/bin/sh", ["-c", full],
-          env: Harness.Execution.ChildEnv.for_child(extra: env_pairs(env))
+          env:
+            Harness.Execution.ChildEnv.for_child(
+              extra: env_pairs(env),
+              closed_view: closed?,
+              worktree: if(closed?, do: root)
+            )
         )
       end)
 

@@ -51,7 +51,7 @@ defmodule Harness.Execution.ChildEnv do
   variable with its value.
   """
 
-  alias Harness.Execution.StrictProfile
+  alias Harness.Execution.{ClosedChildView, StrictProfile}
 
   @credential_suffixes ~w(KEY TOKEN SECRET PASSWORD _PASS _PASSWD _PWD _CREDENTIALS) ++
                          ["_" <> "D" <> "SN"]
@@ -100,15 +100,35 @@ defmodule Harness.Execution.ChildEnv do
       ...), overriding anything of the same name
     * `:env` — the parent environment to read (default `System.get_env()`), for
       tests
+    * `:closed_view` — record a per-run closed child view (`true` / `:closed`):
+      its own user, PID, proc and network namespaces, an allow-list of the
+      filesystem, an empty home and temporary directory, no database socket
+    * `:worktree` — the workspace worktree the closed view mounts writable
+    * `:extra_writable` — harness-owned directories the closed view mounts
+      writable (an ExUnit overlay root)
+    * `:package_caches` — directories mounted read-only as package caches
   """
   @spec for_child(keyword()) :: [{String.t(), String.t() | nil}]
   def for_child(opts \\ []) do
+    unless Keyword.has_key?(opts, :closed_view) do
+      raise ArgumentError,
+            "ChildEnv.for_child/1 requires closed_view: true | false (or :closed | :open)"
+    end
+
     parent = Keyword.get(opts, :env) || System.get_env()
     allowed = opts |> Keyword.get(:allowed, []) |> List.wrap() |> Enum.filter(&is_binary/1)
     allowed_set = MapSet.new(allowed)
     extra = Keyword.get(opts, :extra, [])
     iso = isolation()
 
+    if Keyword.get(opts, :closed_view) in [true, :closed, "closed"] do
+      closed(parent, allowed, extra, opts)
+    else
+      for_child_open(parent, allowed, allowed_set, extra, iso)
+    end
+  end
+
+  defp for_child_open(parent, allowed, allowed_set, extra, iso) do
     mode =
       cond do
         iso.available -> :isolated
@@ -124,6 +144,71 @@ defmodule Harness.Execution.ChildEnv do
       end
 
     override(entries, extra)
+  end
+
+  defp closed(parent, allowed, extra, opts) do
+    worktree = opts[:worktree] && Path.expand(opts[:worktree])
+
+    clean =
+      strict_vars(parent, allowed)
+      |> Enum.reject(fn {name, _} -> name in ["HOME", "TMPDIR", "GIT_OPTIONAL_LOCKS"] end)
+      |> Kernel.++([{"HOME", "/home/ash"}, {"TMPDIR", "/tmp"}, {"GIT_OPTIONAL_LOCKS", "0"}])
+      |> Kernel.++(
+        Enum.reject(ClosedChildView.standard_cache_env(), fn {name, _} ->
+          Enum.any?(extra, &(elem(&1, 0) == name))
+        end)
+      )
+
+    clean =
+      cond do
+        not ClosedChildView.available?() ->
+          reason = ClosedChildView.refusal_reason()
+
+          message =
+            "closed child view refused to run: the host cannot provide it (#{reason})"
+
+          dir = shim_dir(:refuse_closed, %{}, %{reason: message})
+          put_path(clean, dir)
+
+        is_nil(worktree) ->
+          message = "closed child view refused to run: no worktree was given to mount"
+
+          dir = shim_dir(:refuse_closed, %{}, %{reason: message})
+          put_path(clean, dir)
+
+        true ->
+          case Harness.Execution.WorkspaceGit.resolve(worktree) do
+            {:ok, git} ->
+              dir =
+                shim_dir(:closed, %{}, %{
+                  worktree: worktree,
+                  git: git,
+                  extra_writable: opts[:extra_writable] || [],
+                  package_caches: opts[:package_caches]
+                })
+
+              put_path(clean, dir)
+
+            {:error, reason} ->
+              message =
+                "closed child view refused to run: the worktree's git directory does not match the recorded workspace (#{reason})"
+
+              dir = shim_dir(:refuse_closed, %{}, %{reason: message})
+              put_path(clean, dir)
+          end
+      end
+
+    keep = MapSet.new(clean, &elem(&1, 0))
+    removals = for {name, _} <- parent, not MapSet.member?(keep, name), do: {name, nil}
+    override(removals ++ clean, extra)
+  end
+
+  defp put_path(clean, dir) do
+    path = path_through_shim(dir, clean_path(clean))
+
+    clean
+    |> Enum.reject(fn {name, _} -> name == "PATH" end)
+    |> Kernel.++([{"PATH", path}])
   end
 
   @doc "Whether `name` is one of the harness's own variables (never passed, never declarable)."
@@ -291,9 +376,9 @@ defmodule Harness.Execution.ChildEnv do
   defp path_through_shim(dir, path),
     do: dir <> ":" <> String.replace(path, dir <> ":", "")
 
-  defp shim_dir(mode, iso) do
+  defp shim_dir(mode, iso, opts \\ []) do
     base = shim_base()
-    {name, exec_line} = shim_spec(mode, iso)
+    {name, exec_line} = shim_spec(mode, iso, opts)
     dir = Path.join(base, name)
     ensure_dir(base)
     ensure_dir(dir)
@@ -320,7 +405,20 @@ defmodule Harness.Execution.ChildEnv do
     Path.join(System.tmp_dir!(), "ash-child-env-" <> uid)
   end
 
-  defp shim_spec(:isolated, %{mechanism: mechanism}) do
+  defp shim_spec(:closed, _iso, opts) do
+    opts = if is_map(opts), do: Map.to_list(opts), else: opts
+    args = ClosedChildView.mount_args(opts)
+    name = "closed-" <> Integer.to_string(:erlang.phash2(args))
+    exec_line = "bwrap " <> Enum.map_join(args, " ", &quote_arg/1) <> " --chdir \"$PWD\""
+    {name, exec_line}
+  end
+
+  defp shim_spec(:refuse_closed, _iso, %{reason: message}) do
+    name = "refuse-closed-" <> Integer.to_string(:erlang.phash2(message))
+    {name, {:refuse, message}}
+  end
+
+  defp shim_spec(:isolated, %{mechanism: mechanism}, _opts) do
     name = "isolated-" <> Integer.to_string(:erlang.phash2(mechanism))
 
     exec_line =
@@ -338,7 +436,7 @@ defmodule Harness.Execution.ChildEnv do
     {name, exec_line}
   end
 
-  defp shim_spec(:refuse, %{reason: reason}) do
+  defp shim_spec(:refuse, %{reason: reason}, _opts) do
     reason = reason || "not known"
     name = "refuse-" <> Integer.to_string(:erlang.phash2(reason))
 
@@ -372,10 +470,18 @@ defmodule Harness.Execution.ChildEnv do
         done
         IFS=$old_ifs
         export PATH
-        exec #{line} /bin/sh "$@"
+        exec /bin/sh -c 'for f in /proc/self/fd/*; do
+          case "${f##*/}" in
+            0|1|2) ;;
+            *) eval "exec ${f##*/}>&-" 2>/dev/null || true ;;
+          esac
+        done
+        exec "$@"' sh #{line} /bin/sh "$@"
         """
     end
   end
+
+  defp quote_arg(word), do: "'" <> String.replace(word, "'", "'\\''") <> "'"
 
   defp ensure_dir(dir) do
     File.mkdir_p!(dir)

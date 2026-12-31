@@ -77,11 +77,13 @@ defmodule Harness.Mission.Sandbox.Fake do
 
     {preflight, _} =
       System.cmd("/bin/sh", ["-c", preflight_cmd],
-        env: Harness.Execution.ChildEnv.for_child(),
+        env: Harness.Execution.ChildEnv.for_child(closed_view: false),
         stderr_to_stdout: true
       )
 
-    case System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child()) do
+    case System.cmd("/bin/sh", ["-c", full],
+           env: Harness.Execution.ChildEnv.for_child(closed_view: false)
+         ) do
       {_out, 124} ->
         {:ok,
          %{

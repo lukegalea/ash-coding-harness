@@ -27,7 +27,7 @@ defmodule Harness.Drive.Setup do
       "cd #{quote_shell(dir)} && timeout -k 10 #{timeout} sh -c #{quote_shell(command)} 2>&1"
 
     case System.cmd("/bin/sh", ["-c", full],
-           env: ChildEnv.for_child(allowed: allowed),
+           env: ChildEnv.for_child(allowed: allowed, closed_view: false),
            stderr_to_stdout: true
          ) do
       {_out, 0} ->

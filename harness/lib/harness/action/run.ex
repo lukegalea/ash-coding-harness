@@ -97,8 +97,10 @@ defmodule Harness.Action.Run do
     {given, args} = Map.pop(args, "__write_scope")
     scope = Keyword.get(opts, :scope, given)
 
+    closed? = args["__closed_view"] in [true, "closed", :closed]
+
     with {:ok, decl, command, aliased} <- decide(args, scope) do
-      execute(root, decl, command, args["timeout"])
+      execute(root, decl, command, args["timeout"], closed?)
       |> echo_aliases(aliased)
     end
   end
@@ -148,14 +150,14 @@ defmodule Harness.Action.Run do
   # string) and the execution discipline (the kit's cwd, capped output
   # with the full output as an `art:` handle, the timeout ceiling), so a
   # `run` result reads exactly like a `shell` result.
-  defp execute(root, decl, command, timeout) do
+  defp execute(root, decl, command, timeout, closed?) do
     # The composer's leading NAME=value words (mix.migrate's MIX_ENV) become the
     # process environment; the fence and the shell see the command without them.
     {env, bare} = Catalog.split_env(command)
 
     with :ok <- pin_cwd(root, decl.cwd),
          :ok <- ShellGuard.check(root, bare) do
-      shell_exec(root, command, bare, env, timeout)
+      shell_exec(root, command, bare, env, timeout, closed?)
       |> annotate(decl)
     end
   end
@@ -181,7 +183,7 @@ defmodule Harness.Action.Run do
   # argv is re-quoted word by word (Kit.shq) and run through the same
   # `Kit.sh` runner the kit's own shell uses; nothing here changes the
   # raw `shell` tool.
-  defp shell_exec(root, command, bare, env, timeout) do
+  defp shell_exec(root, command, bare, env, timeout, closed?) do
     timeout = (timeout || @default_timeout) |> min(@max_timeout) |> max(1)
     cwd_rel = current_cwd(root)
     cwd = Path.join(Path.expand(root), cwd_rel)
@@ -194,8 +196,15 @@ defmodule Harness.Action.Run do
 
     # One environment for the child (Harness.Execution.ChildEnv): no credentials in
     # any profile, and under the strict profile exactly the clean list. The verb's
-    # own environment words (MIX_ENV, ...) override on top.
-    child_env = Harness.Execution.ChildEnv.for_child(extra: env)
+    # own environment words (MIX_ENV, ...) override on top. The closed view is
+    # recorded on the run and mounts only the workspace and the allow-list.
+    child_env =
+      Harness.Execution.ChildEnv.for_child(
+        extra: env,
+        closed_view: closed?,
+        worktree: if(closed?, do: root)
+      )
+
     {code, out} = Kit.sh(cwd, words, timeout, child_env)
 
     lines = String.split(out, "\n")

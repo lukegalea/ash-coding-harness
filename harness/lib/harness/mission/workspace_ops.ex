@@ -327,10 +327,10 @@ defmodule Harness.Mission.WorkspaceOps do
   (capped at the last 4000 lines); the 15-minute cap ends the run (124).
   `argv` must already be validated (`Harness.Tools.Local.test_argv/1`).
   """
-  def run_tests(worktree_path, argv \\ []) when is_list(argv) do
+  def run_tests(worktree_path, argv \\ [], opts \\ []) when is_list(argv) do
     worktree_path
     |> Path.join("harness")
-    |> shell_test(argv)
+    |> shell_test(argv, Keyword.put(opts, :worktree, worktree_path))
   end
 
   @test_timeout_s 900
@@ -340,12 +340,12 @@ defmodule Harness.Mission.WorkspaceOps do
   Run a driven task's own test command (`sh -c`) at the root of `worktree_path`, under the same
   bound as `run_tests/2`. `{:ok, exit_status, output_tail}`.
   """
-  def run_command(worktree_path, command) when is_binary(command) do
+  def run_command(worktree_path, command, opts \\ []) when is_binary(command) do
     # No bytecode caches: a Python test run would otherwise write `__pycache__` into the worktree.
     bounded =
       "PYTHONDONTWRITEBYTECODE=1 timeout -k #{@test_grace_s} #{@test_timeout_s} sh -c #{quote_shell(command)}"
 
-    case run(worktree_path, bounded, 4000) do
+    case run(worktree_path, bounded, 4000, Keyword.put(opts, :worktree, worktree_path)) do
       {:ok, out} -> {:ok, 0, out}
       {:error, {:timeout, out}} -> {:ok, 124, out}
       {:error, {:spawn_failed, msg}} -> {:error, {:spawn_failed, msg}}
@@ -361,11 +361,11 @@ defmodule Harness.Mission.WorkspaceOps do
   @spec test_budget() :: {pos_integer(), pos_integer()}
   def test_budget, do: {@test_timeout_s, @test_grace_s}
 
-  defp shell_test(dir, argv) do
+  defp shell_test(dir, argv, opts) do
     words = Enum.map_join(["mix", "test" | argv], " ", &quote_shell/1)
     command = "timeout -k #{@test_grace_s} #{@test_timeout_s} sh -c #{quote_shell(words)}"
 
-    case run(dir, command, 4000) do
+    case run(dir, command, 4000, Keyword.put_new(opts, :worktree, dir)) do
       {:ok, out} -> {:ok, 0, out}
       {:error, {:timeout, out}} -> {:ok, 124, out}
       {:error, {:spawn_failed, msg}} -> {:error, {:spawn_failed, msg}}
@@ -411,15 +411,23 @@ defmodule Harness.Mission.WorkspaceOps do
   # all, which is folded into `:spawn_failed`.
   @spec run(String.t(), String.t(), pos_integer()) :: {:ok, String.t()} | {:error, term()}
 
-  defp run(cwd, command, tail_lines) do
+  defp run(cwd, command, tail_lines, opts \\ []) do
     if File.dir?(cwd) do
       # The group redirect covers `cd` as well as the command: when `cd`
       # fails the model still gets the shell's message instead of empty output.
       full = "(cd #{quote_shell(cwd)} && sh -c #{quote_shell(command)}) 2>&1"
 
+      closed? = Keyword.get(opts, :closed_view) in [true, "closed", :closed]
+
       result =
         try do
-          System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child())
+          System.cmd("/bin/sh", ["-c", full],
+            env:
+              Harness.Execution.ChildEnv.for_child(
+                closed_view: closed?,
+                worktree: if(closed?, do: Keyword.get(opts, :worktree, cwd))
+              )
+          )
         rescue
           e -> {:spawn_failed, Exception.message(e)}
         catch

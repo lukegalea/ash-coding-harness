@@ -83,7 +83,7 @@ defmodule Harness.Drive.Data do
     if File.exists?(dir),
       do:
         System.cmd("chmod", ["-R", "u+w", "--", dir],
-          env: Harness.Execution.ChildEnv.for_child(),
+          env: Harness.Execution.ChildEnv.for_child(closed_view: false),
           stderr_to_stdout: true
         )
 
@@ -169,7 +169,7 @@ defmodule Harness.Drive.Data do
     File.mkdir_p!(Path.dirname(dest))
 
     case System.cmd("cp", ["-R", "--", source, dest],
-           env: Harness.Execution.ChildEnv.for_child(),
+           env: Harness.Execution.ChildEnv.for_child(closed_view: false),
            stderr_to_stdout: true
          ) do
       {_, 0} -> :ok
@@ -181,7 +181,7 @@ defmodule Harness.Drive.Data do
 
   defp read_only(dest) do
     case System.cmd("chmod", ["-R", "a-w", "--", dest],
-           env: Harness.Execution.ChildEnv.for_child(),
+           env: Harness.Execution.ChildEnv.for_child(closed_view: false),
            stderr_to_stdout: true
          ) do
       {_, 0} ->

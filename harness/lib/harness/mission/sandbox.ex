@@ -59,7 +59,8 @@ defmodule Harness.Mission.Sandbox do
   def run_check(_worktree, _spec), do: nil
 
   defp do_run_check(transport, worktree, %{"check" => name} = spec) do
-    with {:ok, _commit} <- head_commit(worktree),
+    with :ok <- allow_transport(transport, spec),
+         {:ok, _commit} <- head_commit(worktree),
          {:ok, candidate} <- candidate_commit(worktree, candidate_base(spec)),
          # Before anything is uploaded: when the transport knows the runner's
          # check catalogue (`checks`), refuse a deadline over the check's
@@ -83,6 +84,14 @@ defmodule Harness.Mission.Sandbox do
         nil
     end
   end
+
+  defp allow_transport(Harness.Mission.Sandbox.Fake, %{"__closed_view" => view})
+       when view in [true, "closed", :closed] do
+    {:error,
+     "the local fake sandbox transport cannot run candidate code under the closed child view"}
+  end
+
+  defp allow_transport(_transport, _spec), do: :ok
 
   # The result must answer THIS request: its id, its commit, its check.
   defp submit_and_cleanup(transport, request, candidate, worktree) do

@@ -90,6 +90,7 @@ defmodule Harness.Drive do
     with {:ok, task} <- parse(task),
          :ok <- check_model(task),
          :ok <- check_env(task),
+         :ok <- check_closed_view(task, opts),
          {:ok, opts} <- check_base(task, opts),
          :ok <- check_data_given(task, opts),
          {:ok, opts} <- check_variables(task, opts),
@@ -271,6 +272,36 @@ defmodule Harness.Drive do
   # The task's declared env names (`env:`) are its own checks' variables. The
   # harness's own variables are never passed to a child and cannot be declared; a
   # refused name is named, never its value.
+  defp check_closed_view(task, opts) do
+    variables = Harness.Execution.ClosedChildView.record(opts[:variables] || %{})
+
+    if Harness.Execution.ClosedChildView.view_for_variables(variables) == "closed" do
+      cond do
+        not Harness.Execution.ClosedChildView.available?() ->
+          {:error,
+           [
+             "closed child view is not available on this host: " <>
+               Harness.Execution.ClosedChildView.refusal_reason()
+           ]}
+
+        true ->
+          case Harness.Execution.ClosedChildView.db_env_names(task.env) do
+            [] ->
+              :ok
+
+            names ->
+              {:error,
+               [
+                 "closed child view provides no database; this task declares database settings " <>
+                   "(#{Enum.join(names, ", ")}) and is refused under the closed view"
+               ]}
+          end
+      end
+    else
+      :ok
+    end
+  end
+
   defp check_env(task) do
     refused = task |> env_names() |> Enum.filter(&Harness.Execution.ChildEnv.harness_name?/1)
 
@@ -537,7 +568,10 @@ defmodule Harness.Drive do
         agent: mission.agent_key,
         run_key: "drive-" <> key,
         input: task.goal,
-        variables: Harness.Loop.CallsLeft.record(variables),
+        variables:
+          variables
+          |> Harness.Loop.CallsLeft.record()
+          |> Harness.Execution.ClosedChildView.record(),
         subject_type: "Harness.Mission.Workspace",
         subject_id: workspace.id,
         mission_id: mission.id
@@ -574,7 +608,13 @@ defmodule Harness.Drive do
          park_kind: run.park_kind,
          park_evidence: run.park_evidence,
          parks: run.park_count,
-         child_isolation: Harness.Execution.ChildEnv.isolation(),
+         child_isolation:
+           Map.put(
+             Harness.Execution.ChildEnv.isolation(),
+             :view,
+             Harness.Execution.ClosedChildView.view(run)
+           ),
+         child_view: Harness.Execution.ClosedChildView.view(run),
          model: Registry.active()
        }
        |> put_closure(run)}
@@ -640,7 +680,12 @@ defmodule Harness.Drive do
           error_code: r.error_code,
           park_kind: r.park_kind,
           park_evidence: r.park_evidence,
-          child_isolation: Harness.Execution.ChildEnv.isolation(),
+          child_isolation:
+            Map.put(
+              Harness.Execution.ChildEnv.isolation(),
+              :view,
+              Harness.Execution.ClosedChildView.view(r)
+            ),
           created_at: r.created_on
         }
       end

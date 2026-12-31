@@ -20,7 +20,7 @@ defmodule Harness.Mission.ChecksEnvTest do
       "PATH" => "/bin"
     }
 
-    entries = Harness.Execution.ChildEnv.for_child(env: env) |> Map.new()
+    entries = Harness.Execution.ChildEnv.for_child(env: env, closed_view: false) |> Map.new()
 
     for name <- [
           "HARNESS_BENCH_ONLY",

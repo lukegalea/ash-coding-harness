@@ -117,6 +117,12 @@ defmodule Harness.Execution.ChildEnvTest do
   end
 
   describe "ChildEnv.for_child/1" do
+    test "requires the caller to state the view" do
+      assert_raise ArgumentError, ~r/requires closed_view/, fn ->
+        ChildEnv.for_child(env: %{"PATH" => "/bin"})
+      end
+    end
+
     test "default profile removes every harness variable and credential, and keeps a plain variable" do
       env = %{
         "HARNESS_MODEL_KEY" => "k",
@@ -129,7 +135,7 @@ defmodule Harness.Execution.ChildEnvTest do
         "PATH" => "/bin"
       }
 
-      entries = ChildEnv.for_child(env: env) |> Map.new()
+      entries = ChildEnv.for_child(env: env, closed_view: false) |> Map.new()
       assert entries["HARNESS_MODEL_KEY"] == nil
       assert entries["HARNESS_BENCH_ONLY"] == nil
       assert entries["OPENROUTER_API_KEY"] == nil
@@ -146,7 +152,9 @@ defmodule Harness.Execution.ChildEnvTest do
     test "a declared name arrives even when it is credential-shaped" do
       env = %{"PGPASSWORD" => "p", "OTHER_PASSWORD" => "q", "PATH" => "/bin"}
 
-      entries = ChildEnv.for_child(env: env, allowed: ["PGPASSWORD"]) |> Map.new()
+      entries =
+        ChildEnv.for_child(env: env, allowed: ["PGPASSWORD"], closed_view: false) |> Map.new()
+
       assert entries["PGPASSWORD"] == "p"
       assert entries["OTHER_PASSWORD"] == nil
 
@@ -170,7 +178,8 @@ defmodule Harness.Execution.ChildEnvTest do
           ChildEnv.for_child(
             env: env,
             allowed: ["DECLARED_TOKEN"],
-            extra: [{"MIX_ENV", "test"}]
+            extra: [{"MIX_ENV", "test"}],
+            closed_view: false
           )
           |> Map.new()
         end)
@@ -226,7 +235,7 @@ defmodule Harness.Execution.ChildEnvTest do
         "PATH" => "/bin"
       }
 
-      entries = ChildEnv.for_child(env: env) |> Map.new()
+      entries = ChildEnv.for_child(env: env, closed_view: false) |> Map.new()
 
       for name <-
             ~w(SSH_AUTH_SOCK DATABASE_URL DB_PASS DB_PASSWD DB_PWD GOOGLE_APPLICATION_CREDENTIALS) ++
@@ -239,7 +248,11 @@ defmodule Harness.Execution.ChildEnvTest do
       refute Map.has_key?(entries, "PLAIN_URL")
 
       declared =
-        ChildEnv.for_child(env: env, allowed: ["DATABASE_URL", "SSH_AUTH_SOCK"])
+        ChildEnv.for_child(
+          env: env,
+          allowed: ["DATABASE_URL", "SSH_AUTH_SOCK"],
+          closed_view: false
+        )
         |> Map.new()
 
       assert declared["DATABASE_URL"] == url

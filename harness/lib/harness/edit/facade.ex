@@ -51,21 +51,40 @@ defmodule Harness.Edit.Facade do
   def edit(workspace_path, args) do
     name_path = fetch(args, "name_path")
 
-    cond do
-      is_nil(name_path) or name_path == "" ->
-        {:error, {:missing_arguments, ["name_path"]}}
+    with {:ok, app_dir} <- app_dir(workspace_path) do
+      cond do
+        is_nil(name_path) or name_path == "" ->
+          {:error, {:missing_arguments, ["name_path"]}}
 
-      op = fetch(args, "op") || "replace" ->
-        if op in @ops do
-          run(workspace_path, name_path, op, args)
-        else
-          {:error, {:invalid_op, op, "valid ops: #{Enum.join(@ops, ", ")}"}}
-        end
+        op = fetch(args, "op") || "replace" ->
+          if op in @ops do
+            closed? = is_map(args) and args["__closed_view"] in [true, "closed", :closed]
+            run(workspace_path, app_dir, name_path, op, args, closed?)
+          else
+            {:error, {:invalid_op, op, "valid ops: #{Enum.join(@ops, ", ")}"}}
+          end
+      end
     end
   end
 
-  defp run(workspace_path, name_path, op, args) do
-    harness_dir = Path.join(workspace_path, "harness")
+  # The Mix project the edit task runs in: `harness/` in the harness
+  # checkout, or the repository root in a candidate. No Mix project is a
+  # sentence, not a failed spawn (which in a closed view is a chdir error).
+  defp app_dir(workspace_path) do
+    candidates = [Path.join(workspace_path, "harness"), workspace_path]
+
+    case Enum.find(candidates, &File.regular?(Path.join(&1, "mix.exs"))) do
+      nil ->
+        {:error,
+         {:edit_unavailable,
+          "the edit tool needs a Mix project (mix.exs) in the workspace root or harness/; none was found"}}
+
+      dir ->
+        {:ok, dir}
+    end
+  end
+
+  defp run(workspace_path, app_dir, name_path, op, args, closed?) do
     body = if op == "delete", do: nil, else: fetch(args, "body")
 
     cond do
@@ -73,17 +92,23 @@ defmodule Harness.Edit.Facade do
         {:error, {:missing_arguments, ["body"]}}
 
       true ->
-        with {:ok, 0, dry} <- task(harness_dir, [op, name_path], body, anchor: args),
+        with {:ok, 0, dry} <-
+               task(workspace_path, app_dir, [op, name_path], body, closed?, anchor: args),
              :ok <- dry_clean?(dry),
              :ok <-
-               in_scope(workspace_path, harness_dir, dry["file"], fetch(args, "__write_scope")),
+               in_scope(workspace_path, app_dir, dry["file"], fetch(args, "__write_scope")),
              {:ok, 0, applied} <-
-               task(harness_dir, [op, name_path], body,
+               task(
+                 workspace_path,
+                 app_dir,
+                 [op, name_path],
+                 body,
+                 closed?,
                  write: true,
                  expected_digest: dry["current_digest"],
                  anchor: args
                ),
-             reload = reload(workspace_path) do
+             reload = reload(workspace_path, closed?) do
           {:ok, Map.merge(applied, %{reload: reload})}
         else
           # Every failure branch is a structured tool error; nothing else
@@ -117,7 +142,11 @@ defmodule Harness.Edit.Facade do
   # A successful apply leaves the worktree compiled; the daemon's
   # --no-watch boot cannot see it, so reload through the daemon. If the
   # daemon is not (yet) running, note it — the next tool call boots it.
-  defp reload(workspace_path) do
+  defp reload(_workspace_path, true) do
+    {:daemon_refused, "the workspace daemon cannot run in a closed child view"}
+  end
+
+  defp reload(workspace_path, false) do
     case Pool.ensure_running(workspace_path) do
       {:ok, port} ->
         case Harness.Mcp.Client.call(port, "ash_reload", %{}) do
@@ -141,7 +170,7 @@ defmodule Harness.Edit.Facade do
   # a tail of vendor warnings and the task's JSON error was cut off.
   # The body goes to the task on stdin (`--body-file -`): a DSL body is
   # arbitrary text and a file spares the argv of quoting traps.
-  defp task(harness_dir, positional, body, opts) do
+  defp task(workspace_path, app_dir, positional, body, closed?, opts) do
     mix = System.find_executable("mix")
 
     case mix do
@@ -151,7 +180,7 @@ defmodule Harness.Edit.Facade do
       mix ->
         argv = ["ash_agent.edit" | Enum.map(positional, &to_string/1)] ++ flags(body, opts)
 
-        case spawn_with_body(mix, argv, body, harness_dir) do
+        case spawn_with_body(mix, argv, body, workspace_path, app_dir, closed?) do
           {:ok, code, stdout, stderr} ->
             interpret(code, stdout, Harness.Edit.Diagnostics.new_only(stderr))
 
@@ -226,13 +255,16 @@ defmodule Harness.Edit.Facade do
   # `System.cmd` is the only shell primitive that works in this Erlang
   # build (the classic `:spawn` port spec raises a badarg), and it is
   # blocking, so the 15-minute cap is a shell `timeout`.
-  defp spawn_with_body(mix, argv, body, cwd) do
+  defp spawn_with_body(mix, argv, body, workspace_path, cwd, closed?) do
     argv_str = Enum.join(Enum.map(argv, &quote_shell/1), " ")
 
     inner =
       case body do
         nil ->
           quote_shell(mix) <> " " <> argv_str
+
+        _text when closed? ->
+          "printf '%s' #{quote_shell(body)} | " <> quote_shell(mix) <> " " <> argv_str
 
         _text ->
           file = body_file(body)
@@ -254,7 +286,13 @@ defmodule Harness.Edit.Facade do
     result =
       try do
         {out, code} =
-          System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child())
+          System.cmd("/bin/sh", ["-c", full],
+            env:
+              Harness.Execution.ChildEnv.for_child(
+                closed_view: closed?,
+                worktree: if(closed?, do: workspace_path)
+              )
+          )
 
         {code, out}
       rescue

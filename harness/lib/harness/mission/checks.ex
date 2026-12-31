@@ -52,7 +52,12 @@ defmodule Harness.Mission.Checks do
     argv = spec["argv"] || []
     command = Enum.map_join(["mix", "test" | argv], " ", &quote_shell/1)
 
-    case sh(Path.join(worktree, "harness"), command, allowed_env(spec)) do
+    case sh(
+           Path.join(worktree, "harness"),
+           command,
+           allowed_env(spec),
+           closed_opts(worktree, spec)
+         ) do
       {:ok, exit, out} ->
         report = TestReport.parse(out)
 
@@ -69,7 +74,12 @@ defmodule Harness.Mission.Checks do
   end
 
   defp run_one(worktree, %{"kind" => "compile", "id" => id} = spec) do
-    case sh(Path.join(worktree, "harness"), "mix compile", allowed_env(spec)) do
+    case sh(
+           Path.join(worktree, "harness"),
+           "mix compile",
+           allowed_env(spec),
+           closed_opts(worktree, spec)
+         ) do
       {:ok, exit, out} ->
         warnings =
           out
@@ -99,7 +109,7 @@ defmodule Harness.Mission.Checks do
         run
       end
 
-    case sh(dir, command, allowed_env(spec)) do
+    case sh(dir, command, allowed_env(spec), closed_opts(worktree, spec)) do
       {:ok, exit, out} -> record(id, "probe", run, exit, out, nil)
       :error -> nil
     end
@@ -112,7 +122,7 @@ defmodule Harness.Mission.Checks do
     dir = Path.expand(spec["cwd"] || ".", worktree)
 
     if dir == worktree or String.starts_with?(dir, worktree <> "/") do
-      case sh(dir, command, allowed_env(spec)) do
+      case sh(dir, command, allowed_env(spec), closed_opts(worktree, spec)) do
         {:ok, exit, out} -> record(id, "probe", command, exit, out, nil)
         :error -> nil
       end
@@ -194,9 +204,10 @@ defmodule Harness.Mission.Checks do
     with {:ok, 0, status} <-
            sh_raw(
              worktree,
-             "#{git_cmd(worktree)} status --ignore-submodules=dirty --porcelain=v1 -z -uall"
+             "#{git_cmd(worktree)} status --ignore-submodules=dirty --porcelain=v1 -z -uall",
+             closed_opts_from(worktree, opts)
            ),
-         {:ok, committed} <- committed(worktree, base) do
+         {:ok, committed} <- committed(worktree, base, opts) do
       uncommitted =
         status
         |> status_entries()
@@ -353,7 +364,7 @@ defmodule Harness.Mission.Checks do
     """
 
     found =
-      case sh(worktree, script) do
+      case sh(worktree, script, [], closed_opts_from(worktree, opts)) do
         {:ok, _exit, out} ->
           out
           |> String.split("\n", trim: true)
@@ -363,7 +374,7 @@ defmodule Harness.Mission.Checks do
           []
       end
 
-    found ++ exclude_findings(worktree, warm_exclude_lines(opts))
+    found ++ exclude_findings(worktree, warm_exclude_lines(opts), opts)
   end
 
   defp warm_exclude_lines(opts) when is_list(opts) do
@@ -407,8 +418,14 @@ defmodule Harness.Mission.Checks do
   # run. The file is rewritten to what it should hold, comments kept, so the `git status` that
   # follows tells the truth and the next read finds it clean. Git's own rule for lines: a
   # comment only when `#` is the first character; trailing whitespace is not part of a pattern.
-  defp exclude_findings(worktree, warm_lines \\ []) do
-    with {:ok, 0, out} <- sh(worktree, "#{git_cmd(worktree)} rev-parse --git-path info/exclude"),
+  defp exclude_findings(worktree, warm_lines, opts) do
+    with {:ok, 0, out} <-
+           sh(
+             worktree,
+             "#{git_cmd(worktree)} rev-parse --git-path info/exclude",
+             [],
+             closed_opts_from(worktree, opts)
+           ),
          file = Path.expand(String.trim(out), worktree),
          true <- file != "" do
       current =
@@ -467,9 +484,9 @@ defmodule Harness.Mission.Checks do
     end
   end
 
-  defp committed(_worktree, nil), do: {:ok, []}
+  defp committed(_worktree, nil, _opts), do: {:ok, []}
 
-  defp committed(worktree, base) do
+  defp committed(worktree, base, opts) do
     # `--no-renames -z`: a rename reads as delete plus add, the same shape the
     # uncommitted read and the tree patch give it, so the digest is identical
     # before and after the change is committed (landing re-test finding 3: a
@@ -477,7 +494,8 @@ defmodule Harness.Mission.Checks do
     # `-z` keeps non-ASCII paths raw instead of quoted.
     case sh_raw(
            worktree,
-           "#{git_cmd(worktree)} diff --ignore-submodules=dirty --no-ext-diff --no-textconv --name-status --no-renames -z #{quote_shell(base)}...HEAD"
+           "#{git_cmd(worktree)} diff --ignore-submodules=dirty --no-ext-diff --no-textconv --name-status --no-renames -z #{quote_shell(base)}...HEAD",
+           closed_opts_from(worktree, opts)
          ) do
       {:ok, 0, out} ->
         entries =
@@ -521,18 +539,23 @@ defmodule Harness.Mission.Checks do
   Whether `worktree` has no uncommitted change (untracked files included), so
   its HEAD names exactly the code in it. `false` when git cannot say.
   """
-  @spec clean?(String.t()) :: boolean()
-  def clean?(worktree) do
+  @spec clean?(String.t(), keyword()) :: boolean()
+  def clean?(worktree, opts \\ []) do
     match?(
       {:ok, 0, ""},
-      sh(worktree, "#{git_cmd(worktree)} status --ignore-submodules=dirty --porcelain=v1 -uall")
+      sh(
+        worktree,
+        "#{git_cmd(worktree)} status --ignore-submodules=dirty --porcelain=v1 -uall",
+        [],
+        closed_opts_from(worktree, opts)
+      )
     )
   end
 
   @doc "The worktree's HEAD as `%{\"commit\", \"id\"}` (full SHAs), or `nil`."
-  @spec tree(String.t()) :: map() | nil
-  def tree(worktree) do
-    case sh(worktree, "git rev-parse HEAD 'HEAD^{tree}'") do
+  @spec tree(String.t(), keyword()) :: map() | nil
+  def tree(worktree, opts \\ []) do
+    case sh(worktree, "git rev-parse HEAD 'HEAD^{tree}'", [], closed_opts_from(worktree, opts)) do
       {:ok, 0, out} ->
         case String.split(out, "\n", trim: true) do
           [commit, tree] -> %{"commit" => commit, "id" => tree}
@@ -551,12 +574,31 @@ defmodule Harness.Mission.Checks do
   # approved criterion), which arrive in both profiles.
   #
   # `System.cmd` only (AGENTS.md): the cwd rides on `sh -c`, the cap on `timeout`.
-  defp sh(cwd, command, allowed \\ []) do
+  defp closed_opts(worktree, spec) do
+    if spec["__closed_view"] in [true, "closed", :closed],
+      do: [closed_view: true, worktree: worktree],
+      else: [closed_view: false]
+  end
+
+  defp closed_opts_from(worktree, opts) do
+    if Keyword.get(opts, :closed_view) in [true, "closed", :closed],
+      do: [closed_view: true, worktree: Keyword.get(opts, :worktree, worktree)],
+      else: [closed_view: false]
+  end
+
+  defp sh(cwd, command, allowed, opts) do
     full =
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
     case System.cmd("/bin/sh", ["-c", full],
-           env: Harness.Execution.ChildEnv.for_child(allowed: allowed)
+           env:
+             Harness.Execution.ChildEnv.for_child(
+               [
+                 closed_view: Keyword.get(opts, :closed_view) == true,
+                 worktree: Keyword.get(opts, :worktree)
+               ] ++
+                 Keyword.drop(opts, [:closed_view, :worktree]) ++ [allowed: allowed]
+             )
          ) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, scrub(out)}
@@ -568,11 +610,20 @@ defmodule Harness.Mission.Checks do
   # Like `sh/3` but the output is not scrubbed: `-z` reads are NUL-separated,
   # and scrub/1 replaces the NUL byte with text. The output still goes through
   # the same timeout and shell as every other check read.
-  defp sh_raw(cwd, command) do
+  defp sh_raw(cwd, command, opts) do
     full =
       "cd #{quote_shell(cwd)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
 
-    case System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child()) do
+    case System.cmd("/bin/sh", ["-c", full],
+           env:
+             Harness.Execution.ChildEnv.for_child(
+               [
+                 closed_view: Keyword.get(opts, :closed_view) == true,
+                 worktree: Keyword.get(opts, :worktree)
+               ] ++
+                 Keyword.drop(opts, [:closed_view, :worktree])
+             )
+         ) do
       {_out, 124} -> :error
       {out, code} -> {:ok, code, out}
     end
