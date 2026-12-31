@@ -352,10 +352,10 @@ defmodule Harness.Execution.ChildEnvTest do
     end
   end
 
-  # These run real children under the strict profile, so the host must be
-  # able to provide the closed view; test_helper excludes them elsewhere.
-  @describetag :closed_view
   describe "call sites: every child that runs repository or agent code" do
+    # These run real children under the strict profile, so the host must be
+    # able to provide the closed view; test_helper excludes them elsewhere.
+    @describetag :closed_view
     test "checks (command): no credential in either profile; a declared name arrives", %{dir: dir} do
       cmd =
         env_print([
