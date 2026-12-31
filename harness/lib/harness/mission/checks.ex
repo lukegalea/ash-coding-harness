@@ -214,9 +214,23 @@ defmodule Harness.Mission.Checks do
         |> Enum.reject(fn {path, code, _renamed} -> byproduct?(code, path) end)
         |> Enum.map(fn {path, code, renamed} -> {renamed || path, op(code)} end)
 
+      submodule =
+        case Harness.Mission.SubmoduleChanges.changed(worktree, base) do
+          {:ok, changes} -> changes
+          _ -> []
+        end
+
+      submodule_paths = MapSet.new(submodule, & &1["path"])
+
       real =
         (committed ++ uncommitted)
         |> Map.new()
+        |> Enum.reject(fn {path, _op} ->
+          MapSet.member?(submodule_paths, path) or
+            MapSet.member?(submodule_paths, String.trim_trailing(path, "/"))
+        end)
+        |> Map.new()
+        |> Map.merge(Map.new(submodule, fn row -> {row["path"], row["op"]} end))
         |> Enum.sort()
         |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
 

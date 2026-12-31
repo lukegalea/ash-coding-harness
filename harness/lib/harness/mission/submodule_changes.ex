@@ -3,20 +3,29 @@
 # SPDX-License-Identifier: MIT
 defmodule Harness.Mission.SubmoduleChanges do
   @moduledoc """
-  Detect changes to gitlinks that were recorded in a workspace's base commit.
+  Detect changes to gitlinks (submodules) that are not supported by the
+  superproject's review and landing.
 
   A gitlink (mode 160000) records a submodule commit in the superproject. The
-  harness does not support landing changes to a submodule: the reviewed tree,
-  the committed tree and the checks must name the same tree, and a submodule
-  change is not represented by files in the superproject. Running git inside a
-  submodule is also untrusted code (its config can name filters), so the state
-  is read from the superproject only: the base tree's gitlinks, the index and
-  `git status --ignore-submodules=dirty` (which reports a changed submodule
-  commit, a deletion or a replacement without entering it).
+  harness does not support landing submodule changes: the reviewed tree, the
+  committed tree and the checks must name the same tree. Running git inside a
+  submodule is also untrusted code (its config can name filters), so state is
+  read from the superproject only: the base tree's gitlinks, the index, the
+  candidate tree and `git status --ignore-submodules=dirty` (which reports a
+  changed submodule commit, a deletion or a replacement without entering it).
+
+  A gitlink that is in the base and whose index entry still equals the base
+  is untouched when the worktree path is:
+    * a populated submodule directory (a `.git` entry) with no status change;
+    * an empty directory (a linked worktree's uninitialised submodule).
+  A symlink, a file, a missing directory, a non-empty directory without `.git`
+  (an uninitialised directory that now holds files), a changed submodule commit,
+  or any gitlink in the candidate tree/index that is not in the base is a
+  change, named by its path.
 
   `changed/2` returns `{:ok, [%{"path" => path, "op" => op}]}` sorted by path,
-  `[]` when every recorded gitlink is untouched, or `{:error, reason}` when
-  the state cannot be read.
+  `[]` when everything is untouched, or `{:error, reason}` when state cannot
+  be read.
   """
 
   alias Harness.Execution.WorkspaceGit
@@ -41,60 +50,125 @@ defmodule Harness.Mission.SubmoduleChanges do
   def any?(changes), do: is_list(changes) and changes != []
 
   @doc """
-  The recorded gitlinks that differ from `base` (default `HEAD`), as
-  `%{"path", "op"}` rows. An untouched submodule, including one with dirty
-  working files but the recorded commit, is not a change.
+  The gitlinks that differ from `base` (default `HEAD`), as `%{"path", "op"}`
+  rows. `candidate` is `:compute` (build the candidate tree), `nil` (the
+  candidate tree could not be built) or an existing candidate tree id.
   """
-  @spec changed(String.t(), String.t() | nil) :: {:ok, [map()]} | {:error, term()}
-  def changed(worktree, base \\ nil) do
+  @spec changed(String.t(), String.t() | nil, :compute | nil | String.t()) ::
+          {:ok, [map()]} | {:error, term()}
+  def changed(worktree, base \\ nil, candidate \\ :compute) do
     base_ref = base || "HEAD"
 
-    with {:ok, recorded} <- base_gitlinks(worktree, base_ref) do
-      if map_size(recorded) == 0 do
-        {:ok, []}
-      else
-        with {:ok, index} <- index_entries(worktree),
-             {:ok, status} <- status_entries(worktree) do
-          changed =
-            recorded
-            |> Enum.flat_map(fn {path, oid} ->
-              case difference(worktree, path, oid, index, status) do
-                nil -> []
-                op -> [%{"path" => path, "op" => op}]
-              end
-            end)
-            |> Enum.sort_by(& &1["path"])
+    with {:ok, recorded} <- base_gitlinks(worktree, base_ref),
+         {:ok, index} <- index_entries(worktree),
+         {:ok, status} <- status_entries(worktree) do
+      {candidate_links, failed_add} = candidate_state(worktree, base_ref, candidate)
 
-          {:ok, changed}
-        end
-      end
+      from_base =
+        Enum.flat_map(recorded, fn {path, oid} ->
+          case difference(worktree, path, oid, index, status) do
+            nil -> []
+            op -> [%{"path" => path, "op" => op}]
+          end
+        end)
+
+      new_gitlinks =
+        (Map.keys(candidate_links) ++ index_gitlinks(index) ++ failed_add)
+        |> Enum.uniq()
+        |> Enum.reject(&Map.has_key?(recorded, &1))
+        |> Enum.map(&%{"path" => &1, "op" => "modify"})
+
+      nested =
+        Enum.flat_map(status, fn raw ->
+          path = String.trim_trailing(raw, "/")
+
+          case nested_repo_path(worktree, path, recorded) do
+            nil -> []
+            rel -> [%{"path" => rel, "op" => "modify"}]
+          end
+        end)
+
+      changes =
+        (from_base ++ new_gitlinks ++ nested)
+        |> Enum.reduce(%{}, fn row, acc ->
+          Map.put_new(acc, row["path"], row)
+        end)
+        |> Map.values()
+        |> Enum.sort_by(& &1["path"])
+
+      {:ok, changes}
     end
   end
 
   defp base_gitlinks(worktree, base_ref) do
     case WorkspaceGit.run(worktree, ["ls-tree", "-r", "-z", base_ref]) do
       {:ok, out} ->
-        links =
-          out
-          |> String.split(<<0>>, trim: true)
-          |> Enum.flat_map(fn entry ->
-            case String.split(entry, "\t", parts: 2) do
-              [meta, path] ->
-                case String.split(meta, " ", trim: true) do
-                  ["160000", _type, oid] -> [{path, oid}]
-                  _ -> []
-                end
-
-              _ ->
-                []
-            end
-          end)
-          |> Map.new()
-
-        {:ok, links}
+        {:ok, gitlinks_in_output(out)}
 
       {:error, reason} ->
         {:error, "cannot read the base tree's gitlinks: #{reason}"}
+    end
+  end
+
+  defp candidate_state(worktree, base_ref, candidate) do
+    case candidate do
+      tree when is_binary(tree) ->
+        {gitlinks_in_tree(worktree, tree), []}
+
+      :compute ->
+        case Harness.Drive.Diff.candidate_tree(worktree, base_ref) do
+          {:ok, tree} -> {gitlinks_in_tree(worktree, tree), []}
+          {:error, _} -> {Map.new(), failed_add_paths(worktree)}
+        end
+
+      nil ->
+        {Map.new(), failed_add_paths(worktree)}
+    end
+  end
+
+  defp gitlinks_in_tree(worktree, tree) do
+    case WorkspaceGit.run(worktree, ["ls-tree", "-r", "-z", tree]) do
+      {:ok, out} -> gitlinks_in_output(out)
+      {:error, _} -> Map.new()
+    end
+  end
+
+  defp gitlinks_in_output(out) do
+    out
+    |> String.split(<<0>>, trim: true)
+    |> Enum.flat_map(fn entry ->
+      case String.split(entry, "\t", parts: 2) do
+        [meta, path] ->
+          case String.split(meta, " ", trim: true) do
+            ["160000", _type, oid] -> [{path, oid}]
+            _ -> []
+          end
+
+        _ ->
+          []
+      end
+    end)
+    |> Map.new()
+  end
+
+  # `git add -A` fails on a nested repository with no commit yet ("does not
+  # have a commit checked out"), naming the path. The candidate tree cannot be
+  # built then, but the refusal must still name that path.
+  defp failed_add_paths(worktree) do
+    index = Path.join(System.tmp_dir!(), "submodule-add-index-" <> random_hex(8))
+    env = %{"GIT_INDEX_FILE" => index}
+
+    try do
+      case WorkspaceGit.run_env(worktree, ["add", "-A"], env) do
+        {:error, reason} ->
+          Regex.scan(~r/'([^']+)' does not have a commit checked out/, reason)
+          |> Enum.map(fn [_, path] -> String.trim_trailing(path, "/") end)
+
+        _ ->
+          []
+      end
+    after
+      File.rm(index)
     end
   end
 
@@ -122,6 +196,10 @@ defmodule Harness.Mission.SubmoduleChanges do
       {:error, reason} ->
         {:error, "cannot read the index: #{reason}"}
     end
+  end
+
+  defp index_gitlinks(index) do
+    for {path, {mode, _oid}} <- index, mode == "160000", do: path
   end
 
   defp status_entries(worktree) do
@@ -172,20 +250,44 @@ defmodule Harness.Mission.SubmoduleChanges do
       index_entry != nil and index_entry != {"160000", oid} ->
         "modify"
 
-      not File.exists?(abs) ->
-        "delete"
-
       index_entry == nil ->
-        "modify"
-
-      status_changed?(status, path) ->
-        "modify"
-
-      not worktree_gitlink?(abs) ->
-        "modify"
+        if File.exists?(abs), do: "modify", else: "delete"
 
       true ->
-        nil
+        worktree_state(abs, path, status)
+    end
+  end
+
+  defp worktree_state(abs, path, status) do
+    case File.lstat(abs) do
+      {:ok, %{type: :directory}} ->
+        cond do
+          File.exists?(Path.join(abs, ".git")) ->
+            if status_changed?(status, path), do: "modify", else: nil
+
+          empty_dir?(abs) ->
+            # git worktree add leaves a recorded submodule as an empty
+            # directory until it is initialised; it is untouched.
+            nil
+
+          true ->
+            # An uninitialised directory that now holds files is a change,
+            # whether or not git status names it.
+            "modify"
+        end
+
+      {:ok, _other} ->
+        "modify"
+
+      {:error, _} ->
+        "delete"
+    end
+  end
+
+  defp empty_dir?(path) do
+    case File.ls(path) do
+      {:ok, []} -> true
+      _ -> false
     end
   end
 
@@ -196,10 +298,28 @@ defmodule Harness.Mission.SubmoduleChanges do
     end)
   end
 
-  defp worktree_gitlink?(path) do
-    case File.lstat(path) do
-      {:ok, %{type: :directory}} -> File.exists?(Path.join(path, ".git"))
-      _ -> false
+  # A nested git repository that is not a recorded gitlink. Status reports it
+  # (normally `?? nested/`); walk up from each status path to find the
+  # repository root (a directory holding `.git`), excluding recorded gitlinks.
+  defp nested_repo_path(worktree, path, recorded) do
+    parts = path |> String.trim("/") |> String.split("/", trim: true)
+
+    if parts == [] do
+      nil
+    else
+      parts
+      |> Enum.scan([], fn part, acc -> acc ++ [part] end)
+      |> Enum.reverse()
+      |> Enum.find_value(fn parts ->
+        rel = Enum.join(parts, "/")
+        abs = Path.join(worktree, rel)
+
+        if not Map.has_key?(recorded, rel) and File.dir?(abs) and
+             File.exists?(Path.join(abs, ".git")),
+           do: rel
+      end)
     end
   end
+
+  defp random_hex(bytes), do: Base.encode16(:crypto.strong_rand_bytes(bytes), case: :lower)
 end
