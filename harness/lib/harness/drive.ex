@@ -302,14 +302,17 @@ defmodule Harness.Drive do
   # harness's own variables are never passed to a child and cannot be declared; a
   # refused name is named, never its value.
   defp check_closed_view(task, opts) do
-    requested = Map.get(opts[:variables] || %{}, Harness.Execution.ClosedChildView.setting())
+    requested =
+      Map.fetch(opts[:variables] || %{}, Harness.Execution.ClosedChildView.setting())
+
     variables = Harness.Execution.ClosedChildView.record(opts[:variables] || %{})
 
     cond do
-      Harness.Execution.ClosedChildView.required?() and requested in ["open", :open] ->
+      Harness.Execution.ClosedChildView.required?() and
+          match?({:ok, value} when value != "closed", requested) ->
         {:error,
          [
-           "the closed child view is required on this host; a run asking for the open view is refused"
+           "the closed child view is required on this host; a run asking for anything other than closed is refused"
          ]}
 
       Harness.Execution.ClosedChildView.view_for_variables(variables) == "closed" ->

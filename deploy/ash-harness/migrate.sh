@@ -15,7 +15,7 @@ fi
 
 set -a
 # shellcheck disable=SC1090
-. /dev/stdin
+eval "$(cat)"
 set +a
 
 : "${DB_USER:=ash_harness_owner}"
@@ -24,7 +24,8 @@ set +a
 : "${HARNESS_DB_SOCKET_DIR:?HARNESS_DB_SOCKET_DIR must be set in the owner credential file}"
 : "${DB_PASSWORD:?DB_PASSWORD must be set in the owner credential file}"
 
-export DB_USER PGDATABASE PGPORT HARNESS_DB_SOCKET_DIR DB_PASSWORD
+export DB_USER PGDATABASE PGPORT HARNESS_DB_SOCKET_DIR
+export ASH_HARNESS_DB_PASSWORD="$DB_PASSWORD"
 export MIX_ENV="${MIX_ENV:-prod}"
 
 PSQL="${PG_BIN:+$PG_BIN/psql}"
@@ -36,12 +37,11 @@ cd "$ROOT"
 # top for this migration process.
 "$DEVENV" shell -- env \
   DB_USER="$DB_USER" \
-  DB_PASSWORD="$DB_PASSWORD" \
   PGDATABASE="$PGDATABASE" \
   PGPORT="$PGPORT" \
   HARNESS_DB_SOCKET_DIR="$HARNESS_DB_SOCKET_DIR" \
   MIX_ENV="$MIX_ENV" \
-  bash -c 'cd harness && mix ecto.migrate'
+  bash -c 'export DB_PASSWORD="${ASH_HARNESS_DB_PASSWORD:?}"; cd harness && mix ecto.migrate'
 
 PGPASSWORD="$DB_PASSWORD" "$PSQL" "${URL_ARGS[@]}" -f "$ROOT/deploy/ash-harness/roles.sql"
 PGPASSWORD="$DB_PASSWORD" "$PSQL" "${URL_ARGS[@]}" -f "$ROOT/deploy/ash-harness/finished_records.sql"

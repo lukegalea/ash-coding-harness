@@ -1179,14 +1179,16 @@ defmodule Harness.DriveTest do
 
       Application.put_env(:harness, :closed_child_view, "required")
 
-      assert {:error, [message]} =
-               Drive.submit(@task,
-                 workspace: workspace.id,
-                 agent: key,
-                 variables: %{"_harness_child_view" => "open"}
-               )
+      for value <- ["open", "Open", "none", nil, true] do
+        assert {:error, [message]} =
+                 Drive.submit(@task,
+                   workspace: workspace.id,
+                   agent: key,
+                   variables: %{"_harness_child_view" => value}
+                 )
 
-      assert message =~ "closed child view is required"
+        assert message =~ "closed child view is required"
+      end
 
       ScriptedModel.script!(["SYNTHETIC: done."])
 
@@ -1194,6 +1196,19 @@ defmodule Harness.DriveTest do
                Drive.submit(@task, workspace: workspace.id, agent: key)
 
       assert Ash.get!(Run, required_id, actor: @owner).variables["_harness_child_view"] ==
+               "closed"
+
+      {:ok, parsed_task} = Task.parse(@task)
+      item = Task.to_item(parsed_task, key)
+      assert {:ok, mission} = Harness.Mission.Missions.define_and_approve_item(item, agent: key)
+
+      assert {:ok, mission_run} =
+               Harness.Mission.Missions.start(mission, %{
+                 input: "SYNTHETIC: mission",
+                 variables: %{"_harness_child_view" => "Open"}
+               })
+
+      assert Ash.get!(Run, mission_run.id, actor: @owner).variables["_harness_child_view"] ==
                "closed"
 
       Application.put_env(:harness, :closed_child_view, true)

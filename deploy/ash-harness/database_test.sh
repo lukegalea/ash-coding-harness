@@ -19,7 +19,7 @@ fi
 
 set -a
 # shellcheck disable=SC1090
-. /dev/stdin
+eval "$(cat)"
 set +a
 
 : "${PGDATABASE:?PGDATABASE must be set in the owner credential file}"

@@ -20,7 +20,10 @@ examples with paths from the host.
   non-superuser owner `ash_harness_owner` and runtime `ash_harness_runtime`, the
   database owned by the owner, and the `uuid-ossp`/`vector` extensions. Run it as
   the cluster superuser connected to `postgres` with `OWNER_PASSWORD` set and
-  `-v dbname=<db>`.
+  `-v dbname=<db>`. Start the cluster with a socket-only `pg_hba.conf` that admits
+  only the superuser, run this bootstrap, then install
+  `pg_hba.conf.example` and reload; the example rejects every login except owner
+  and runtime, so the superuser bootstrap cannot run after it is installed.
 - `roles.sql` - run by the non-superuser owner: grants the runtime login DML only
   (no schema, trigger, ownership, superuser or `schema_migrations` write rights).
 - `finished_records.sql` - database triggers: a finished run cannot be deleted or

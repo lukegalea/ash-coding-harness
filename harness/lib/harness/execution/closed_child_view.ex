@@ -45,10 +45,14 @@ defmodule Harness.Execution.ClosedChildView do
     end
   end
 
-  @doc "Record the setting with a run's variables; an explicit value is kept."
+  @doc "Record the setting with a run's variables; when required it is always closed."
   @spec record(map()) :: map()
   def record(variables) when is_map(variables) do
-    Map.put_new(variables, @setting, if(enabled_default?(), do: "closed", else: "open"))
+    if required?() do
+      Map.put(variables, @setting, "closed")
+    else
+      Map.put_new(variables, @setting, if(enabled_default?(), do: "closed", else: "open"))
+    end
   end
 
   def record(variables), do: record(variables || %{})
@@ -59,9 +63,13 @@ defmodule Harness.Execution.ClosedChildView do
   def view(_), do: "open"
 
   def view_for_variables(variables) when is_map(variables) do
-    case Map.get(variables, @setting) do
-      "closed" -> "closed"
-      _ -> "open"
+    if required?() do
+      "closed"
+    else
+      case Map.get(variables, @setting) do
+        "closed" -> "closed"
+        _ -> "open"
+      end
     end
   end
 
