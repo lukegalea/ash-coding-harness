@@ -21,7 +21,7 @@ defmodule Harness.Drive.ThrowawayCopy do
   path or an absolute symlink. That is what the closed view is for.
   """
 
-  alias Harness.Execution.WorkspaceGit
+  alias Harness.Execution.{ChildEnv, WorkspaceGit}
 
   @parent_name "ash-throwaway-copies"
   @cp_options ["-a", "--reflink=auto"]
@@ -103,9 +103,16 @@ defmodule Harness.Drive.ThrowawayCopy do
     |> File.ls!()
     |> Enum.reject(&(&1 == ".git"))
     |> Enum.reduce_while(:ok, fn entry, _acc ->
-      case System.cmd(
-             "cp",
-             @cp_options ++ [Path.join(source, entry), dest],
+      command =
+        Enum.join(
+          ["cp" | @cp_options] ++ ["--", quote_shell(Path.join(source, entry)), quote_shell(dest)],
+          " "
+        )
+
+      full = "cd #{quote_shell(source)} && sh -c #{quote_shell(command)}"
+
+      case System.cmd("/bin/sh", ["-c", full],
+             env: ChildEnv.for_child(closed_view: false),
              stderr_to_stdout: true
            ) do
         {_out, 0} -> {:cont, :ok}
@@ -275,6 +282,8 @@ defmodule Harness.Drive.ThrowawayCopy do
       {:error, reason} -> {:error, "git #{Enum.join(args, " ")} failed: #{tail(reason)}"}
     end
   end
+
+  defp quote_shell(word), do: "'" <> String.replace(word, "'", "'\\''") <> "'"
 
   defp tail(out) do
     out |> String.split("\n") |> Enum.take(-6) |> Enum.join("\n") |> String.trim()
