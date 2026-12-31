@@ -86,6 +86,69 @@ defmodule Harness.Execution.ClosedRebarTest do
     end
   end
 
+  test "the closed view mounts only Mix archives/toolchain and the Hex cache, never hex.config",
+       %{root: root} do
+    if match?({:ok, _, _}, ClosedChildView.rebar3()) and ClosedChildView.hex_archive() != nil and
+         ClosedChildView.available?() do
+      host_mix = ClosedChildView.mix_home()
+      host_hex = ClosedChildView.hex_home()
+      key = ClosedChildView.mix_toolchain_key()
+      old = {System.get_env("HOME"), System.get_env("MIX_HOME"), System.get_env("HEX_HOME")}
+
+      mix_home = Path.join(root, "mix-home")
+      File.mkdir_p!(Path.join(mix_home, "elixir"))
+      File.cp_r!(Path.join(host_mix, "archives"), Path.join(mix_home, "archives"))
+      toolchain = Path.join([mix_home, "elixir", key])
+      File.mkdir_p!(toolchain)
+      File.cp!(Path.join([host_mix, "elixir", key, "rebar3"]), Path.join(toolchain, "rebar3"))
+      File.chmod!(Path.join(toolchain, "rebar3"), 0o755)
+      File.write!(Path.join(mix_home, "mix-secret"), "MIX_SECRET\n")
+
+      hex_home = Path.join(root, "hex-home")
+      File.mkdir_p!(Path.join(hex_home, "packages"))
+
+      for file <- ["cache.bin", "cache.ets"], File.exists?(Path.join(host_hex, file)) do
+        File.cp!(Path.join(host_hex, file), Path.join(hex_home, file))
+      end
+
+      File.write!(Path.join(hex_home, "hex.config"), "FAKE_HEX_KEY\n")
+
+      empty_home = Path.join(root, "empty-home")
+      File.mkdir_p!(Path.join(empty_home, ".mix"))
+      System.put_env("HOME", empty_home)
+      System.put_env("MIX_HOME", mix_home)
+      System.put_env("HEX_HOME", hex_home)
+
+      on_exit(fn ->
+        {home, mix, hex} = old
+        if home, do: System.put_env("HOME", home), else: System.delete_env("HOME")
+        if mix, do: System.put_env("MIX_HOME", mix), else: System.delete_env("MIX_HOME")
+        if hex, do: System.put_env("HEX_HOME", hex), else: System.delete_env("HEX_HOME")
+      end)
+
+      project = rebar_project!(root)
+      assert {:ok, 0, out} = WorkspaceOps.run_command(project, "mix test", closed_view: true)
+      assert out =~ "Result: 1 passed"
+
+      probe = """
+      if [ -e /cache/hex/hex.config ] || [ -e #{hex_home}/hex.config ] ||
+         [ -e /cache/mix/mix-secret ] || [ -e #{mix_home}/mix-secret ]; then
+        echo LEAK
+        exit 1
+      fi
+      if grep -R -q FAKE_HEX_KEY /cache /home 2>/dev/null; then
+        echo KEY_VISIBLE
+        exit 1
+      fi
+      echo clean
+      """
+
+      assert {:ok, 0, "clean\n"} = WorkspaceOps.run_command(project, probe, closed_view: true)
+    else
+      :ok
+    end
+  end
+
   test "submit refuses the closed view when Rebar or Hex is missing, naming the install command",
        %{root: root} do
     if ClosedChildView.available?() do
