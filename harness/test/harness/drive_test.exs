@@ -942,7 +942,8 @@ defmodule Harness.DriveTest do
             assert Calc.add(1, 2) == 3
           end
         end
-        """
+        """,
+        "lib/calc.ex" => "defmodule Calc do\n  def add(_, _), do: 0\nend\n"
       }
 
       for {path, content} <- mix_files do
@@ -1013,6 +1014,103 @@ defmodule Harness.DriveTest do
       assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
       assert git!(repo, ["show", "main:lib/calc.ex"]) =~ "def add"
       assert [%{gate: "ran", base_gate: "red"}] = Harness.Drive.Landing.for_run(run_id)
+    end
+
+    test "an exunit landing refuses when main now has the named test skipped", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      commit_files!(repo, exunit_mix_files(exunit_single_test()), "base")
+      task = exunit_task()
+      run_id = exunit_accept!(repo, wts, key, task, %{"lib/calc.ex" => exunit_calc(:ok)})
+
+      commit_files!(repo, %{"test/calc_test.exs" => exunit_skipped_test()}, "skip adds")
+
+      assert {:error, reason} = Drive.land(run_id, task: task)
+      assert reason =~ "could not decide"
+      assert reason =~ "skipped"
+      refute git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/calc.ex"
+      assert Harness.Drive.Landing.for_run(run_id) == []
+    end
+
+    test "an exunit landing refuses when main renamed the named test away", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      commit_files!(repo, exunit_mix_files(exunit_single_test()), "base")
+      task = exunit_task()
+      run_id = exunit_accept!(repo, wts, key, task, %{"lib/calc.ex" => exunit_calc(:ok)})
+
+      commit_files!(repo, %{"test/calc_test.exs" => exunit_renamed_test()}, "rename adds")
+
+      assert {:error, reason} = Drive.land(run_id, task: task)
+      assert reason =~ "could not decide"
+      assert reason =~ "no recorded result matches"
+      assert reason =~ "test/calc_test.exs::adds"
+      refute git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/calc.ex"
+      assert Harness.Drive.Landing.for_run(run_id) == []
+    end
+
+    test "an exunit base gate is green when the named test passes and another test fails", %{
+      repo: repo,
+      key: key,
+      worktrees: wts
+    } do
+      commit_files!(
+        repo,
+        exunit_mix_files(exunit_two_tests(), %{"lib/calc.ex" => exunit_calc(:bad)}),
+        "base"
+      )
+
+      task = exunit_task()
+      run_id = exunit_accept!(repo, wts, key, task, %{"lib/calc.ex" => exunit_calc(:ok)})
+
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
+      assert [%{gate: "ran", base_gate: "green"}] = Harness.Drive.Landing.for_run(run_id)
+      assert git!(repo, ["show", "main:lib/calc.ex"]) =~ ":ok"
+    end
+
+    test "an exunit landing passes the gate when the named test passes and another test fails",
+         %{repo: repo, key: key, worktrees: wts} do
+      commit_files!(
+        repo,
+        exunit_mix_files(exunit_two_tests(), %{"lib/calc.ex" => exunit_calc(:ok)}),
+        "base"
+      )
+
+      task = exunit_task()
+      run_id = exunit_accept!(repo, wts, key, task, %{"lib/calc.ex" => exunit_calc(:bad)})
+
+      assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
+      assert [%{gate: "ran", base_gate: "green"}] = Harness.Drive.Landing.for_run(run_id)
+      assert git!(repo, ["show", "main:lib/calc.ex"]) =~ ":bad"
+    end
+
+    test "an unreadable base test tree refuses an exunit landing with the observation's reason",
+         %{repo: repo, key: key, worktrees: wts} do
+      commit_files!(repo, exunit_mix_files(exunit_single_test()), "base")
+      task = exunit_task()
+      run_id = exunit_accept!(repo, wts, key, task, %{"lib/calc.ex" => exunit_calc(:ok)})
+
+      git!(repo, ["rm", "-q", "test/test_helper.exs"])
+
+      git!(repo, [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        "drop helper"
+      ])
+
+      assert {:error, reason} = Drive.land(run_id, task: task)
+      assert reason =~ "could not decide"
+      assert reason =~ "no recorded result matches"
+      refute git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/calc.ex"
+      assert Harness.Drive.Landing.for_run(run_id) == []
     end
 
     test "the gate runs the task's setup in its throwaway worktree", %{
@@ -2053,6 +2151,140 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{branch: "main"}} = Drive.land(run_id, task: task)
       assert git!(repo, ["show", "main:lib/greeting.txt"]) == "hello"
+    end
+
+    defp exunit_task(test_ref \\ "test/calc_test.exs::adds") do
+      """
+      ---
+      title: Make add
+      scope:
+        - lib/**
+        - test/**
+      exunit:
+        suite: unit
+        test: #{test_ref}
+      ---
+      Make Calc.add return the sum.
+      """
+    end
+
+    defp exunit_mix_files(test_body, extra \\ %{}) do
+      Map.merge(
+        %{
+          "mix.exs" => """
+          defmodule Calc.MixProject do
+            use Mix.Project
+            def project, do: [app: :calc, version: "0.1.0", elixir: "~> 1.18", deps: []]
+          end
+          """,
+          "test/test_helper.exs" => "ExUnit.start()\n",
+          "test/calc_test.exs" => test_body
+        },
+        extra
+      )
+    end
+
+    defp exunit_calc(flag) when is_atom(flag) do
+      "defmodule Calc do\n  def add(a, b), do: a + b\n  def flag, do: #{inspect(flag)}\nend\n"
+    end
+
+    defp exunit_single_test do
+      """
+      defmodule CalcTest do
+        use ExUnit.Case
+
+        test "adds" do
+          assert Calc.add(1, 2) == 3
+        end
+      end
+      """
+    end
+
+    defp exunit_skipped_test do
+      """
+      defmodule CalcTest do
+        use ExUnit.Case
+
+        @tag :skip
+        test "adds" do
+          assert Calc.add(1, 2) == 3
+        end
+      end
+      """
+    end
+
+    defp exunit_renamed_test do
+      """
+      defmodule CalcTest do
+        use ExUnit.Case
+
+        test "adds renamed" do
+          assert Calc.add(1, 2) == 3
+        end
+      end
+      """
+    end
+
+    defp exunit_two_tests do
+      """
+      defmodule CalcTest do
+        use ExUnit.Case
+
+        test "adds" do
+          assert Calc.add(1, 2) == 3
+        end
+
+        test "other" do
+          assert Calc.flag() == :ok
+        end
+      end
+      """
+    end
+
+    defp commit_files!(repo, files, message) do
+      for {path, content} <- files do
+        file = Path.join(repo, path)
+        File.mkdir_p!(Path.dirname(file))
+        File.write!(file, content)
+      end
+
+      git!(repo, ["add" | Map.keys(files)])
+
+      git!(repo, [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-qm",
+        message
+      ])
+    end
+
+    defp exunit_accept!(repo, wts, key, task, candidate_files) do
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn wt, specs -> Harness.Mission.Checks.run(wt, specs) end
+      )
+
+      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(task, repo: repo, agent: key, key: key)
+      wt = Path.join(wts, key)
+
+      for {path, content} <- candidate_files do
+        file = Path.join(wt, path)
+        File.mkdir_p!(Path.dirname(file))
+        File.write!(file, content)
+      end
+
+      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
+      assert {:ok, %{digest: digest}} = Drive.diff(run_id)
+      sig = suite_sign!(run_id, digest)
+
+      assert {:ok, %{status: :completed}} =
+               Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
+
+      run_id
     end
 
     defp accepted_run!(repo, worktrees, key, task) do
