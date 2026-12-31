@@ -92,13 +92,23 @@ defmodule Harness.Drive.ListRunsTest do
                  :park_evidence,
                  :needed,
                  :child_isolation,
-                 :created_at
+                 :starting_check,
+                 :created_at,
+                 :agent_key,
+                 :agent_role,
+                 :parent_run_id,
+                 :root_run_id,
+                 :delegated_by_id
                ])
              )
 
       assert is_binary(row.run_id)
+      assert row.agent_key == "coder"
+      assert row.agent_role == :coder
+      assert row.parent_run_id == nil
       assert %{available: available} = row.child_isolation
       assert is_boolean(available)
+      assert %{result: "not_known"} = row.starting_check
     end
 
     # Newest first: the last row is the oldest run.
@@ -130,6 +140,58 @@ defmodule Harness.Drive.ListRunsTest do
 
   test "an empty filter result is an empty page" do
     assert {:ok, %{runs: [], next_before: nil}} = Drive.list_runs(status: :waiting)
+  end
+
+  test "rows carry the agent's key and role and the delegation links", %{
+    mission: mission,
+    runs: [coder_run | _]
+  } do
+    planner =
+      Ash.Seed.seed!(%Harness.Execution.Run{
+        mission_id: mission.id,
+        input: "SYNTHETIC: planner role row.",
+        origin: :eval,
+        run_key: "listruns-role-planner",
+        agent_key: "harness.role.planner",
+        agent_version_id: coder_run.agent_version_id,
+        status: :running
+      })
+
+    child =
+      Ash.Seed.seed!(%Harness.Execution.Run{
+        mission_id: mission.id,
+        input: "SYNTHETIC: coder child row.",
+        origin: :eval,
+        run_key: "listruns-role-child",
+        agent_key: "harness.role.coder",
+        agent_version_id: coder_run.agent_version_id,
+        status: :queued,
+        parent_run_id: planner.id,
+        root_run_id: planner.id,
+        delegated_by_id: planner.id
+      })
+
+    assert {:ok, %{runs: rows}} = Drive.list_runs(limit: 500)
+    planner_row = Enum.find(rows, &(&1.run_id == planner.id))
+    child_row = Enum.find(rows, &(&1.run_id == child.id))
+
+    assert planner_row.agent_key == "harness.role.planner"
+    assert planner_row.agent_role == :planner
+    assert planner_row.parent_run_id == nil
+
+    assert child_row.agent_key == "harness.role.coder"
+    assert child_row.agent_role == :coder
+    assert child_row.parent_run_id == planner.id
+    assert child_row.root_run_id == planner.id
+    assert child_row.delegated_by_id == planner.id
+
+    # the single-run read carries the same fields as the list row
+    assert {:ok, status} = Drive.status(child.id)
+    assert status.agent_key == "harness.role.coder"
+    assert status.agent_role == :coder
+    assert status.parent_run_id == planner.id
+    assert status.root_run_id == planner.id
+    assert status.delegated_by_id == planner.id
   end
 
   defp seed_version(actor) do

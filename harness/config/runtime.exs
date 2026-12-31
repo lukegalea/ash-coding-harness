@@ -40,7 +40,13 @@ model_selection =
 # are local endpoints.
 local_url =
   (model_selection && model_selection.base_url) ||
-    System.get_env("HARNESS_LOCAL_URL", "http://localhost:8000/v1")
+    System.get_env("HARNESS_LOCAL_URL", Map.fetch!(registry_entries, "default").base_url_default)
+
+# The older variable path goes through the same gate as a registry key.
+local_url =
+  if Code.ensure_loaded?(Harness.Model.Select),
+    do: Harness.Model.Select.local_url!(local_url, "HARNESS_LOCAL_URL"),
+    else: local_url
 
 # The agent's req_llm model id — deliberately NOT HARNESS_MODEL: that
 # variable is the bench's record label, not a model id. Reading it here

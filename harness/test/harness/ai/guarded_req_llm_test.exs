@@ -12,6 +12,8 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
       :tool_calls`) that carries one thinking chunk and no tool call;
     * `{:hang, _}`: a stream whose first chunk never arrives (the connect/TTFB casualty);
     * `{:slow, ms, text}`: a call that makes its request, takes `ms` to decode and then answers `text`;
+    * `{:error, reason}`: `stream_text/3` returns `{:error, reason}` at once (the request was refused
+      before a stream);
     * `{:tools, calls}` / `{:text, text}`: a finished stream (`{id, name, arguments}` calls);
     * `{:reasoning, n, text}`: `n` five-byte thinking chunks, then the answer text.
   """
@@ -43,6 +45,12 @@ defmodule Harness.AI.GuardedReqLLMTest.Transport do
         {next, %{state | script: rest, calls: [opts | calls]}}
       end)
 
+    stream_text(behaviour, model, messages, opts)
+  end
+
+  defp stream_text({:error, _reason} = refused, _model, _messages, _opts), do: refused
+
+  defp stream_text(behaviour, model, messages, opts) do
     {:ok, handle} =
       ReqLLM.StreamResponse.MetadataHandle.start_link(fn ->
         %{usage: %{input_tokens: 40, output_tokens: 8}, finish_reason: finish(behaviour)}
@@ -269,6 +277,26 @@ defmodule Harness.AI.GuardedReqLLMTest do
       assert [_only] = Transport.calls()
       assert [row] = rows(caller)
       assert {row.status, row.stalled} == {:failed, false}
+    end
+
+    test "a transport that refuses the request logs how large it was, once" do
+      reason = {:refused, "quota"}
+      Transport.script!([{:error, reason}])
+      caller = caller()
+      on_exit(fn -> delete_rows(caller) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, ^reason} = call(caller)
+        end)
+
+      assert log =~ "model call gave up"
+      assert log =~ "request "
+      assert log =~ "0 tools"
+
+      assert [_only] = Transport.calls()
+      assert [row] = rows(caller)
+      assert row.status == :failed
     end
 
     test "an inactivity limit is carried as the idle timeout: the attempt is not cut at it by a total limit" do

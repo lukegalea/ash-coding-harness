@@ -110,6 +110,7 @@ defmodule Harness.AI.GuardedReqLLM do
   """
   require Logger
 
+  alias Harness.AI.RequestShape
   alias Harness.Execution.Identity
   alias Harness.ModelCall
 
@@ -281,6 +282,12 @@ defmodule Harness.AI.GuardedReqLLM do
 
               attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
             else
+              Logger.warning(
+                "Harness.AI.GuardedReqLLM: model call gave up (#{caller}, attempt #{n} of " <>
+                  "#{policy.attempts}); " <>
+                  RequestShape.format(RequestShape.summary(messages, request_opts))
+              )
+
               :erlang.raise(:error, error, stacktrace)
             end
 
@@ -300,11 +307,23 @@ defmodule Harness.AI.GuardedReqLLM do
 
               attempt(model, label, messages, opts, caller, n + 1, policy, deadline, cap)
             else
+              Logger.warning(
+                "Harness.AI.GuardedReqLLM: model call gave up (#{caller}, attempt #{n} of " <>
+                  "#{policy.attempts}); " <>
+                  RequestShape.format(RequestShape.summary(messages, request_opts))
+              )
+
               raise %ReqLLM.Error.API.Timeout{kind: :connect, timeout: ttfb}
             end
         end
 
       {:error, reason} ->
+        Logger.warning(
+          "Harness.AI.GuardedReqLLM: model call gave up (#{caller}, attempt #{n} of " <>
+            "#{policy.attempts}); " <>
+            RequestShape.format(RequestShape.summary(messages, request_opts))
+        )
+
         fail_record(caller, label, messages, reason, n)
         {:error, reason}
     end
