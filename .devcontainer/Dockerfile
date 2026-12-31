@@ -18,9 +18,14 @@ FROM hexpm/elixir:1.20.5-erlang-28.5.0.9-debian-bookworm-20261123
 #   locales — C.UTF-8 (devenv.nix sets LANG the same way)
 #   postgresql-client — psql: the nix postgresql_18 package ships client +
 #   server in one; the hexpm image has neither, so the client comes from apt
+#   build-essential — make/gcc: NIF deps (bcrypt_elixir) compile at deps.get
+#   bubblewrap — bwrap: the closed child view's sandbox probe
+#   openssh-client — ssh-keygen: landing acceptance signatures (the test
+#   setups generate signing keypairs; ssh-keygen -Y verify at landing)
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git curl jq libxml2 libxml2-utils locales postgresql-client procps ripgrep \
+        build-essential bubblewrap openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && locale-gen C.UTF-8 2>/dev/null || true
 
