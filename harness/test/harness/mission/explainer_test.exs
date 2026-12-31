@@ -172,6 +172,59 @@ defmodule Harness.Mission.ExplainerTest do
     assert of == subject
   end
 
+  test "a run that read from outside says so, and carries the generation step", ctx do
+    ScriptedModel.script!([
+      "SYNTHETIC: Harness.Daemons.Pool, range 4100-4199.",
+      "SYNTHETIC: Harness.Daemons.Pool allocates ports from 4100."
+    ])
+
+    mission = mission!(ctx, [@locator])
+    run = start!(mission, ctx.key)
+
+    assert {:ok, :queued} = step(run)
+    assert {:ok, :completed} = step(run)
+    :ok = Harness.Mission.Evidence.record(run, [%{"id" => "suite", "environment" => "test"}], nil)
+
+    taint!(run)
+
+    assert {:ok, %{open_world: true}} = Harness.Mission.Explainer.run_map(run.id)
+
+    assert {:ok, explanation} = Harness.Mission.Explainer.explain("answer", run.id, run.id)
+
+    generated =
+      Enum.find(explanation.steps, fn step ->
+        step.relation == :was_generated_by and step.entity == explanation.subject
+      end)
+
+    assert generated.open_world == true
+  end
+
+  test "a run with an unsettled invocation counts it and records the gap", ctx do
+    ScriptedModel.script!([
+      "SYNTHETIC: Harness.Daemons.Pool, range 4100-4199.",
+      "SYNTHETIC: Harness.Daemons.Pool allocates ports from 4100."
+    ])
+
+    mission = mission!(ctx, [@locator])
+    run = start!(mission, ctx.key)
+
+    assert {:ok, :queued} = step(run)
+    assert {:ok, :completed} = step(run)
+    :ok = Harness.Mission.Evidence.record(run, [%{"id" => "suite", "environment" => "test"}], nil)
+
+    invoke_unknown!(run)
+
+    assert {:ok, %{unsettled: 1}} = Harness.Mission.Explainer.run_map(run.id)
+
+    assert {:ok, explanation} = Harness.Mission.Explainer.explain("answer", run.id, run.id)
+
+    assert [%AshProvenance.Gap{kind: :outcome_unknown, of: of, summary: summary}] =
+             explanation.gaps
+
+    assert of == explanation.subject
+    assert summary == "the run left 1 effect started with no settled outcome"
+  end
+
   test "a run with no mission gets no plan and no gap", ctx do
     ScriptedModel.script!(["SYNTHETIC: done."])
 
@@ -267,6 +320,24 @@ defmodule Harness.Mission.ExplainerTest do
   end
 
   defp step(run), do: Stepper.step(Run, run.id, actor: @owner)
+
+  # The run took in a result from outside (`tainted?`); the attribute is
+  # set once by the engine, so the test writes the same one-way fact.
+  defp taint!(run) do
+    Repo.query!("UPDATE runs SET \"tainted?\" = TRUE WHERE id = $1", [Ecto.UUID.dump!(run.id)])
+  end
+
+  # An invocation the engine started and settled no outcome for.
+  defp invoke_unknown!(run) do
+    Repo.query!(
+      "INSERT INTO invocations (invocation_key, target, run_id, status) VALUES ($1, $2, $3, 'outcome_unknown')",
+      ["explainer-test-#{System.unique_integer([:positive])}", "kit_test", Ecto.UUID.dump!(run.id)]
+    )
+
+    on_exit(fn ->
+      Repo.query!("DELETE FROM invocations WHERE run_id = $1", [Ecto.UUID.dump!(run.id)])
+    end)
+  end
 
   defp reload(run), do: Ash.get!(Run, run.id, actor: @owner)
 
