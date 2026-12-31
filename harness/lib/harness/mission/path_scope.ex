@@ -49,7 +49,7 @@ defmodule Harness.Mission.PathScope do
   defp mission(nil), do: {:ok, nil}
   defp mission(id), do: Ash.get(Mission, id, authorize?: false)
 
-  # The judging test the run may not change (ONT-226): the test files the mission's
+  # The judging test the run may not change: the test files the mission's
   # AC-check probe names — `mix test test/foo_test.exs` — that already exist in the
   # run's workspace. A file the probe names that does not exist yet is a deliverable,
   # not a guard, so creating it stays legal. The probe is the same bound command the
@@ -105,7 +105,7 @@ defmodule Harness.Mission.PathScope do
 
   A denial is a scope entry beginning with `!`: the glob that follows may not change even
   when an allow glob covers it. Denials guard what a run is judged by — its judging test —
-  so the run cannot edit the file that decides whether it is done (ONT-226).
+  so the run cannot edit the file that decides whether it is done.
   """
   @spec check(t(), [String.t()]) :: :ok | {:error, {:out_of_scope, String.t()}}
   def check(nil, _paths), do: :ok

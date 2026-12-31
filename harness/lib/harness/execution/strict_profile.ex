@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 defmodule Harness.Execution.StrictProfile do
   @moduledoc """
-  The strict tool lane (ONT-230): what a run may execute when the profile is strict.
+  The strict tool lane: what a run may execute when the profile is strict.
 
   Off by default. `HARNESS_STRICT_PROFILE=1` in the harness's environment (or the app
   env `:harness, :strict_profile`) turns it on, which is what a bench arm sets for a

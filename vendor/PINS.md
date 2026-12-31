@@ -51,11 +51,11 @@ fixture swap and the D7 extraction. Made public by the owner the same day.
 2026-12-30: ash_agent `bf18e9e4` → `34681f1` — the acceptance record (a person can accept a
 completed run, once, bound to the digest: `accepted_digest`/`accepted_by`/`accepted_at`), the
 typed park payload, and cached tokens leaving the budget — `ash_agent#115`, `#120`, `#121`.
-`Drive.decide(:accept)` records through it; landing requires the record (ONT-225).
+`Drive.decide(:accept)` records through it; landing requires the record.
 
 2026-12-29: ash_agent `737b3e7` → `bf18e9e4` — typed `AshAgent.Program` (declared tool outputs,
 checks between steps, `:actions` naming, preflight verdict) and the execution context for
-actions run as tools — `ash_agent#116` and `#117`. Read-only trial of `Program` is ONT-237.
+actions run as tools — `ash_agent#116` and `#117`. Read-only trial of `Program` follows.
 
 2026-12-23: ash_agent `bd1631c` → `737b3e7` — a mission can bound the agents its runs may delegate
 to (`admitted_agents`: keys with optional version pins; `nil` keeps today's behaviour and the old
