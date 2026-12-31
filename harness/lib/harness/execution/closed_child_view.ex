@@ -179,10 +179,20 @@ defmodule Harness.Execution.ClosedChildView do
           []
 
         caches ->
-          ["--dir", "/cache"] ++
-            Enum.flat_map(caches, fn %{host: host, mount: mount} ->
+          dirs =
+            ["--dir", "/cache"] ++
+              Enum.flat_map(caches, fn %{mount: mount} -> ["--dir", mount] end) ++
+              if(Enum.any?(caches, &(&1.mount == "/cache/mix")),
+                do: ["--dir", "/cache/mix/elixir"],
+                else: []
+              )
+
+          binds =
+            Enum.flat_map(standard_cache_binds(), fn %{host: host, mount: mount} ->
               ["--ro-bind", host, mount]
             end)
+
+          dirs ++ binds
       end
 
     worktree_mounts =
@@ -424,9 +434,8 @@ defmodule Harness.Execution.ClosedChildView do
   end
 
   @doc """
-  The standard Mix/Hex package caches, mounted read-only outside the empty home:
-  the host's Mix home at `/cache/mix` with `MIX_HOME`, and its Hex home at
-  `/cache/hex` with `HEX_HOME`.
+  The standard Mix/Hex homes: the host's Mix home at `/cache/mix` with
+  `MIX_HOME`, and its Hex home at `/cache/hex` with `HEX_HOME`.
   """
   def standard_caches do
     [
@@ -434,6 +443,41 @@ defmodule Harness.Execution.ClosedChildView do
       %{host: hex_home(), mount: "/cache/hex", env: "HEX_HOME"}
     ]
     |> Enum.filter(&File.dir?(&1.host))
+  end
+
+  @doc """
+  The exact host paths mounted read-only for Mix and Hex. Only what offline
+  Mix needs is allowed: the Mix archives and the exact Elixir/OTP toolchain
+  directory (Rebar3), and from the Hex home the package cache and the registry
+  cache file. `hex.config` and everything else in either home stay hidden.
+  """
+  @spec standard_cache_binds() :: [%{host: String.t(), mount: String.t()}]
+  def standard_cache_binds do
+    mix = mix_home()
+    key = mix_toolchain_key()
+
+    mix_binds =
+      for {relative, mount} <- [
+            {"archives", "/cache/mix/archives"},
+            {Path.join(["elixir", key]), "/cache/mix/elixir/#{key}"}
+          ],
+          host = Path.join(mix, relative),
+          File.exists?(host),
+          do: %{host: host, mount: mount}
+
+    hex = hex_home()
+
+    hex_binds =
+      for {relative, mount} <- [
+            {"packages", "/cache/hex/packages"},
+            {"cache.bin", "/cache/hex/cache.bin"},
+            {"cache.ets", "/cache/hex/cache.ets"}
+          ],
+          host = Path.join(hex, relative),
+          File.exists?(host),
+          do: %{host: host, mount: mount}
+
+    mix_binds ++ hex_binds
   end
 
   @doc "The environment names the standard caches set inside the closed view."
