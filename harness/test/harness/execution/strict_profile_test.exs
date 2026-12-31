@@ -1,6 +1,6 @@
 defmodule Harness.Execution.StrictProfileTest do
   @moduledoc """
-  The strict tool lane (ONT-230): the flag refuses the free-form shell and
+  The strict tool lane: the flag refuses the free-form shell and
   `mix eval`, and a strict child runs in a cleaned environment — the session's
   variables stay out.
   """

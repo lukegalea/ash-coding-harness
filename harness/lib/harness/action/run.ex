@@ -117,7 +117,7 @@ defmodule Harness.Action.Run do
     end
   end
 
-  # Per-command admission (ONT-230): under the strict profile a verb that evaluates
+  # Per-command admission: under the strict profile a verb that evaluates
   # arbitrary code is refused, however well-formed its parameters.
   defp strict_admission(verb) do
     if refusal = Harness.Execution.StrictProfile.verb_refusal(verb) do

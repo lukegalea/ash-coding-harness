@@ -850,7 +850,7 @@ defmodule Harness.Drive do
   # found met is already completed. Both end with the acceptance recorded through the
   # vendor's `accept` action: once, bound to the digest the caller read, by an actor
   # of the person type (`AshAgent.Mission.Person` refuses anything else). The record
-  # is what landing requires (ONT-225), so decide(:accept) leaves nothing for a later
+  # is what landing requires, so decide(:accept) leaves nothing for a later
   # step to forget.
   defp accept(%{status: :completed} = run, _note, opts), do: record_acceptance(run, opts)
 

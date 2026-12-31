@@ -1,4 +1,4 @@
-# ONT-237: a read-only trial of `AshAgent.Program` over the harness tool
+# A read-only trial of `AshAgent.Program` over the harness tool
 # surface. A model never runs here: the programs are fixed documents, and the
 # tools they call are the harness's own observation verbs (`fs.ls`, `fs.grep`)
 # dispatched through the same seam the run loop uses

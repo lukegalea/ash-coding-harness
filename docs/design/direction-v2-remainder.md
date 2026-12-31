@@ -210,7 +210,7 @@ grows (the script is the instrument; this result is the baseline it must beat).
    refused**: a digest from before the program's own earlier member ran is
    stale by construction; Rebase stays cross-call.
 
-### The ONT-237 read-only trial (2026-12-29, ash_agent `bf18e9e4`)
+### The read-only Program trial (2026-12-29, ash_agent `bf18e9e4`)
 
 `harness/priv/bench/program_trial.exs` runs two fixed programs (no model) over
 the harness's own tool surface — `glob`, `grep`, `read` dispatched through the
