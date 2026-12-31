@@ -255,7 +255,7 @@ defmodule Harness.Promotion.SlotRoundTripTest do
   end
 
   defp slots(key) do
-    Slot |> Ash.Query.filter(key: ^key) |> Ash.read!(authorize?: false)
+    Slot |> Ash.Query.filter(expr(key == ^key)) |> Ash.read!(authorize?: false)
   end
 
   defp seed_slot, do: List.first(slots("mission.judge.admission"))
