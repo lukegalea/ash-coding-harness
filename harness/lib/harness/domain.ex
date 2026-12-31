@@ -40,5 +40,10 @@ defmodule Harness.Domain do
     resource(Harness.Drive.Landing)
     resource(Harness.Drive.Closure)
     resource(Harness.ParkRequest)
+    resource(Harness.Promotion.Slot)
+    resource(Harness.Promotion.Candidate)
+    resource(Harness.Promotion.ShadowRun)
+    resource(Harness.Promotion.SeamRow)
+    resource(Harness.Promotion.CheckRecord)
   end
 end

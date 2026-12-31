@@ -113,6 +113,20 @@ defmodule Harness.MixProject do
        github: "lukegalea/ash_discrete_business_events",
        ref: "ed45499f63d536637b476c5ed9d315fba2544d72",
        override: true},
+      # The promotion lifecycle (the promotion-slots design note, PR #288): a
+      # slot serves one current implementation and changes only by promotion.
+      # The pin is the merged head of `main` whose upstream CI is green.
+      {:ash_promotion,
+       github: "lukegalea/ash_promotion", ref: "2ce8163ce8454c8c8b3b2ce42a6f4da6eb98e019"},
+      # The package declares `ash_rules` optional; the pinned package's rule
+      # decoder (`AshPromotion.Kind.Rule`) compiles against it, and a compile
+      # that cannot see the module fails the type checker. The harness hosts
+      # no rule slot yet, but the module has to be here to compile the
+      # package at all. The pin is the merged head of `main`, CI green.
+      {:ash_rules,
+       github: "lukegalea/ash_rules",
+       ref: "57212a4afc28a71e4950d5015d81234bab0335fe",
+       override: true},
       # The read-only GitHub operations behind the work adapter: rulesets, branch
       # protection, issues, pull requests and checks, exposed through AshOperations.
       # Pin the merged green commit so the adapter can depend on the reads.
