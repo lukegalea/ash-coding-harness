@@ -42,13 +42,14 @@ defmodule Harness.Drive do
     Contract,
     Data,
     Diff,
+    Formatting,
     Integration,
     Setup,
     StartingCheck,
     Task
   }
 
-  alias Harness.Execution.{AgentVersion, Identity, Run, RunReadings}
+  alias Harness.Execution.{AgentVersion, Identity, Roles, Run, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
 
@@ -634,6 +635,11 @@ defmodule Harness.Drive do
       {:ok,
        %{
          run_id: run.id,
+         agent_key: run.agent_key,
+         agent_role: Roles.role(run.agent_key),
+         parent_run_id: run.parent_run_id,
+         root_run_id: run.root_run_id,
+         delegated_by_id: run.delegated_by_id,
          status: run.status,
          blocked_on: blocked_on(run, reading),
          reading: reading && reading.reading,
@@ -685,7 +691,12 @@ defmodule Harness.Drive do
   Returns `{:ok, %{runs: [row], next_before: datetime | nil}}` where each
   row carries the same fields as `status/1` minus the live reading:
   `run_id, mission_id, status, blocked_on, step, tool_calls, repairs,
-  parks, error_code, park_kind, park_evidence, child_isolation, created_at`.
+  parks, error_code, park_kind, park_evidence, agent_key, agent_role,
+  parent_run_id, root_run_id, delegated_by_id, child_isolation, created_at`.
+  `agent_role` is the role of `agent_key` (`:planner`, `:coder`, `:reviewer`,
+  `:verifier`, or `nil` for an agent that plays none); `parent_run_id`,
+  `root_run_id` and `delegated_by_id` link a run a role agent delegated to
+  its parent (the swimlanes read `agent_role` and group by `root_run_id`).
   """
   def list_runs(opts \\ []) do
     status = opts[:status]
@@ -723,6 +734,11 @@ defmodule Harness.Drive do
         %{
           run_id: r.id,
           mission_id: r.mission_id,
+          agent_key: r.agent_key,
+          agent_role: Roles.role(r.agent_key),
+          parent_run_id: r.parent_run_id,
+          root_run_id: r.root_run_id,
+          delegated_by_id: r.delegated_by_id,
           status: r.status,
           blocked_on: blocked_on(r, nil),
           step: r.step_count,
@@ -847,6 +863,7 @@ defmodule Harness.Drive do
     with {:ok, run} <- fetch(run_id) do
       mission = mission(run)
       verdict = run.verdict || %{}
+      formatting = Formatting.view(run)
 
       {:ok,
        %{
@@ -863,6 +880,7 @@ defmodule Harness.Drive do
            end,
          decision: verdict["decision"],
          answer: answer(run),
+         formatting: formatting,
          starting_check: StartingCheck.view(run),
          ended: %{status: run.status, error_code: run.error_code, repairs: run.repair_count},
          cost: %{
@@ -913,14 +931,18 @@ defmodule Harness.Drive do
          {:ok, decided} <- accept(run, opts[:note], opts),
          {:ok, decided} <-
            record_signed(run, workspace, opts[:digest], fingerprint, opts, decided) do
-      commit_accepted(run, decided, accepted_tree)
+      result = commit_accepted(run, decided, accepted_tree)
+      Formatting.record_run(run.id)
+      result
     end
   end
 
   def decide(run_id, :reject, opts) do
     with {:ok, run} <- fetch(run_id),
          :ok <- require_text(opts[:reason], :reason_required) do
-      apply_decision(run, :reject, opts[:reason])
+      result = apply_decision(run, :reject, opts[:reason])
+      Formatting.record_run(run.id)
+      result
     end
   end
 

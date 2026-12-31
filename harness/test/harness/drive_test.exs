@@ -299,6 +299,247 @@ defmodule Harness.DriveTest do
                Drive.decide(run_id, :accept, digest: digest, actor: @owner)
     end
 
+    test "the verdict lists unformatted Elixir files the run changed", %{
+      repo: repo,
+      key: key,
+      workspace: workspace
+    } do
+      File.write!(Path.join(repo, "mix.exs"), """
+      defmodule TaskRepo.MixProject do
+        use Mix.Project
+        def project, do: [app: :task_repo, version: "0.1.0", deps: []]
+      end
+      """)
+
+      File.write!(Path.join(repo, ".formatter.exs"), "[inputs: [\"lib/**/*.ex\"]]\n")
+      git!(repo, ["add", "mix.exs", ".formatter.exs"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "mix"])
+
+      if Harness.Execution.ClosedChildView.available?() do
+        ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+        assert {:ok, %{run_id: run_id}} =
+                 Drive.submit(@task,
+                   workspace: workspace.id,
+                   agent: key,
+                   variables: %{"_harness_child_view" => "closed"}
+                 )
+
+        File.mkdir_p!(Path.join(repo, "lib"))
+        File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
+
+        File.write!(
+          Path.join(repo, "lib/greeting.ex"),
+          "defmodule Greeting do\n  def hi, do:  :hi\nend\n"
+        )
+
+        assert {:ok, %{formatting: %{result: "not_known", reason: "this run was not checked"}}} =
+                 Drive.verdict(run_id)
+
+        parent = self()
+        handler = "format-count-#{System.unique_integer([:positive])}"
+
+        :telemetry.attach(
+          handler,
+          [:harness, :drive, :formatting],
+          fn _event, _measurements, _metadata, pid -> send(pid, :format_check) end,
+          parent
+        )
+
+        on_exit(fn -> :telemetry.detach(handler) end)
+
+        assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+        assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+        assert_receive :format_check, 5_000
+        refute_receive :format_check, 100
+
+        assert {:ok,
+                %{formatting: %{result: "not_formatted", unformatted: unformatted, unchecked: []}}} =
+                 Drive.verdict(run_id)
+
+        assert "lib/greeting.ex" in unformatted
+
+        assert {:ok, %{formatting: %{result: "not_formatted"}}} = Drive.verdict(run_id)
+        refute_receive :format_check, 100
+      end
+    end
+
+    test "a run waiting for review shows formatting and its digest; a repair rechecks after the file is formatted",
+         %{
+           repo: repo,
+           key: key,
+           workspace: workspace
+         } do
+      done = Application.get_env(:harness, Harness.Mission.DoneCondition)
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _worktree, _specs -> [] end
+      )
+
+      on_exit(fn ->
+        if done,
+          do: Application.put_env(:harness, Harness.Mission.DoneCondition, done),
+          else: Application.delete_env(:harness, Harness.Mission.DoneCondition)
+      end)
+
+      File.write!(Path.join(repo, "mix.exs"), """
+      defmodule TaskRepo.MixProject do
+        use Mix.Project
+        def project, do: [app: :task_repo, version: "0.1.0", deps: []]
+      end
+      """)
+
+      File.write!(Path.join(repo, ".formatter.exs"), "[inputs: [\"lib/**/*.ex\"]]\n")
+      git!(repo, ["add", "mix.exs", ".formatter.exs"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "mix"])
+
+      if Harness.Execution.ClosedChildView.available?() do
+        ScriptedModel.script!([
+          "SYNTHETIC: done.",
+          "SYNTHETIC: done.",
+          "SYNTHETIC: repaired.",
+          "SYNTHETIC: repaired."
+        ])
+
+        assert {:ok, %{run_id: run_id}} =
+                 Drive.submit(@task,
+                   workspace: workspace.id,
+                   agent: key,
+                   variables: %{"_harness_child_view" => "closed"}
+                 )
+
+        File.mkdir_p!(Path.join(repo, "lib"))
+        File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
+
+        File.write!(
+          Path.join(repo, "lib/greeting.ex"),
+          "defmodule Greeting do\n  def hi, do:  :hi\nend\n"
+        )
+
+        parent = self()
+        handler = "format-wait-#{System.unique_integer([:positive])}"
+
+        :telemetry.attach(
+          handler,
+          [:harness, :drive, :formatting],
+          fn _event, _measurements, _metadata, pid -> send(pid, :format_check) end,
+          parent
+        )
+
+        on_exit(fn -> :telemetry.detach(handler) end)
+
+        assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+        assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+        assert_receive :format_check, 5_000
+
+        assert {:ok, %{status: :waiting, blocked_on: "review"}} = Drive.status(run_id)
+        assert {:ok, %{digest: old_digest}} = Drive.diff(run_id)
+
+        assert {:ok,
+                %{
+                  formatting: %{
+                    result: "not_formatted",
+                    unformatted: ["lib/greeting.ex"],
+                    unchecked: [],
+                    digest: ^old_digest
+                  }
+                }} = Drive.verdict(run_id)
+
+        assert {:ok, %{status: :queued, decision: :repair}} =
+                 Drive.decide(run_id, :repair, note: "format the greeting", actor: @owner)
+
+        File.write!(
+          Path.join(repo, "lib/greeting.ex"),
+          "defmodule Greeting do\n  def hi, do: :hi\nend\n"
+        )
+
+        assert :ok = step_until_waiting(run_id, 20)
+        assert_receive :format_check, 5_000
+        assert {:ok, %{status: :waiting, blocked_on: "review"}} = Drive.status(run_id)
+        assert {:ok, %{digest: new_digest}} = Drive.diff(run_id)
+        assert new_digest != old_digest
+
+        assert {:ok,
+                %{
+                  formatting: %{
+                    result: "formatted",
+                    unformatted: [],
+                    unchecked: [],
+                    digest: ^new_digest
+                  }
+                }} = Drive.verdict(run_id)
+
+        assert {:ok, %{status: :completed}} =
+                 Drive.decide(run_id, :accept, digest: new_digest, actor: @owner)
+
+        refute_receive :format_check, 100
+
+        assert {:ok, %{formatting: %{result: "formatted", digest: ^new_digest}}} =
+                 Drive.verdict(run_id)
+      end
+    end
+
+    test "a hanging formatter times out, the run ends and the verdict is unchanged", %{
+      repo: repo,
+      key: key,
+      workspace: workspace
+    } do
+      old_timeout = Application.get_env(:harness, :format_timeout_ms)
+      Application.put_env(:harness, :format_timeout_ms, 300)
+
+      on_exit(fn ->
+        if old_timeout,
+          do: Application.put_env(:harness, :format_timeout_ms, old_timeout),
+          else: Application.delete_env(:harness, :format_timeout_ms)
+      end)
+
+      File.write!(Path.join(repo, "mix.exs"), """
+      defmodule TaskRepo.MixProject do
+        use Mix.Project
+        def project, do: [app: :task_repo, version: "0.1.0", deps: []]
+      end
+      """)
+
+      File.write!(
+        Path.join(repo, ".formatter.exs"),
+        "Process.sleep(60_000)\n[inputs: [\"lib/**/*.ex\"]]\n"
+      )
+
+      git!(repo, ["add", "mix.exs", ".formatter.exs"])
+      git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "mix"])
+
+      if Harness.Execution.ClosedChildView.available?() do
+        ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+        assert {:ok, %{run_id: run_id}} =
+                 Drive.submit(@task,
+                   workspace: workspace.id,
+                   agent: key,
+                   variables: %{"_harness_child_view" => "closed"}
+                 )
+
+        File.mkdir_p!(Path.join(repo, "lib"))
+        File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
+
+        File.write!(
+          Path.join(repo, "lib/greeting.ex"),
+          "defmodule Greeting do\n  def hi, do: :hi\nend\n"
+        )
+
+        assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+        assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+
+        assert {:ok,
+                %{
+                  verdict: "met",
+                  decision: nil,
+                  formatting: %{result: "not_known", reason: reason}
+                }} = Drive.verdict(run_id)
+
+        assert reason =~ "timed out"
+      end
+    end
+
     test "records the starting-tree check and shows it in status, runs and the verdict", %{
       workspace: workspace,
       key: key

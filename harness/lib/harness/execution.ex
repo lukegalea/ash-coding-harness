@@ -260,6 +260,26 @@ defmodule Harness.Execution do
         change(set_attribute(:accepted_tree, arg(:accepted_tree)))
       end
 
+      update :record_formatting do
+        description(
+          "Stores the finished run's formatting check result in its variables (set once by the run completion hook)."
+        )
+
+        require_atomic?(false)
+        argument(:formatting, :map, allow_nil?: false, public?: true)
+
+        change(fn changeset, _context ->
+          variables = changeset.data.variables || %{}
+          formatting = changeset.arguments.formatting
+
+          Ash.Changeset.force_change_attribute(
+            changeset,
+            :variables,
+            Map.put(variables, "_harness_formatting", formatting)
+          )
+        end)
+      end
+
       update :reap_deadline do
         description("""
         Fail a run parked past its deadline. The vendor enforces the
