@@ -490,15 +490,23 @@ defmodule Harness.Drive.Integration do
       )
 
     case Checkout.git(common, ["worktree", "add", "--detach", "--quiet", dir, commit]) do
-      {:ok, _} -> {:ok, dir}
-      {:error, reason} -> {:error, "cannot create the base worktree: #{reason}"}
+      {:ok, _} ->
+        _ = Harness.Execution.WorkspaceGit.remember(dir)
+        {:ok, dir}
+
+      {:error, reason} ->
+        {:error, "cannot create the base worktree: #{reason}"}
     end
   end
 
   defp drop_worktree(common, dir) do
     case Checkout.git(common, ["worktree", "remove", "--force", dir]) do
-      {:ok, _} -> :ok
-      {:error, reason} -> {:error, "cannot remove the base worktree #{dir}: #{reason}"}
+      {:ok, _} ->
+        Harness.Execution.WorkspaceGit.forget(dir)
+        :ok
+
+      {:error, reason} ->
+        {:error, "cannot remove the base worktree #{dir}: #{reason}"}
     end
   end
 

@@ -253,10 +253,14 @@ defmodule Harness.Mission.ExUnitCheck do
   end
 
   defp extract_base_test_tree(worktree, root, base_rev, repo_test) do
-    case System.cmd("git", ["-C", worktree, "archive", "--format=tar", base_rev, "--", repo_test],
-           stderr_to_stdout: false
-         ) do
-      {tar, 0} when byte_size(tar) > 0 ->
+    case Harness.Execution.WorkspaceGit.run(worktree, [
+           "archive",
+           "--format=tar",
+           base_rev,
+           "--",
+           repo_test
+         ]) do
+      {:ok, tar} when byte_size(tar) > 0 ->
         tar_file = Path.join(root, "base.tar")
         extract = Path.join(root, "base")
         File.write!(tar_file, tar)

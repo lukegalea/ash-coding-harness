@@ -46,6 +46,7 @@ defmodule Harness.Mission.WorkspaceOps do
       # No `| tail` inside the command: a pipe would make the exit status
       # the pipe's (always 0), masking a failed compile. `shell/3` keeps the
       # real exit code and we trim the log tail here.
+      _ = Harness.Execution.WorkspaceGit.remember(worktree_dir)
       {:ok, worktree_dir, tail_lines(out, 5)}
     end
   end
@@ -56,11 +57,23 @@ defmodule Harness.Mission.WorkspaceOps do
 
     Pool.stop_for(worktree_path)
 
-    git(worktree_parent, ["worktree", "remove", "--force", worktree_path])
+    Harness.Execution.WorkspaceGit.run_common(worktree_path, [
+      "worktree",
+      "remove",
+      "--force",
+      worktree_path
+    ])
 
     # `worktree remove` keeps the branch; delete it (create_worktree named
     # it `ws-<basename>`), or every acceptance/pool run leaks one.
-    git(worktree_parent, ["branch", "-D", "ws-" <> Path.basename(worktree_path)])
+    Harness.Execution.WorkspaceGit.run_common(worktree_path, [
+      "branch",
+      "-D",
+      "ws-" <> Path.basename(worktree_path)
+    ])
+
+    _ = worktree_parent
+    Harness.Execution.WorkspaceGit.forget(worktree_path)
 
     if db_name in [nil, ""] do
       :ok
@@ -254,9 +267,9 @@ defmodule Harness.Mission.WorkspaceOps do
 
   defp git_lines(base, args) do
     try do
-      case System.cmd("git", ["-C", base | args], stderr_to_stdout: true) do
-        {out, 0} -> {:ok, String.split(out, "\n", trim: true)}
-        {_out, _code} -> :not_git
+      case Harness.Execution.WorkspaceGit.run(base, args) do
+        {:ok, out} -> {:ok, String.split(out, "\n", trim: true)}
+        {:error, _} -> :not_git
       end
     rescue
       _ -> :not_git
@@ -432,10 +445,7 @@ defmodule Harness.Mission.WorkspaceOps do
   end
 
   defp git(cwd, args) do
-    command =
-      "timeout -k 30 300 sh -c #{quote_shell("git " <> Enum.map_join(args, " ", &quote_shell/1))}"
-
-    case run(cwd, command, 40) do
+    case Harness.Execution.WorkspaceGit.run(cwd, args) do
       {:ok, _out} -> :ok
       {:error, reason} -> {:error, reason}
     end

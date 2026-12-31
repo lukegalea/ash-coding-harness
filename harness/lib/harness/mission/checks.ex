@@ -326,9 +326,14 @@ defmodule Harness.Mission.Checks do
   # make `git status` silent switched off on the command line, which wins over any config the
   # agent wrote.
   defp git_cmd(worktree) do
-    "git --no-pager --git-dir=#{quote_shell(Path.join(worktree, ".git"))} --work-tree=#{quote_shell(worktree)} " <>
-      "-c safe.directory='*' -c core.fsmonitor=false -c core.excludesFile=/dev/null " <>
-      "-c core.hooksPath=/dev/null -c core.untrackedCache=false -c core.sparseCheckout=false"
+    case Harness.Execution.WorkspaceGit.command_prefix(worktree) do
+      {:ok, prefix} ->
+        prefix <>
+          " -c safe.directory='*' -c core.excludesFile=/dev/null -c core.untrackedCache=false -c core.sparseCheckout=false"
+
+      {:error, _} ->
+        "false"
+    end
   end
 
   @doc false

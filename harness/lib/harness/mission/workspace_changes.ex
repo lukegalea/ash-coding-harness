@@ -38,11 +38,20 @@ defmodule Harness.Mission.Workspace.Changes.Worktree do
 
       case Harness.Mission.WorkspaceOps.create_worktree(project_root, path, base) do
         {:ok, worktree, _out} ->
+          _ = Harness.Execution.WorkspaceGit.remember(worktree)
+
+          git_attrs =
+            case Harness.Execution.WorkspaceGit.record_attributes(worktree) do
+              {:ok, attrs} -> attrs
+              _ -> %{}
+            end
+
           changeset
           |> Ash.Changeset.change_attributes(
-            path: worktree,
-            status: :ready,
-            ready_at: DateTime.utc_now()
+            Map.merge(
+              %{path: worktree, status: :ready, ready_at: DateTime.utc_now()},
+              git_attrs
+            )
           )
 
         {:error, reason} ->
@@ -52,6 +61,38 @@ defmodule Harness.Mission.Workspace.Changes.Worktree do
           )
       end
     end
+  end
+end
+
+defmodule Harness.Mission.Workspace.Changes.RecordGit do
+  @moduledoc """
+  Records the worktree's absolute git dir and common git dir when a workspace
+  is provisioned, before any agent can write to the worktree. A linked
+  worktree's `.git` file and `commondir` are later checked against this record.
+  """
+  use Ash.Resource.Change
+
+  @impl true
+  def change(changeset, _options, _context) do
+    if changeset.action && changeset.action.name == :provision do
+      path = Ash.Changeset.get_attribute(changeset, :path)
+
+      case path && Harness.Execution.WorkspaceGit.record_attributes(path) do
+        {:ok, attrs} ->
+          _ = Harness.Execution.WorkspaceGit.remember(path)
+          Ash.Changeset.change_attributes(changeset, attrs)
+
+        _ ->
+          changeset
+      end
+    else
+      changeset
+    end
+  end
+
+  @impl true
+  def atomic(changeset, options, context) do
+    {:ok, change(changeset, options, context)}
   end
 end
 

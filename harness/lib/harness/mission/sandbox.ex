@@ -222,8 +222,8 @@ defmodule Harness.Mission.Sandbox do
   end
 
   defp mix_lock_sha(worktree, commit) do
-    case System.cmd("git", ["-C", worktree, "show", "#{commit}:mix.lock"], stderr_to_stdout: true) do
-      {blob, 0} -> {:ok, Base.encode16(:crypto.hash(:sha256, blob), case: :lower)}
+    case Harness.Execution.WorkspaceGit.run(worktree, ["show", "#{commit}:mix.lock"]) do
+      {:ok, blob} -> {:ok, Base.encode16(:crypto.hash(:sha256, blob), case: :lower)}
       _ -> :error
     end
   end
@@ -364,31 +364,26 @@ defmodule Harness.Mission.Sandbox do
     end
   end
 
-  defp git_out(worktree, args) do
-    case System.cmd("git", ["-C", worktree | args], stderr_to_stdout: true) do
-      {out, 0} -> {:ok, out}
-      {out, _} -> {:error, String.trim(out)}
-    end
-  end
+  defp git_out(worktree, args), do: Harness.Execution.WorkspaceGit.run(worktree, args)
 
   defp git_in(worktree, args) do
-    case System.cmd("git", ["-C", worktree | args], stderr_to_stdout: true) do
-      {_, 0} -> {:ok, nil}
-      {out, _} -> {:error, String.trim(out)}
+    case Harness.Execution.WorkspaceGit.run(worktree, args) do
+      {:ok, _} -> {:ok, nil}
+      {:error, reason} -> {:error, reason}
     end
   end
 
   defp drop_ref(worktree, ref) do
-    System.cmd("git", ["-C", worktree, "update-ref", "-d", ref], stderr_to_stdout: true)
+    Harness.Execution.WorkspaceGit.run_cmd(worktree, ["update-ref", "-d", ref])
     :ok
   end
 
   # --- the request ------------------------------------------------------------
 
   defp head_commit(worktree) do
-    case System.cmd("git", ["-C", worktree, "rev-parse", "HEAD"], stderr_to_stdout: true) do
-      {sha, 0} -> {:ok, String.trim(sha)}
-      {out, _} -> {:error, "cannot read HEAD: #{String.trim(out)}"}
+    case Harness.Execution.WorkspaceGit.run(worktree, ["rev-parse", "HEAD"]) do
+      {:ok, sha} -> {:ok, String.trim(sha)}
+      {:error, reason} -> {:error, "cannot read HEAD: #{reason}"}
     end
   end
 
@@ -397,10 +392,8 @@ defmodule Harness.Mission.Sandbox do
   defp bundle(worktree, ref) do
     file = Path.join(System.tmp_dir!(), "sandbox-bundle-" <> random_hex(8) <> ".bundle")
 
-    case System.cmd("git", ["-C", worktree, "bundle", "create", file, ref],
-           stderr_to_stdout: true
-         ) do
-      {_, 0} ->
+    case Harness.Execution.WorkspaceGit.run(worktree, ["bundle", "create", file, ref]) do
+      {:ok, _} ->
         case File.stat(file) do
           {:ok, %{size: size}} when size <= @max_bundle_bytes ->
             {:ok, file}
