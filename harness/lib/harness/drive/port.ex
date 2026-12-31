@@ -19,6 +19,11 @@ defmodule Harness.Drive.Port do
 
   An answer the port could not give is `{:error, _}` or `{:not_found, _}`, never a value a check
   could mistake for a measured one (the ontology grader's rule: unknown is never `in`).
+
+  The port runs as a harness child (`Harness.Execution.ChildEnv`): no inherited
+  harness variables or credentials, the strict profile's clean list, and its own
+  process view through the `sh` shim where the host allows one. `:env` entries
+  are passed as extra variables on top of that environment.
   """
 
   @default_timeout_ms 180_000
@@ -70,8 +75,20 @@ defmodule Harness.Drive.Port do
   # The contract's per-call time limit. `System.cmd` takes no deadline on
   # this runtime, so the call runs in a task that a hang cannot outwait:
   # past the limit the task is killed and the call is a timeout.
+  #
+  # The launcher is an outer `/bin/sh` that execs an inner `sh -c`: the inner
+  # `sh` is resolved through ChildEnv's shim, so the port runs in the child's
+  # environment and (where the host allows) its own process view.
   defp run(exe, argv, root, env, timeout) do
-    task = Task.async(fn -> System.cmd(exe, argv, cd: root, env: env) end)
+    inner = Enum.map_join([exe | argv], " ", &quote_shell/1)
+    full = "cd #{quote_shell(root)} && exec sh -c #{quote_shell("exec " <> inner)}"
+
+    task =
+      Task.async(fn ->
+        System.cmd("/bin/sh", ["-c", full],
+          env: Harness.Execution.ChildEnv.for_child(extra: env_pairs(env))
+        )
+      end)
 
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, {stdout, 0}} ->
@@ -96,6 +113,12 @@ defmodule Harness.Drive.Port do
   rescue
     e in ErlangError -> {:error, {:spawn_failed, Exception.message(e)}}
   end
+
+  defp env_pairs(env) do
+    for {name, value} <- env, is_binary(value), do: {to_string(name), value}
+  end
+
+  defp quote_shell(word), do: "'" <> String.replace(word, "'", "'\\''") <> "'"
 
   # Exit 0: exactly one JSON document. Empty stdout is read as no output;
   # output that does not parse is not an answer.

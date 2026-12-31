@@ -4,9 +4,10 @@ defmodule Harness.Daemons.Pool do
 
   One `ash_agent.serve` daemon per workspace worktree, on a registry port
   (4100-4119), run as a monitored task via `System.cmd` in the worktree's
-  `harness/` subdir (this Erlang build rejects the classic `:spawn` port
-  spec; the daemon writes its own pid to a pidfile for stop). Orphan
-  daemons from a previous run are adopted, not double-spawned. The durable
+  `harness/` subdir under the harness's child environment and its `sh` shim
+  (`Harness.Execution.ChildEnv`). The pidfile records the outer launcher's host
+  pid; stop kills that launcher, whose process view takes the daemon with it.
+  Orphan daemons from a previous run are adopted, not double-spawned. The durable
   mirror is `Harness.Mission.DaemonRegistry` (one row per worktree); the
   pool is the source of truth while the harness is up, and re-registers
   whatever the database says on start; daemons it did not spawn but that
@@ -20,6 +21,7 @@ defmodule Harness.Daemons.Pool do
   """
   use GenServer
 
+  alias Harness.Execution.ChildEnv
   alias Harness.Mission.DaemonRegistry
 
   require Logger
@@ -392,12 +394,15 @@ defmodule Harness.Daemons.Pool do
       pidfile = Path.join(System.tmp_dir!(), "harness-daemon-#{port}.pid")
       File.rm(pidfile)
 
-      # The `$$` written before `exec` is the daemon's own pid (exec keeps
-      # the pid); stop kills via the pidfile, because killing the task
-      # process only closes the shell's stdio, not the `mix` VM.
+      # `$$` here is this outer shell's host pid, written before the shell
+      # execs the shim: inside a private pid view `$$` would be namespaced.
+      # Stop kills this outer pid; the shim's process view takes the daemon
+      # down with it (and killing the task process alone only closes stdio).
+      inner = "exec mix ash_agent.serve --port #{port} --no-watch"
+
       cmd =
-        "cd #{Path.join(path, "harness")} && echo $$ > #{pidfile} && " <>
-          "exec mix ash_agent.serve --port #{port} --no-watch > #{log} 2>&1"
+        "cd #{quote_shell(Path.join(path, "harness"))} && echo $$ > #{quote_shell(pidfile)} && " <>
+          "exec sh -c #{quote_shell(inner)} > #{quote_shell(log)} 2>&1"
 
       case probe(port) do
         :ready ->
@@ -436,7 +441,14 @@ defmodule Harness.Daemons.Pool do
             register(path, port, nil, "failed")
             {:error, {:workspace_missing, path}}
           else
-            task = Task.async(fn -> System.cmd("/bin/sh", ["-c", cmd]) end)
+            task =
+              Task.async(fn ->
+                System.cmd("/bin/sh", ["-c", cmd], env: ChildEnv.for_child())
+              end)
+
+            # Monitored, not linked: killing the task on stop must not take
+            # the pool down with it.
+            Process.unlink(task.pid)
 
             entry = %{
               path: path,
@@ -595,8 +607,9 @@ defmodule Harness.Daemons.Pool do
   end
 
   defp kill_daemon(entry) do
-    # -9 the daemon by its OS pid (the `mix` VM behind the shell, from
-    # the pidfile), then the task process from within this VM.
+    # -9 the daemon's outer launcher pid from the pidfile (the process-view
+    # wrapper takes the daemon down with it), then the task process from
+    # within this VM.
     if entry.pidfile, do: kill_pidfile(entry.pidfile)
 
     if is_pid(entry.pid) do
@@ -711,6 +724,8 @@ defmodule Harness.Daemons.Pool do
         Logger.warning("daemon pool: registry write for #{path} failed: #{inspect(other)}")
     end
   end
+
+  defp quote_shell(word), do: "'" <> String.replace(word, "'", "'\\''") <> "'"
 
   defp pool_cfg(key, default) do
     case Application.get_env(:harness, :daemon_pool, %{}) do

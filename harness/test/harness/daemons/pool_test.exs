@@ -10,6 +10,8 @@ defmodule Harness.Daemons.PoolTest do
   use ExUnit.Case, async: false
 
   alias Harness.Daemons.Pool
+  alias Harness.Execution.ChildEnv
+  alias Harness.Execution.StrictProfile
 
   setup_all do
     # Tests run without the app booted (test_helper); the pool is an app
@@ -50,6 +52,131 @@ defmodule Harness.Daemons.PoolTest do
 
     assert Process.alive?(pid), "a foreign listener must not be killed"
     assert port == 4321
+  end
+
+  test "a spawned daemon runs under ChildEnv and in its own process view; stop kills the outer pid" do
+    saved_pool = Application.get_env(:harness, :daemon_pool)
+    saved_strict = Application.get_env(:harness, :strict_profile, false)
+
+    env_names = ["PATH", "HARNESS_MODEL_KEY", "PLANE_API_TOKEN", "SYNTH_PLAIN"]
+    saved_env = for name <- env_names, do: {name, System.get_env(name)}
+
+    on_exit(fn ->
+      if saved_pool,
+        do: Application.put_env(:harness, :daemon_pool, saved_pool),
+        else: Application.delete_env(:harness, :daemon_pool)
+
+      StrictProfile.set(saved_strict)
+
+      for {name, old} <- saved_env do
+        if old, do: System.put_env(name, old), else: System.delete_env(name)
+      end
+    end)
+
+    System.put_env("HARNESS_MODEL_KEY", "syn-pool-harness-key")
+    System.put_env("PLANE_API_TOKEN", "syn-pool-plane-token")
+    System.put_env("SYNTH_PLAIN", "syn-pool-plain")
+    base_path = System.get_env("PATH") || ""
+
+    dir = Harness.TestTmp.dir("pool-launch")
+    File.mkdir_p!(dir)
+    iso = ChildEnv.isolation()
+    beam_pid = System.pid()
+    profiles = if iso.available, do: [false, true], else: [false]
+
+    for strict? <- profiles do
+      StrictProfile.set(strict?)
+      worktree = Path.join(dir, "wt-#{strict?}")
+      harness_dir = Path.join(worktree, "harness")
+      fakebin = Path.join(dir, "bin-#{strict?}")
+      seen_file = Path.join(dir, "seen-#{strict?}.txt")
+      proc_file = Path.join(dir, "proc-#{strict?}.txt")
+      marker = Path.join(dir, "marker-#{strict?}.txt")
+      File.mkdir_p!(harness_dir)
+      File.mkdir_p!(fakebin)
+      File.write!(marker, "pool probe\n")
+
+      mix = Path.join(fakebin, "mix")
+
+      File.write!(
+        mix,
+        """
+        #!/bin/sh
+        env | sort > #{shq(seen_file)}
+        if [ -d /proc/#{beam_pid} ]; then echo visible > #{shq(proc_file)}; else echo hidden > #{shq(proc_file)}; fi
+        exec tail -f #{shq(marker)}
+        """
+      )
+
+      File.chmod!(mix, 0o755)
+      {:ok, sock} = :gen_tcp.listen(0, ip: {127, 0, 0, 1}, reuseaddr: true)
+      {:ok, free_port} = :inet.port(sock)
+      :gen_tcp.close(sock)
+
+      Application.put_env(:harness, :daemon_pool, %{
+        port_range: {free_port, free_port},
+        boot_timeout_ms: 50,
+        heartbeat_seconds: 3600,
+        idle_ttl_seconds: 3600
+      })
+
+      System.put_env("PATH", fakebin <> ":" <> base_path)
+
+      try do
+        assert {:ok, port} = Pool.ensure_running(worktree, 10_000)
+        assert wait_for(fn -> File.exists?(seen_file) and File.exists?(proc_file) end, 5_000)
+
+        seen =
+          seen_file
+          |> File.read!()
+          |> String.split("\n", trim: true)
+          |> Enum.map(fn line ->
+            case String.split(line, "=", parts: 2) do
+              [k, v] -> {k, v}
+              _ -> {line, ""}
+            end
+          end)
+          |> Map.new()
+
+        refute Map.has_key?(seen, "HARNESS_MODEL_KEY")
+        refute Map.has_key?(seen, "PLANE_API_TOKEN")
+
+        assert Map.get(seen, "SYNTH_PLAIN") ==
+                 if(strict?, do: nil, else: "syn-pool-plain")
+
+        assert String.trim(File.read!(proc_file)) ==
+                 if(iso.available, do: "hidden", else: "visible")
+
+        pidfile = Path.join(System.tmp_dir!(), "harness-daemon-#{port}.pid")
+        assert wait_for(fn -> File.exists?(pidfile) end, 5_000)
+        outer = pidfile |> File.read!() |> String.trim() |> String.to_integer()
+        assert outer > 1
+        assert File.exists?("/proc/#{outer}")
+        assert File.read_link("/proc/#{outer}/cwd") == {:ok, harness_dir}
+        assert pids_with(marker) != []
+
+        System.put_env("PATH", base_path)
+        assert :ok = Pool.stop_for(worktree)
+
+        assert wait_for(
+                 fn -> not File.exists?("/proc/#{outer}") and pids_with(marker) == [] end,
+                 5_000
+               )
+
+        refute File.exists?(pidfile)
+        assert Pool.port_for(worktree) == nil
+      after
+        System.put_env("PATH", base_path)
+        StrictProfile.set(saved_strict)
+        for pid <- pids_with(marker), do: System.cmd("kill", ["-9", pid])
+
+        try do
+          Pool.stop_for(worktree)
+        rescue
+          _ -> :ok
+        end
+      end
+    end
   end
 
   defp ghost_path do
@@ -135,5 +262,33 @@ defmodule Harness.Daemons.PoolTest do
       _ ->
         acc
     end
+  end
+
+  defp shq(word), do: "'" <> String.replace(word, "'", "'\\''") <> "'"
+
+  defp wait_for(fun, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    do_wait_for(fun, deadline)
+  end
+
+  defp do_wait_for(fun, deadline) do
+    cond do
+      fun.() ->
+        true
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        false
+
+      true ->
+        Process.sleep(50)
+        do_wait_for(fun, deadline)
+    end
+  end
+
+  defp pids_with(marker) do
+    for path <- Path.wildcard("/proc/[0-9]*/cmdline"),
+        {:ok, binary} <- [File.read(path)],
+        String.contains?(binary, marker),
+        do: path |> Path.dirname() |> Path.basename()
   end
 end

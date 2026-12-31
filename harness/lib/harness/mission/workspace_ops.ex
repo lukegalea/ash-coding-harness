@@ -399,7 +399,7 @@ defmodule Harness.Mission.WorkspaceOps do
   @spec run(String.t(), String.t(), pos_integer()) :: {:ok, String.t()} | {:error, term()}
 
   defp run(cwd, command, tail_lines) do
-    full = "cd #{quote_shell(cwd)} && #{command} 2>&1"
+    full = "cd #{quote_shell(cwd)} && sh -c #{quote_shell(command)} 2>&1"
 
     result =
       try do

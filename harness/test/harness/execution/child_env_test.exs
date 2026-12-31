@@ -8,6 +8,7 @@ defmodule Harness.Execution.ChildEnvTest do
   """
   use ExUnit.Case, async: false
 
+  alias Harness.Drive.Port
   alias Harness.Drive.Setup
   alias Harness.Execution.ChildEnv
   alias Harness.Execution.StrictProfile
@@ -416,6 +417,51 @@ defmodule Harness.Execution.ChildEnvTest do
         seen = seen(root)
         clean(seen)
         assert seen["SYNTH_PLAIN"] == expect_plain
+      end
+    end
+
+    test "the port client: no credential in either profile; env opts arrive; own process view",
+         %{dir: dir} do
+      bin = Path.join(dir, "bin")
+      File.mkdir_p!(bin)
+      beam_pid = System.pid()
+
+      script = """
+      #!/usr/bin/env python3
+      import json, os
+      print(json.dumps({
+        "harness_key": os.environ.get("HARNESS_MODEL_KEY"),
+        "plane_token": os.environ.get("PLANE_API_TOKEN"),
+        "plain": os.environ.get("SYNTH_PLAIN"),
+        "now": os.environ.get("P2P_NOW"),
+        "beam_visible": os.path.exists("/proc/#{beam_pid}"),
+      }))
+      """
+
+      port = Path.join(bin, "p2p")
+      File.write!(port, script)
+      File.chmod!(port, 0o755)
+      iso = ChildEnv.isolation()
+
+      profiles =
+        if iso.available,
+          do: [{false, "syn-plain-value"}, {true, nil}],
+          else: [{false, "syn-plain-value"}]
+
+      for {strict?, expect_plain} <- profiles do
+        assert {:ok, out} =
+                 in_profile(strict?, fn ->
+                   Port.call(dir, "ask", [], nil, env: %{"P2P_NOW" => "2029-12-31T00:00:00Z"})
+                 end)
+
+        assert out["harness_key"] == nil
+        assert out["plane_token"] == nil
+        assert out["plain"] == expect_plain
+        assert out["now"] == "2029-12-31T00:00:00Z"
+
+        if iso.available do
+          refute out["beam_visible"], "the port child could see the harness process"
+        end
       end
     end
 
