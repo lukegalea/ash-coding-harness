@@ -83,8 +83,8 @@ defmodule Harness.RepoFile do
   end
 
   effects do
-    action(:list_files, kind: :read, read_only?: true, open_world?: false)
-    action(:read_file, kind: :read, read_only?: true, open_world?: false)
+    action(:list_files, kind: :read, read_only?: true, open_world?: false, needs: [:fs])
+    action(:read_file, kind: :read, read_only?: true, open_world?: false, needs: [:fs])
   end
 
   policies do
