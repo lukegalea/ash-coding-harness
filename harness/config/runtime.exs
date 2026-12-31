@@ -56,6 +56,18 @@ local_model =
   (model_selection && model_selection.model_id) ||
     System.get_env("HARNESS_AGENT_MODEL", "local-coder/qwen3.8-27b")
 
+# The served model name of a local serve: an OpenAI-compatible serve answers to
+# the name it advertises (GET /v1/models). The registry's `model` and `llm_db`
+# stay the harness's identity for the local model (the overlay, the declared
+# revision, the price and context lookups), and HARNESS_LOCAL_MODEL only says
+# what the serve calls it when the two differ (e.g. incoai/Qwen3.8-27B-Splash).
+# A cloud selection is never overridden.
+local_model =
+  case {model_selection && model_selection.cloud?, System.get_env("HARNESS_LOCAL_MODEL")} do
+    {false, name} when is_binary(name) and name != "" -> name
+    _ -> local_model
+  end
+
 local_api_key =
   (model_selection && not model_selection.cloud? && model_selection.api_key) ||
     System.get_env("HARNESS_API_KEY", "local")
