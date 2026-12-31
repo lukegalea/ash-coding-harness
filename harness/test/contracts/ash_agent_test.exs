@@ -38,7 +38,7 @@ defmodule Harness.Contracts.AshAgentTest do
   @owner Identity.owner_actor()
 
   @doc "The commits this file was written against (`Harness.Contracts.PinsTest` compares them with vendor/PINS.md)."
-  def pins, do: [ash_agent: "3632f8cc910b3bdf016208f28720e3d7d44b449d"]
+  def pins, do: [ash_agent: "69071ff35b6e2f457c86065d0a9e2fd14eab3f31"]
 
   defmodule LeaseProbe do
     @moduledoc false
