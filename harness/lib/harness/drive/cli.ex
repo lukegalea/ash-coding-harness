@@ -19,6 +19,7 @@ defmodule Harness.Drive.CLI do
       harness reject <run> --reason <text>
       harness repair <run> --note <text>
       harness cancel <run>
+      harness close <run> --reason <text>
 
   Every answer is one JSON object. Success exits 0 and carries the verb's data; a refusal or an
   error exits 1 with `{"error": ...}`; a command line that is not one of these exits 2 with the usage.
@@ -270,6 +271,11 @@ defmodule Harness.Drive.CLI do
   defp dispatch(["diff", run], _opts), do: Drive.diff(run)
   defp dispatch(["verdict", run], _opts), do: Drive.verdict(run)
   defp dispatch(["cancel", run], _opts), do: Drive.cancel(run)
+
+  defp dispatch(["close", run | rest], _opts) do
+    with {:ok, flags} <- flags_or_usage(rest), do: Drive.close(run, reason: flags["reason"])
+  end
+
   defp dispatch(["release", run], _opts), do: Drive.release(run)
 
   defp dispatch(["accept", run | rest], _opts) do

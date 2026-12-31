@@ -38,5 +38,6 @@ defmodule Harness.Domain do
     resource(Harness.Work.Assertion)
     resource(Harness.Work.Outbound)
     resource(Harness.Drive.Landing)
+    resource(Harness.Drive.Closure)
   end
 end
