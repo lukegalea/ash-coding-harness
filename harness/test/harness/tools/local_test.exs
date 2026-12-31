@@ -45,6 +45,115 @@ defmodule Harness.Tools.LocalTest do
     end
   end
 
+  describe "run_tests/2 with a task's declared ExUnit check" do
+    setup do
+      %{dir: Harness.TestTmp.setup_dir("local-exunit-test")}
+    end
+
+    defp git!(dir, args) do
+      {out, 0} =
+        System.cmd("git", ["-C", dir | args],
+          stderr_to_stdout: true,
+          env: [{"GIT_CONFIG_GLOBAL", "/dev/null"}, {"GIT_CONFIG_SYSTEM", "/dev/null"}]
+        )
+
+      String.trim(out)
+    end
+
+    test "runs the task's exunit check against the candidate code: failing before the fix, passing after",
+         %{dir: dir} do
+      File.write!(Path.join(dir, "mix.exs"), """
+      defmodule CalcPractice.MixProject do
+        use Mix.Project
+
+        def project do
+          [app: :calc_practice, version: "0.1.0", elixir: "~> 1.18", deps: []]
+        end
+      end
+      """)
+
+      File.mkdir_p!(Path.join(dir, "lib"))
+      File.mkdir_p!(Path.join(dir, "test"))
+
+      File.write!(Path.join(dir, "lib/calc.ex"), """
+      defmodule Calc do
+        def add(a, b), do: a - b
+      end
+      """)
+
+      File.write!(Path.join(dir, "test/test_helper.exs"), "ExUnit.start()\n")
+
+      File.write!(Path.join(dir, "test/calc_test.exs"), """
+      defmodule CalcTest do
+        use ExUnit.Case
+
+        test "adds two numbers" do
+          assert Calc.add(2, 3) == 5
+        end
+      end
+      """)
+
+      git!(dir, ["init", "-q", "-b", "main"])
+      git!(dir, ["add", "mix.exs", "lib/calc.ex", "test/test_helper.exs", "test/calc_test.exs"])
+      git!(dir, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base"])
+
+      task_md = """
+      ---
+      title: Fix add
+      scope:
+      - lib/**
+      exunit:
+        suite: unit
+        test: test/calc_test.exs::adds two numbers
+      ---
+      Fix Calc.add.
+      """
+
+      assert {:ok, task} = Harness.Drive.Task.parse(task_md)
+      mission = Harness.Drive.Task.to_item(task, "practice")
+
+      spec =
+        mission
+        |> Harness.Mission.DoneCondition.check_specs("HEAD")
+        |> Enum.find(&(&1["kind"] == "exunit"))
+
+      assert spec["id"] == "task-exunit"
+      assert spec["suite"] == "unit"
+      assert spec["test"] == "test/calc_test.exs::adds two numbers"
+      assert spec["base"] == "HEAD"
+
+      assert {:ok, before} = Local.run_tests(dir, %{"__task_exunit" => spec})
+      assert before.exit_status != 0
+      assert before.named_test.status == "failed"
+      assert before.named_test.test == "test/calc_test.exs::adds two numbers"
+      assert before.failure =~ "left:"
+      assert before.failure =~ "-1"
+      assert before.failure =~ "right: 5"
+
+      File.write!(Path.join(dir, "lib/calc.ex"), """
+      defmodule Calc do
+        def add(a, b), do: a + b
+      end
+      """)
+
+      assert {:ok, after_fix} = Local.run_tests(dir, %{"__task_exunit" => spec})
+      assert after_fix.exit_status == 0
+      assert after_fix.named_test.status == "passed"
+      assert after_fix.failure == nil
+    end
+  end
+
+  describe "run_tests/2 without a harness/ project" do
+    setup do
+      %{dir: Harness.TestTmp.setup_dir("local-no-harness")}
+    end
+
+    test "returns a plain sentence instead of empty output", %{dir: dir} do
+      assert {:ok, %{exit_status: 2, tail: tail}} = Local.run_tests(dir, %{})
+      assert tail =~ "project folder harness/ does not exist in this worktree"
+    end
+  end
+
   describe "list_files/2" do
     setup do
       root = Harness.TestTmp.dir("localfix")

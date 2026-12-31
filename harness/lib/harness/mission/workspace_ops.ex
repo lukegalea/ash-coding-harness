@@ -399,22 +399,28 @@ defmodule Harness.Mission.WorkspaceOps do
   @spec run(String.t(), String.t(), pos_integer()) :: {:ok, String.t()} | {:error, term()}
 
   defp run(cwd, command, tail_lines) do
-    full = "cd #{quote_shell(cwd)} && sh -c #{quote_shell(command)} 2>&1"
+    if File.dir?(cwd) do
+      # The group redirect covers `cd` as well as the command: when `cd`
+      # fails the model still gets the shell's message instead of empty output.
+      full = "(cd #{quote_shell(cwd)} && sh -c #{quote_shell(command)}) 2>&1"
 
-    result =
-      try do
-        System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child())
-      rescue
-        e -> {:spawn_failed, Exception.message(e)}
-      catch
-        kind, reason -> {:spawn_failed, "#{kind}: #{inspect(reason)}"}
+      result =
+        try do
+          System.cmd("/bin/sh", ["-c", full], env: Harness.Execution.ChildEnv.for_child())
+        rescue
+          e -> {:spawn_failed, Exception.message(e)}
+        catch
+          kind, reason -> {:spawn_failed, "#{kind}: #{inspect(reason)}"}
+        end
+
+      case result do
+        {:spawn_failed, msg} -> {:error, {:spawn_failed, msg}}
+        {out, 0} -> {:ok, tail_lines(out, tail_lines)}
+        {out, 124} -> {:error, {:timeout, tail_lines(out, tail_lines)}}
+        {out, code} -> {:error, {code, tail_lines(out, tail_lines)}}
       end
-
-    case result do
-      {:spawn_failed, msg} -> {:error, {:spawn_failed, msg}}
-      {out, 0} -> {:ok, tail_lines(out, tail_lines)}
-      {out, 124} -> {:error, {:timeout, tail_lines(out, tail_lines)}}
-      {out, code} -> {:error, {code, tail_lines(out, tail_lines)}}
+    else
+      {:error, {2, "The project folder #{Path.basename(cwd)}/ does not exist in this worktree."}}
     end
   end
 

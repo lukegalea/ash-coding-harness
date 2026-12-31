@@ -5,7 +5,7 @@ defmodule Harness.Tools.Local do
   `Harness.Mission.WorkspaceOps` API); they never touch the daemon.
   """
 
-  alias Harness.Mission.WorkspaceOps
+  alias Harness.Mission.{ExUnitCheck, WorkspaceOps}
   alias Harness.Tools.TestReport
 
   @doc "Read one worktree file (path-traversal-guarded)."
@@ -63,13 +63,19 @@ defmodule Harness.Tools.Local do
 
   A driven task's mission may declare its own test command (`Harness.Mission.TaskTest`, passed as
   `"__task_test"`): that runs instead, at the workspace root, and answers with its exit status and
-  output tail. `target` and `tag` are `mix test` arguments and do not apply to it.
+  output tail. When it declares an ExUnit check (`"__task_exunit"`, the same spec and base as the
+  done-condition), that check runs instead and returns the parsed report, the named test's status
+  and its failure text. `target` and `tag` are `mix test` arguments and do not apply to either.
   """
   def run_tests(workspace_path, %{"__task_test" => command}) when is_binary(command) do
     case WorkspaceOps.run_command(workspace_path, command) do
       {:ok, exit, output} -> {:ok, %{exit_status: exit, command: command, tail: output}}
       {:error, reason} -> {:error, {:run_tests, reason}}
     end
+  end
+
+  def run_tests(workspace_path, %{"__task_exunit" => spec}) when is_map(spec) do
+    {:ok, exunit_result(workspace_path, spec)}
   end
 
   def run_tests(workspace_path, args) do
@@ -83,6 +89,113 @@ defmodule Harness.Tools.Local do
       end
     end
   end
+
+  defp exunit_result(workspace_path, spec) do
+    check = ExUnitCheck.run(workspace_path, spec)
+    report = TestReport.parse(check["output"] || "")
+    {matching, reasons, status} = exunit_status(spec, check)
+    failure = exunit_failure(status, matching, reasons, report, check["output"] || "")
+
+    named = %{
+      test: spec["test"] || "ac:#{spec["ac"]}",
+      suite: spec["suite"],
+      status: status,
+      failure: failure,
+      reasons: reasons,
+      results: matching
+    }
+
+    report
+    |> Map.put(:exit_status, check["exit"])
+    |> Map.put(:command, check["command"])
+    |> Map.put(:check, check["id"])
+    |> Map.put(:test, named.test)
+    |> Map.put(:named_test, named)
+    |> Map.put(:failure, failure)
+  end
+
+  defp exunit_status(spec, check) do
+    if is_map(check["results"]) do
+      with %{"suite" => suite} = observation when is_binary(suite) <-
+             exunit_observation(spec),
+           %{"checks" => matching} = found <-
+             AshAcceptance.Checks.verdict(
+               %{
+                 "id" => observation["ac"] || :none,
+                 "check" => Map.take(observation, ["suite", "test"])
+               },
+               check["results"]
+             ) do
+        status =
+          cond do
+            matching == [] -> "missing"
+            Enum.any?(matching, &(&1["status"] == "failed")) -> "failed"
+            Enum.any?(matching, &(&1["status"] == "skipped")) -> "skipped"
+            Enum.all?(matching, &(&1["status"] == "passed")) -> "passed"
+            true -> "unknown"
+          end
+
+        {matching, found["reasons"] || [], status}
+      else
+        _no_results ->
+          reason = String.trim(check["output"] || "")
+
+          {[],
+           [
+             if(reason == "",
+               do: "no result was recorded for the ExUnit check",
+               else: reason
+             )
+           ], "unknown"}
+      end
+    else
+      reason = String.trim(check["output"] || "")
+
+      {[], [if(reason == "", do: "no result was recorded for the ExUnit check", else: reason)],
+       "unknown"}
+    end
+  end
+
+  defp exunit_observation(%{"suite" => suite} = spec) when is_binary(suite) do
+    cond do
+      is_binary(spec["test"]) ->
+        %{"type" => "exunit", "suite" => suite, "test" => spec["test"], "check" => spec["id"]}
+
+      is_binary(spec["ac"]) ->
+        %{"type" => "exunit", "suite" => suite, "ac" => spec["ac"], "check" => spec["id"]}
+
+      true ->
+        %{"type" => "exunit", "suite" => suite, "check" => spec["id"]}
+    end
+  end
+
+  defp exunit_observation(_spec), do: nil
+
+  defp exunit_failure(status, matching, reasons, report, output) do
+    names =
+      matching
+      |> Enum.map(&normalize_name(&1["name"]))
+      |> MapSet.new()
+
+    matched =
+      report.failures
+      |> Enum.filter(&MapSet.member?(names, normalize_name(&1.test)))
+      |> Enum.map_join("\n\n", & &1.message)
+
+    output = String.trim(output)
+
+    cond do
+      status == "passed" -> nil
+      status == "failed" and matched != "" -> matched
+      status in ["skipped", "missing"] and reasons != [] -> Enum.join(reasons, "; ")
+      output != "" -> output
+      reasons != [] -> Enum.join(reasons, "; ")
+      true -> nil
+    end
+  end
+
+  defp normalize_name(name) when is_binary(name), do: String.replace_prefix(name, "test ", "")
+  defp normalize_name(_name), do: nil
 
   @safe ~r/\A[A-Za-z0-9_.\/:-]+\z/
 
