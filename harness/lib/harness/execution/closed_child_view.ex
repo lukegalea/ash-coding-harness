@@ -57,10 +57,10 @@ defmodule Harness.Execution.ClosedChildView do
 
   def record(variables), do: record(variables || %{})
 
-  @doc "The view recorded on a run (`\"closed\"` or `\"open\"`)."
+  @doc "The view recorded on a run (`\"closed\"` or `\"open\"`); required means closed even without variables."
   @spec view(map() | nil) :: String.t()
-  def view(%{variables: variables}) when is_map(variables), do: view_for_variables(variables)
-  def view(_), do: "open"
+  def view(%{variables: variables}), do: view_for_variables(variables)
+  def view(_), do: if(required?(), do: "closed", else: "open")
 
   def view_for_variables(variables) when is_map(variables) do
     if required?() do
@@ -73,7 +73,7 @@ defmodule Harness.Execution.ClosedChildView do
     end
   end
 
-  def view_for_variables(_), do: "open"
+  def view_for_variables(_), do: if(required?(), do: "closed", else: "open")
 
   @doc "The view for a run id; a missing run is refused closed rather than silently open."
   @spec view_for_run_id(String.t() | nil) :: String.t()
