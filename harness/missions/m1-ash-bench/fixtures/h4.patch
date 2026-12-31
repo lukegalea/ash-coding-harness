@@ -148,7 +148,7 @@ index 04b10ba..374c152 100644
    end
 diff --git a/harness/test/harness/daemons/pool_test.exs b/harness/test/harness/daemons/pool_test.exs
 deleted file mode 100644
-index 9d3c2ff..0000000
+index 35f65dc..0000000
 --- a/harness/test/harness/daemons/pool_test.exs
 +++ /dev/null
 @@ -1,294 +0,0 @@
@@ -307,7 +307,7 @@ index 9d3c2ff..0000000
 -        assert outer > 1
 -        assert File.exists?("/proc/#{outer}")
 -        assert File.read_link("/proc/#{outer}/cwd") == {:ok, harness_dir}
--        assert pids_with(marker) != []
+-        assert wait_for(fn -> pids_with(marker) != [] end, 5_000)
 -
 -        System.put_env("PATH", base_path)
 -        assert :ok = Pool.stop_for(worktree)
