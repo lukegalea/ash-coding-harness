@@ -179,8 +179,7 @@ defmodule Harness.Drive.StartingCheckTest do
   end
 
   test "a check that cannot be copied records not_known and never runs in place" do
-    missing =
-      Path.join(System.tmp_dir!(), "no-such-workspace-#{System.unique_integer([:positive])}")
+    missing = Path.join(Harness.TestTmp.dir("starting-copy-missing"), "no-such-workspace")
 
     result = StartingCheck.run(task("echo mutated > mutated.txt"), missing, closed_view: false)
     assert result["result"] == "not_known"
