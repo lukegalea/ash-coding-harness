@@ -1227,4 +1227,3 @@ defmodule Harness.ToolCall do
     end
   end
 end
-

@@ -252,7 +252,6 @@ defmodule Harness.Dev.Seeds do
   - ash_reload: reload the daemon's view after code changes.
   """
 
-
   # The daemon-backed introspection toolset targets (AshAgentTools cards).
   # `ash_edit` is NOT one: it is the edit facade, not introspection.
   @introspection_targets ~w(
