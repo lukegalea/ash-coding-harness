@@ -18,12 +18,11 @@ defmodule Harness.Promotion do
       a person recorded on the run.
     * `Harness.Promotion.Residual` (`AshPromotion.Residual`) — the route a slot's
       `:unknown` takes: the judge, for a question.
-    * `Harness.Promotion.Peers` (`AshPromotion.Kind.Beam.Builder`) — the peer VM a
-      BEAM candidate prepares in.
 
-  `promote` and `rollback` are declared `approval: :confirm` (`AshAgent.Effects`);
-  the machinery acts (`build_shadow`, `purge`, `record_reading`, `demote_by_guard`,
-  `propose`, `verify`) run without asking, as the package's usage rules require.
+  This first merge is recording only: the seed opens the slot and admits its
+  initial judge resident, and no harness path promotes, rolls back or replays a
+  slot. The fragment acts stay declared for the package's usage rules; host
+  policies expose only reads, so an authorized caller cannot change a resident.
   """
 
   # Declared before the resources that reference it: a nested module compiles
@@ -94,8 +93,8 @@ defmodule Harness.Promotion do
     end
 
     policies do
-      policy do
-        description("owners manage promotion slots")
+      policy action_type(:read) do
+        description("owners read promotion slots; writes are seed-only")
         authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
@@ -121,13 +120,14 @@ defmodule Harness.Promotion do
         seed validation refuses everything else (`Harness.Promotion.Seed`).
         """)
 
-        accept []
-        argument :candidate_id, :uuid, allow_nil?: false
+        accept([])
+        argument(:candidate_id, :uuid, allow_nil?: false)
+        require_atomic?(false)
 
-        validate Harness.Promotion.Validations.SeedOnly
+        validate(Harness.Promotion.Validations.SeedOnly)
 
         change(set_attribute(:current_candidate_id, arg(:candidate_id)))
-        change AshPromotion.Changes.TouchSlotPointer
+        change(AshPromotion.Changes.TouchSlotPointer)
       end
     end
   end
@@ -166,8 +166,8 @@ defmodule Harness.Promotion do
     end
 
     policies do
-      policy do
-        description("owners manage promotion candidates")
+      policy action_type(:read) do
+        description("owners read promotion candidates; writes are seed-only")
         authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
@@ -184,9 +184,9 @@ defmodule Harness.Promotion do
     @moduledoc """
     One recorded comparison of a candidate against the seam journal: the host
     side of the `AshPromotion.ShadowRun` fragment in table `promotion_shadow_runs`.
-    The fragment carries the AshOban `:run_shadow` trigger over the
-    `ash_promotion_shadow` queue (`config/config.exs`); under test Oban is manual,
-    so a replay is recorded through the fragment's direct `:complete` path.
+    The fragment carries the AshOban `:run_shadow` trigger; its replay queue is
+    deliberately not configured in this recording-only step and no path builds
+    or runs a shadow. The table and fragment stay hosted as the package requires.
     """
     use Ash.Resource,
       domain: Harness.Domain,
@@ -224,8 +224,8 @@ defmodule Harness.Promotion do
     end
 
     policies do
-      policy do
-        description("owners manage promotion shadow runs")
+      policy action_type(:read) do
+        description("owners read promotion shadow runs; no replay path exists")
         authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
@@ -256,8 +256,8 @@ defmodule Harness.Promotion do
     end
 
     policies do
-      policy do
-        description("owners manage the seam journal")
+      policy action_type(:read) do
+        description("owners read the seam journal; the seam records only")
         authorize_if(actor_attribute_equals(:roles, ["owner"]))
       end
     end
@@ -283,14 +283,17 @@ defmodule Harness.Promotion do
       uuid_primary_key(:id)
 
       attribute :proposal_ref, :map do
-        allow_nil? false
-        public? true
-        description("The proposal ref the check was recorded for (`%{\"resource\", \"id\", \"digest\"}`).")
+        allow_nil?(false)
+        public?(true)
+
+        description(
+          "The proposal ref the check was recorded for (`%{\"resource\", \"id\", \"digest\"}`)."
+        )
       end
 
       attribute :check, :atom do
-        allow_nil? false
-        public? true
+        allow_nil?(false)
+        public?(true)
         constraints(one_of: [:unchecked, :passed, :failed, :errored, :incomplete])
       end
 

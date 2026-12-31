@@ -116,6 +116,7 @@ defmodule Harness.Promotion.Seed do
           {:error, :judge_off} -> {:ok, slot}
           {:error, reason} -> {:error, reason}
         end
+
       _resident ->
         {:ok, slot}
     end

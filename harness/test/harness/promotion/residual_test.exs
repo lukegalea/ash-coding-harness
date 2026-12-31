@@ -30,17 +30,19 @@ defmodule Harness.Promotion.ResidualTest do
     route = %{"kind" => "human_verdict", "target" => "somewhere.else"}
 
     assert {:unknown, "somewhere.else"} = Residual.route(route, @packet, %{})
-    assert {:unknown, "Harness.Mission.Judge"} = Residual.route(%{"kind" => "attention"}, @packet, %{})
+
+    assert {:unknown, "Harness.Mission.Judge"} =
+             Residual.route(%{"kind" => "attention"}, @packet, %{})
   end
 
   test "a question is answered by the judge; the judge off in this suite declines it" do
-    packet =
-      %{@packet | payload: %{"criterion" => %{"id" => "c1"}, "run" => %Harness.Execution.Run{}}}
+    route = %{"kind" => "question", "target" => "Harness.Mission.Judge"}
 
     # The judge is off: `Harness.Mission.Judge.fetch/0` is `:off`, so the judge
     # declines ("no judge is configured: a person decides") and the residual
     # stays unknown — the honest answer, never a guess.
-    packet = %{@packet | payload: %{"criterion" => %{"id" => "c1"}, "run_id" => nil}}
+    packet =
+      %{@packet | payload: %{"criterion" => %{"id" => "c1"}, "run" => %Harness.Execution.Run{}}}
 
     assert {:unknown, "Harness.Mission.Judge"} = Residual.route(route, packet, %{})
   end
@@ -55,7 +57,9 @@ defmodule Harness.Promotion.ResidualTest do
   end
 
   test "the verdict entry's own words decide the answer" do
-    assert {:ok, %{"verdict" => "met"}} = Question.map_verdict(%{"verdict" => "met", "id" => "c1"})
+    assert {:ok, %{"verdict" => "met"}} =
+             Question.map_verdict(%{"verdict" => "met", "id" => "c1"})
+
     assert {:ok, %{"verdict" => "not_met"}} = Question.map_verdict(%{"verdict" => "not_met"})
 
     # The judge declining: no verdict, or one that names no decision.

@@ -36,11 +36,13 @@ defmodule Harness.Promotion.ProposalsTest do
 
     on_exit(fn ->
       Ecto.Adapters.SQL.query!(Repo, "DELETE FROM promotion_check_records", [])
+
       Ecto.Adapters.SQL.query!(Repo, "DELETE FROM evidence WHERE run_id = $1", [
         Ecto.UUID.dump!(run_id)
       ])
 
       Ecto.Adapters.SQL.query!(Repo, "DELETE FROM runs WHERE id = $1", [Ecto.UUID.dump!(run_id)])
+
       Ecto.Adapters.SQL.query!(Repo, "DELETE FROM agent_versions WHERE id = $1", [
         Ecto.UUID.dump!(version_id)
       ])
@@ -59,7 +61,9 @@ defmodule Harness.Promotion.ProposalsTest do
       assert {:ok, :passed, nil} = Proposals.check(ref(run_id), %{})
     end
 
-    test "a check that did not exit 0 is failed, with the check's id as the code", %{run_id: run_id} do
+    test "a check that did not exit 0 is failed, with the check's id as the code", %{
+      run_id: run_id
+    } do
       record(run_id, [
         %{"id" => "suite", "kind" => "test", "exit" => 0},
         %{"id" => "compile", "kind" => "compile", "exit" => 1}
@@ -68,7 +72,9 @@ defmodule Harness.Promotion.ProposalsTest do
       assert {:ok, :failed, "failed:compile"} = Proposals.check(ref(run_id), %{})
     end
 
-    test "a check with no exit produced no verdict and is errored, never failed", %{run_id: run_id} do
+    test "a check with no exit produced no verdict and is errored, never failed", %{
+      run_id: run_id
+    } do
       record(run_id, [%{"id" => "suite", "kind" => "test", "exit" => 0}, %{"id" => "sandbox"}])
       assert {:ok, :errored, "errored:sandbox"} = Proposals.check(ref(run_id), %{})
     end
@@ -102,25 +108,36 @@ defmodule Harness.Promotion.ProposalsTest do
       assert {:ok, :approved} = Proposals.disposition(ref(run_id, digest), %{})
     end
 
-    test "an acceptance bound to another digest is not this proposal's approval", %{run_id: run_id} do
+    test "an acceptance bound to another digest is not this proposal's approval", %{
+      run_id: run_id
+    } do
       accept!(run_id, "diff-" <> Ecto.UUID.generate())
       assert {:ok, :proposed} = Proposals.disposition(ref(run_id, "diff-other"), %{})
     end
 
     test "a ref with no digest cannot bind an approval and is malformed", %{run_id: run_id} do
       assert {:error, {:bad_proposal_ref, {:digest, _}}} =
-               Proposals.disposition(%{"resource" => "Harness.Execution.Run", "id" => run_id}, %{})
+               Proposals.disposition(
+                 %{"resource" => "Harness.Execution.Run", "id" => run_id},
+                 %{}
+               )
     end
 
     test "a ref naming a run that does not exist is an error, not a disposition", _ do
-      missing = %{"resource" => "Harness.Execution.Run", "id" => Ecto.UUID.generate(), "digest" => "d"}
+      missing = %{
+        "resource" => "Harness.Execution.Run",
+        "id" => Ecto.UUID.generate(),
+        "digest" => "d"
+      }
 
       assert {:error, _not_found} = Proposals.disposition(missing, %{})
     end
   end
 
   describe "record_check/5" do
-    test "records a check row keyed to the ref, and never touches the evidence table", %{run_id: run_id} do
+    test "records a check row keyed to the ref, and never touches the evidence table", %{
+      run_id: run_id
+    } do
       ref = ref(run_id, "diff-1")
 
       assert :ok = Proposals.record_check(ref, :passed, nil, "evidence-1", %{})
@@ -151,7 +168,13 @@ defmodule Harness.Promotion.ProposalsTest do
 
   defp accept!(run_id, digest) do
     run = Ash.get!(Run, run_id, authorize?: false)
-    assert {:ok, _} = Ash.update(run, %{digest: digest}, action: :accept, authorize?: false)
+
+    assert {:ok, _} =
+             Ash.update(run, %{digest: digest},
+               action: :accept,
+               actor: Harness.Execution.Identity.owner_actor(),
+               authorize?: false
+             )
   end
 
   defp rows_for(ref) do

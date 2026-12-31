@@ -2,10 +2,9 @@
 # canonical JSON of the packet payload, `__unknown__` marks an unknown. The same
 # shape the package's own test host scripts (`Promotion.Test.Decoder`).
 #
-# `prepare/2` returns the artifact's content hash and reports it through
-# `prepared_digest/2`, so `:verify` double-checks what it loaded against the
-# artifact — the discipline the pinned package's `AshPromotion.Changes.Verify`
-# expects of a decoder that can vouch for its load.
+# `prepare/2` returns the artifact's content hash, so `:verify` double-checks
+# what it loaded against the artifact — the discipline the pinned package's
+# `AshPromotion.Changes.Verify` expects of a decoder that can vouch for its load.
 defmodule Harness.Promotion.Test.Decoder do
   @moduledoc false
 
@@ -21,9 +20,6 @@ defmodule Harness.Promotion.Test.Decoder do
       _ -> {:error, {:artifact_missing_hash, "test.decoder"}}
     end
   end
-
-  @impl true
-  def prepared_digest(prepared, _ctx) when is_binary(prepared), do: prepared
 
   @impl true
   def evaluate(_prepared, packet, ctx) do

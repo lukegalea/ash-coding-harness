@@ -117,8 +117,7 @@ defmodule Harness.MixProject do
       # slot serves one current implementation and changes only by promotion.
       # The pin is the merged head of `main` whose upstream CI is green.
       {:ash_promotion,
-       github: "lukegalea/ash_promotion",
-       ref: "f3518a99ffd45b23a11993d38d7bbac62592945f"},
+       github: "lukegalea/ash_promotion", ref: "2ce8163ce8454c8c8b3b2ce42a6f4da6eb98e019"},
       # The package declares `ash_rules` optional; the pinned package's rule
       # decoder (`AshPromotion.Kind.Rule`) compiles against it, and a compile
       # that cannot see the module fails the type checker. The harness hosts

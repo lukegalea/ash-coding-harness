@@ -156,7 +156,7 @@ defmodule Harness.Mission.DoneCondition do
 
   @impl true
   def judge(criterion, run, _mission, opts),
-    do: Harness.Mission.Judge.verdict(criterion, run, opts)
+    do: Harness.Promotion.Judged.verdict(criterion, run, opts)
 
   # Slack for the git reads and the verdict around the checks.
   @lease_margin_ms 60_000

@@ -12,10 +12,7 @@ defmodule Harness.Promotion.SlotRoundTripTest do
 
   use ExUnit.Case, async: false
 
-  require Ash.Query
-
-  alias Harness.Execution.Run
-  alias Harness.Promotion.{Candidate, CheckRecord, Seed, Slot, ShadowRun}
+  alias Harness.Promotion.{Candidate, Seed, Slot}
   alias Harness.Repo
 
   @decoder Harness.Promotion.Test.Decoder
@@ -56,6 +53,7 @@ defmodule Harness.Promotion.SlotRoundTripTest do
     on_exit(fn ->
       for sql <- [
             "DELETE FROM promotion_seam_rows",
+            "UPDATE promotion_slots SET current_candidate_id = NULL, shadow_candidate_id = NULL, retired_candidate_id = NULL, shadow_run_id = NULL",
             "DELETE FROM promotion_shadow_runs",
             "DELETE FROM promotion_candidates",
             "DELETE FROM promotion_slots",
@@ -68,6 +66,7 @@ defmodule Harness.Promotion.SlotRoundTripTest do
       ])
 
       Ecto.Adapters.SQL.query!(Repo, "DELETE FROM runs WHERE id = $1", [Ecto.UUID.dump!(run_id)])
+
       Ecto.Adapters.SQL.query!(Repo, "DELETE FROM agent_versions WHERE id = $1", [
         Ecto.UUID.dump!(version_id)
       ])
@@ -83,71 +82,7 @@ defmodule Harness.Promotion.SlotRoundTripTest do
     assert AshPromotion.Info.seam_row() == Harness.Promotion.SeamRow
     assert {:ok, Harness.Promotion.Proposals} = AshPromotion.Info.proposal()
     assert {:ok, Harness.Promotion.Residual} = AshPromotion.Info.residual()
-    assert {:ok, Harness.Promotion.Peers} = AshPromotion.Info.beam_builder()
-  end
-
-  test "evidence-backed check, a person's accept, and promote", %{run_id: run_id} do
-    digest = "diff-" <> Ecto.UUID.generate()
-    slot = open_slot!("round-trip-#{System.unique_integer([:positive])}")
-
-    # The run's done-condition read: every check met.
-    assert :ok =
-             Harness.Mission.Evidence.record(
-               %{id: run_id, mission_id: nil},
-               [%{"id" => "suite", "kind" => "test", "exit" => 0}],
-               nil
-             )
-
-    candidate = propose!(slot, run_id, digest, %{"answers" => %{}})
-
-    # Verify: prepare double-checks the load and records the check.
-    verified = Ash.update!(candidate, %{}, action: :verify, authorize?: false)
-    assert verified.prepared_hash == "hash-1"
-
-    recorded = Ash.read!(CheckRecord, authorize?: false)
-    assert [%{check: :passed}] = Enum.filter(recorded, &(&1.proposal_ref["id"] == run_id))
-
-    # The slot's machinery act: one shadow per slot, check passed (I1).
-    slot = Ash.update!(slot, %{candidate_id: candidate.id}, action: :build_shadow, authorize?: false)
-    assert slot.shadow_candidate_id == candidate.id
-
-    shadow = Ash.get!(ShadowRun, slot.shadow_run_id, authorize?: false)
-    assert shadow.complete == false and shadow.gate == nil
-
-    # Promote before the evidence is refused: the gate has not run (I2).
-    refute_promoted(slot, candidate)
-
-    journal = Map.put(shadow.journal || %{}, "digest", AshPromotion.ShadowRunner.journal_digest([]))
-
-    assert %{complete: true, gate: :pass} =
-             Ash.update!(
-               shadow,
-               %{
-                 counts: %{"n" => 0, "reproduced" => 0, "agree" => 0, "diverge" => 0},
-                 examples: %{"diverge" => [], "unreproducible" => []},
-                 gate: :pass,
-                 gate_reasons: [],
-                 complete: true,
-                 journal: journal
-               },
-               action: :complete,
-               authorize?: false
-             )
-
-    # Still refused: nobody has accepted (I2's disposition half).
-    refute_promoted(slot, candidate)
-
-    # The person's act: accept the completed run bound to the digest they read
-    # (`Drive.decide(:accept)` records through the vendor's `:accept` action).
-    run = Ash.get!(Run, run_id, authorize?: false)
-    assert {:ok, run} = Ash.update(run, %{digest: digest}, action: :accept, authorize?: false)
-    assert run.accepted_digest == digest and run.accepted_at
-
-    assert %{epoch: 1, current_candidate_id: current, retired_candidate_id: nil} =
-             Ash.update!(slot, %{candidate_id: candidate.id}, action: :promote, authorize?: false)
-
-    assert current == candidate.id
-    assert %{status: :active} = Ash.get!(Candidate, candidate.id, authorize?: false)
+    assert :error = AshPromotion.Info.beam_builder()
   end
 
   test "the judge residual routes an unknown and is never coerced", %{run_id: run_id} do
@@ -159,7 +94,12 @@ defmodule Harness.Promotion.SlotRoundTripTest do
       propose!(slot, run_id, "unused", %{"answers" => %{Jcs.encode(payload) => "__unknown__"}})
 
     Ash.update!(candidate, %{}, action: :verify, authorize?: false)
-    slot = Ash.update!(slot, %{candidate_id: candidate.id}, action: :admit_seed_resident, authorize?: false)
+
+    slot =
+      Ash.update!(slot, %{candidate_id: candidate.id},
+        action: :admit_seed_resident,
+        authorize?: false
+      )
 
     # The judge is off in the suite: the residual asks it and it declines —
     # a declined judge is `:unknown` (I9), never coerced into an answer.
@@ -192,7 +132,11 @@ defmodule Harness.Promotion.SlotRoundTripTest do
     candidate = propose!(slot, run_id, "d", %{"answers" => %{}})
 
     assert %{current_candidate_id: current} =
-             Ash.update!(slot, %{candidate_id: candidate.id}, action: :admit_seed_resident, authorize?: false)
+             slot =
+             Ash.update!(slot, %{candidate_id: candidate.id},
+               action: :admit_seed_resident,
+               authorize?: false
+             )
 
     assert current == candidate.id
 
@@ -200,7 +144,10 @@ defmodule Harness.Promotion.SlotRoundTripTest do
 
     assert {:error, _already_serving} =
              AshPromotion.Error.from(
-               Ash.update(slot, %{candidate_id: second.id}, action: :admit_seed_resident, authorize?: false)
+               Ash.update(slot, %{candidate_id: second.id},
+                 action: :admit_seed_resident,
+                 authorize?: false
+               )
              )
   end
 
@@ -244,18 +191,8 @@ defmodule Harness.Promotion.SlotRoundTripTest do
     )
   end
 
-  defp refute_promoted(slot, candidate) do
-    refusal =
-      AshPromotion.Error.from(
-        Ash.update(slot, %{candidate_id: candidate.id}, action: :promote, authorize?: false)
-      )
-
-    assert {:error, refusal} = refusal
-    assert is_tuple(refusal) or is_atom(refusal), "expected an invariant refusal, got #{inspect(refusal)}"
-  end
-
   defp slots(key) do
-    Slot |> Ash.Query.filter(expr(key == ^key)) |> Ash.read!(authorize?: false)
+    Slot |> Ash.read!(authorize?: false) |> Enum.filter(&(&1.key == key))
   end
 
   defp seed_slot, do: List.first(slots("mission.judge.admission"))

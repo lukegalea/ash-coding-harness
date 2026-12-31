@@ -137,6 +137,7 @@ defmodule Harness.Repo.Migrations.PromotionInfra do
       add(:shadow_run_id, :uuid)
       add(:retired_candidate_id, :uuid)
       add(:journal, :map)
+      add(:drift_max, :float)
       add(:guard, :map)
       add(:reading, :map)
     end

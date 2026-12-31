@@ -57,7 +57,11 @@ defmodule Harness.Application do
       {Finch, name: Harness.Finch},
       # One domain holds all the harness resources (Harness.Domain); the
       # queues are configured directly above.
-      {Oban, AshOban.config([Harness.Domain], Application.get_env(:harness, :oban))},
+      # `require?: false` because `ShadowRun`'s replay trigger lives on the
+      # fragment while its queue is deliberately not configured in this
+      # recording-only step; the Slot sweep queue is configured in config.exs.
+      {Oban,
+       AshOban.config([Harness.Domain], Application.get_env(:harness, :oban), require?: false)},
       # Fails parked runs past their deadline (the vendor enforces the
       # deadline only at claim; a `waiting` run is never claimed).
       Harness.Execution.DeadlineReaper,

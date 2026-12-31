@@ -120,9 +120,10 @@ config :harness, :oban,
     {Oban.Pruner, max_age: {7, :days}}
   ],
   queues: [
-    # The shadow replay lane: one candidate's replay at a time is plenty — the
-    # gate of record for a candidate is its ShadowRun, not its wall clock.
-    ash_promotion_shadow: 2,
+    # The slot's reading/purge/trim sweeps; the ShadowRun replay trigger's
+    # `ash_promotion_shadow` queue is deliberately not configured in this
+    # recording-only step (no path builds or replays a shadow run).
+    ash_promotion_sweeps: 2,
     default: 4,
     step: 16,
     recover: 4,
@@ -146,8 +147,7 @@ config :ash_promotion,
   shadow_run: Harness.Promotion.ShadowRun,
   seam_row: Harness.Promotion.SeamRow,
   proposal: Harness.Promotion.Proposals,
-  residual: Harness.Promotion.Residual,
-  beam_builder: Harness.Promotion.Peers
+  residual: Harness.Promotion.Residual
 
 # What a run's step calls: the model spec and the options every
 # `stream_text/3` gets (Harness.AgentRuntime). Endpoint identity and

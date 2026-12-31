@@ -43,7 +43,7 @@ defmodule Harness.Promotion.Question do
   """
   @spec map_verdict(term()) :: {:ok, map()} | :unknown
   def map_verdict(%{"verdict" => verdict}) when verdict in @verdict_off, do: :unknown
-  def map_verdict(entry) when is_map(entry), do: {:ok, entry}
+  def map_verdict(%{"verdict" => verdict} = entry) when is_binary(verdict), do: {:ok, entry}
   def map_verdict(_other), do: :unknown
 
   @spec required(map(), String.t()) :: {:ok, term()} | {:error, {:bad_packet, String.t()}}

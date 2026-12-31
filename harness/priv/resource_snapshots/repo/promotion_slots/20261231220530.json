@@ -275,6 +275,18 @@
       "size": null,
       "source": "reading",
       "type": "map"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "drift_max",
+      "type": "float"
     }
   ],
   "base_filter": null,
@@ -283,7 +295,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "D43BE44944CA26244055F4AFA231795AC327E10034243924B71169B66D3CC0B4",
+  "hash": "44B40E040D2B0D43688A014967E7A58BF04CC11806F03B3BF5A2DBFE9BA9DE9D",
   "identities": [
     {
       "all_tenants?": false,
