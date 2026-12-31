@@ -44,6 +44,9 @@ Code.require_file("support/scripted_model.exs", __DIR__)
 #   mix test --only engine        (scripts/engine-tests.sh)
 Code.require_file("support/engine_case.exs", __DIR__)
 
+# The promotion slot round-trip's scripted decoder (`Harness.Promotion.Test.Decoder`).
+Code.require_file("support/promotion_test.exs", __DIR__)
+
 # The A/B bench hides harness/missions/m1-ash-bench from an agent's worktree
 # (scripts/bench-lib.sh). Tests tagged :needs_bench_dir read that directory: they test the
 # bench's own machinery, not the code a ticket is about. Without the directory they are

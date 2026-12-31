@@ -9,6 +9,8 @@ defmodule Harness.Application do
   """
   use Application
 
+  require Logger
+
   @impl true
   def start(_type, _args) do
     # The host callback modules are referenced from resource config as bare
@@ -74,6 +76,18 @@ defmodule Harness.Application do
 
     with {:ok, pid} <- Supervisor.start_link(children, strategy: :one_for_one) do
       Harness.Telemetry.attach()
+
+      # The promotion slot's boot seed (idempotent, cheap, never raising):
+      # the slot `mission.judge.admission` and — when the judge is
+      # configured — the judge as its initial resident. Off the supervision
+      # tree on purpose: a seed problem logs and waits for the next boot.
+      Task.start(fn ->
+        case Harness.Promotion.Seed.ensure() do
+          :ok -> :ok
+          {:error, reason} -> Logger.warning("promotion seed: #{inspect(reason)}")
+        end
+      end)
+
       {:ok, pid}
     end
   end
