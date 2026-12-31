@@ -44,7 +44,7 @@ defmodule Harness.Drive.Integration do
   alias Harness.Drive.{Checkout, Setup}
   alias Harness.Drive.Task
   alias Harness.Execution.Identity
-  alias Harness.Mission.Catalogue
+  alias Harness.Mission.{Catalogue, Checks}
   alias Harness.Mission.Workspace
 
   @typedoc "The outcome of `land/2`."
@@ -309,7 +309,7 @@ defmodule Harness.Drive.Integration do
       try do
         with :ok <- rebase_scratch(workspace, scratch, fresh, run),
              {:ok, rebased} <- scratch_head(scratch),
-             {:ok, gate_result} <- gate_in(scratch, task),
+             {:ok, gate_result} <- gate_in(scratch, task, fresh),
              {:ok, base_gate} <- gate_on_base(workspace, fresh, task) do
           merge(
             workspace,
@@ -387,7 +387,7 @@ defmodule Harness.Drive.Integration do
       # The worktree is removed whatever the gate did: a crash or a refusal
       # still leaves nothing behind (landing re-test, fault E).
       try do
-        case base_gate_result(base_dir, task, workspace.path) do
+        case base_gate_result(base_dir, task, workspace.path, fresh) do
           {:error, reason} ->
             {:error, "cannot run the judging test on the base: " <> reason}
 
@@ -402,37 +402,48 @@ defmodule Harness.Drive.Integration do
     end
   end
 
-  # A task with no test command has no base reading at all.
-  defp base_gate_result(_dir, %{test: nil}, _workspace_path), do: :skipped
+  # A task with neither a test command nor an exunit check has no base reading at all.
+  defp base_gate_result(dir, task, _workspace_path, fresh) do
+    cond do
+      is_nil(task.test) and is_nil(exunit_spec(task)) ->
+        :skipped
 
-  defp base_gate_result(dir, task, _workspace_path) do
-    # The task's own setup runs in the throwaway tree first (dependencies
-    # fetched, the test environment built there), never a copy of the agent's
-    # build: the agent can write to its _build and deps, so a copied build
-    # could decide the gate (landing review, point 10). A setup failure is a
-    # refusal, not a red.
-    case setup_for_gate(dir, task) do
-      :ok ->
-        # The gate failing at the base is the red the design wants: it fails
-        # without the change. Passing at the base is green — it proves nothing.
-        # A command that could not RUN (exit 127: missing) is not a red; the
-        # landing refuses rather than record a red nobody can trust.
-        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout(),
-               env: gate_env(task)
-             ) do
+      true ->
+        # The task's own setup runs in the throwaway tree first (dependencies
+        # fetched, the test environment built there), never a copy of the agent's
+        # build: the agent can write to its _build and deps, so a copied build
+        # could decide the gate (landing review, point 10). A setup failure is a
+        # refusal, not a red.
+        case setup_for_gate(dir, task) do
           :ok ->
-            :green
+            # The gate failing at the base is the red the design wants: it fails
+            # without the change. Passing at the base is green — it proves nothing.
+            # A command that could not RUN (exit 127: missing) is not a red; the
+            # landing refuses rather than record a red nobody can trust.
+            if is_binary(task.test) do
+              case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout(),
+                     env: gate_env(task)
+                   ) do
+                :ok ->
+                  :green
+
+                {:error, reason} ->
+                  if String.contains?(reason, "exited 127") do
+                    {:error, "the judging test could not run on the base (exit 127): " <> reason}
+                  else
+                    :red
+                  end
+              end
+            else
+              case exunit_gate(dir, task, fresh) do
+                :ok -> :green
+                {:error, _reason} -> :red
+              end
+            end
 
           {:error, reason} ->
-            if String.contains?(reason, "exited 127") do
-              {:error, "the judging test could not run on the base (exit 127): " <> reason}
-            else
-              :red
-            end
+            {:error, reason}
         end
-
-      {:error, reason} ->
-        {:error, reason}
     end
   end
 
@@ -630,21 +641,60 @@ defmodule Harness.Drive.Integration do
   # The gate runs in the throwaway tree of the rebased head (the caller's
   # scratch worktree): never in the agent's own worktree, and the tree it
   # judges is the one the acceptance digested and the branch move carries.
-  defp gate_in(_dir, %{test: nil}), do: {:ok, :skipped}
+  defp gate_in(dir, task, fresh) do
+    cond do
+      is_binary(task.test) ->
+        case setup_for_gate(dir, task) do
+          :ok ->
+            case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout(),
+                   env: gate_env(task)
+                 ) do
+              :ok -> {:ok, :ran}
+              {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+            end
 
-  defp gate_in(dir, task) do
-    case setup_for_gate(dir, task) do
-      :ok ->
-        case Setup.run(dir, task.test, Harness.Drive.Contract.default_timeout(),
-               env: gate_env(task)
-             ) do
-          :ok -> {:ok, :ran}
-          {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+          {:error, reason} ->
+            {:error, reason}
         end
 
-      {:error, reason} ->
-        {:error, reason}
+      not is_nil(exunit_spec(task)) ->
+        case setup_for_gate(dir, task) do
+          :ok ->
+            case exunit_gate(dir, task, fresh) do
+              :ok -> {:ok, :ran}
+              {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+
+      true ->
+        {:ok, :skipped}
     end
+  end
+
+  defp exunit_spec(task), do: Harness.Drive.Task.exunit_spec(task)
+
+  # The task's ExUnit check in a gate worktree: the base commit's test tree with
+  # the worktree's code. The record's exit status is the gate result.
+  defp exunit_gate(dir, task, base) do
+    spec = task |> exunit_spec() |> Map.put("base", base)
+
+    case Checks.run(dir, [spec]) do
+      [%{"exit" => 0}] ->
+        :ok
+
+      [%{"exit" => code, "output" => out}] ->
+        {:error, "the ExUnit check failed (exit #{code}): " <> tail_out(out)}
+
+      _other ->
+        {:error, "the ExUnit check could not run"}
+    end
+  end
+
+  defp tail_out(out) do
+    out |> to_string() |> String.slice(-1_000, 1_000) |> String.trim()
   end
 
   # The merge moves the landing branch to the rebased head with `update-ref` in the common

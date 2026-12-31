@@ -64,7 +64,12 @@ defmodule Harness.Drive.Task do
   whose command recomputes the data's digest, so data the run changed fails the task. A task with
   `sandbox` adds `AC-sandbox`: a probe on the check `task-sandbox`, whose observation carries the
   runner check name and its deadline (so they are part of the approved lock); the done-condition
-  derives the sandbox check spec from that observation (`Catalogue.checks_from_criteria/1`).
+  derives the sandbox check spec from that observation (`Catalogue.checks_from_criteria/1`). A task with
+  `exunit` adds `AC-exunit` instead of a shell `test:` command: a committed ExUnit test
+  (`suite` and one of `test` or `ac`), observed with the `exunit` observation
+  (`AshAcceptance.AgentRun.Observe`); the done-condition derives an `exunit` check spec from
+  it (`Catalogue.checks_from_criteria/1`) and runs it on the base commit's `test/` tree with
+  the candidate's code (`Harness.Mission.ExUnitCheck`).
   """
 
   alias Harness.Drive.{Data, Diff}
@@ -81,12 +86,13 @@ defmodule Harness.Drive.Task do
           data: %{path: String.t(), digest: String.t()} | nil,
           setup: %{command: String.t(), timeout: pos_integer()} | nil,
           sandbox: %{check: String.t(), deadline_s: pos_integer()} | nil,
+          exunit: map() | nil,
           env: [String.t()],
           envelope: keyword(pos_integer()),
           base: String.t() | nil
         }
 
-  @keys ~w(title test scope read_only model kind data setup envelope base sandbox env)
+  @keys ~w(title test scope read_only model kind data setup envelope base sandbox env exunit)
   # The prompt cap counts provider-reported input tokens, cached ones included
   # (`AshAgent.Run.Budget` settles what the provider reports). A long round that the window
   # guard keeps at a steady ~100–140k context re-reads that context every call from the
@@ -109,6 +115,7 @@ defmodule Harness.Drive.Task do
   @data_keys ~w(path digest)
   @setup_keys ~w(command timeout)
   @sandbox_keys ~w(check deadline_s)
+  @exunit_keys ~w(suite test ac)
   @max_sandbox_deadline_s 3_600
   @default_sandbox_deadline_s 900
   @env_name ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/
@@ -131,6 +138,7 @@ defmodule Harness.Drive.Task do
       {data, data_problems} = data(fields)
       {setup, setup_problems} = setup(fields)
       {sandbox, sandbox_problems} = sandbox(fields)
+      {exunit, exunit_problems} = exunit(fields)
       {envelope, envelope_problems} = envelope_overrides(fields)
 
       task = %{
@@ -144,13 +152,16 @@ defmodule Harness.Drive.Task do
         data: data,
         setup: setup,
         sandbox: sandbox,
+        exunit: exunit,
         env: if(is_map(fields["env"]), do: [], else: List.wrap(fields["env"])),
         envelope: envelope,
         base: scalar(fields["base"])
       }
 
       case problems(task, fields) ++
-             data_problems ++ setup_problems ++ sandbox_problems ++ envelope_problems do
+             data_problems ++
+             setup_problems ++
+             sandbox_problems ++ exunit_problems ++ envelope_problems do
         [] -> {:ok, task}
         problems -> {:error, problems}
       end
@@ -186,12 +197,15 @@ defmodule Harness.Drive.Task do
           task.test && "a read-only task has no test command",
           task.scope != [] && "a read-only task has no scope",
           task.sandbox && "a read-only task has no sandbox check",
+          task.exunit && "a read-only task has no exunit check",
           task.env != [] && "a read-only task has no env"
         ]
       else
         [
-          blank?(task.test) &&
-            "a task that changes files needs a test command (or read_only: true)",
+          (blank?(task.test) and is_nil(task.exunit)) &&
+            "a task that changes files needs a test command or an exunit check (or read_only: true)",
+          (not blank?(task.test) and not is_nil(task.exunit)) &&
+            "a task gives a test command or an exunit check, not both",
           task.scope == [] && "a task that changes files needs a scope: the paths it may change",
           Enum.any?(task.scope, &unsafe_path?/1) &&
             "a scope path must be relative and stay inside the repository"
@@ -315,6 +329,68 @@ defmodule Harness.Drive.Task do
        ]}
 
   defp sandbox(_fields), do: {nil, []}
+
+  # `exunit:` is the suite and one committed test reference (`test:`) or `ac` tag.
+  defp exunit(%{"exunit" => %{} = fields}) do
+    unknown =
+      for k <- Map.keys(fields), k not in @exunit_keys, do: "unknown exunit key #{inspect(k)}"
+
+    suite = scalar(fields["suite"])
+    test_ref = scalar(fields["test"])
+    ac = scalar(fields["ac"])
+
+    problems =
+      unknown ++
+        Enum.filter(
+          [
+            blank?(suite) && "exunit needs a suite: its suite name",
+            (fields["test"] in [nil] and fields["ac"] in [nil]) &&
+              "exunit needs a test (file::test name) or an ac tag",
+            (fields["test"] != nil and fields["ac"] != nil) &&
+              "exunit names a test (file::test name) or an ac tag, not both",
+            is_map(fields["test"]) && "exunit test must be one value: file::test name",
+            is_map(fields["ac"]) && "exunit ac must be one value: the test's ac tag",
+            (not blank?(test_ref) and not exunit_test_ref?(test_ref)) &&
+              "exunit's test must be file::test name with the file under test/",
+            (not blank?(ac) and String.match?(ac, ~r/\s/)) &&
+              "exunit's ac tag must not contain whitespace"
+          ],
+          &is_binary/1
+        )
+
+    if problems == [] do
+      exunit = %{suite: suite}
+
+      exunit =
+        if is_binary(test_ref),
+          do: Map.put(exunit, :test, test_ref),
+          else: Map.put(exunit, :ac, ac)
+
+      {exunit, []}
+    else
+      {nil, problems}
+    end
+  end
+
+  defp exunit(%{"exunit" => _other}),
+    do:
+      {nil,
+       [
+         "exunit needs a suite and one of test: (file::test name) or ac:, as fields"
+       ]}
+
+  defp exunit(_fields), do: {nil, []}
+
+  defp exunit_test_ref?(ref) do
+    case String.split(ref, "::", parts: 2) do
+      ["test/" <> rest = file, name] when rest != "" and name != "" ->
+        not String.starts_with?(rest, "/") and
+          Enum.all?(Path.split(file), fn segment -> segment not in ["..", "."] end)
+
+      _other ->
+        false
+    end
+  end
 
   defp envelope_overrides(%{"envelope" => %{} = fields}) when map_size(fields) > 0 do
     unknown =
@@ -478,13 +554,16 @@ defmodule Harness.Drive.Task do
           end
 
         [
-          criterion(item_key, "AC-check", "The task's test command exits 0 on the result.", [
-            observe
-          ]),
+          task.test &&
+            criterion(item_key, "AC-check", "The task's test command exits 0 on the result.", [
+              observe
+            ]),
+          task.exunit && exunit_criterion(item_key, task.exunit, Map.get(task, :env, [])),
           criterion(item_key, "AC-scope", "Only the task's scope changed.", [
             %{"type" => "footprint", "within" => task.scope}
           ])
         ]
+        |> Enum.reject(&(&1 in [nil, false]))
       end
 
     criteria =
@@ -520,6 +599,53 @@ defmodule Harness.Drive.Task do
         }
       ])
     ]
+  end
+
+  @doc "The `exunit` check spec a task's `exunit:` field declares, or nil (`Harness.Mission.ExUnitCheck`)."
+  @spec exunit_spec(t()) :: map() | nil
+  def exunit_spec(%{exunit: %{} = exunit} = task) do
+    base = %{"id" => "task-exunit", "kind" => "exunit", "suite" => exunit.suite}
+
+    spec =
+      case exunit do
+        %{test: test} when is_binary(test) ->
+          [file, _name] = String.split(test, "::", parts: 2)
+          Map.merge(base, %{"test" => test, "file" => file})
+
+        %{ac: ac} when is_binary(ac) ->
+          Map.put(base, "ac", ac)
+
+        _ ->
+          nil
+      end
+
+    case {spec, Map.get(task, :env, [])} do
+      {%{} = spec, names} when names != [] -> Map.put(spec, "env", names)
+      {spec, _names} -> spec
+    end
+  end
+
+  def exunit_spec(_task), do: nil
+
+  defp exunit_criterion(key, exunit, env) do
+    observation =
+      case exunit do
+        %{test: test} when is_binary(test) ->
+          %{"type" => "exunit", "suite" => exunit.suite, "test" => test, "check" => "task-exunit"}
+
+        %{ac: ac} when is_binary(ac) ->
+          %{"type" => "exunit", "suite" => exunit.suite, "ac" => ac, "check" => "task-exunit"}
+      end
+
+    observation = if env != [], do: Map.put(observation, "env", env), else: observation
+
+    descriptor =
+      case exunit do
+        %{test: test} -> "test #{test}"
+        %{ac: ac} -> "tagged ac #{ac}"
+      end
+
+    criterion(key, "AC-exunit", "The committed ExUnit #{descriptor} passes.", [observation])
   end
 
   defp sandbox_criterion(_key, nil), do: []
