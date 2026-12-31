@@ -24,7 +24,7 @@ defmodule Harness.Work.Intake do
 
   alias Harness.Work.{Adapter, Land}
 
-  @adapters %{"plane" => Adapter.Plane, "linear" => Adapter.Linear}
+  @adapters %{"plane" => Adapter.Plane, "linear" => Adapter.Linear, "github" => Adapter.GitHub}
 
   @doc "The systems this intake has an adapter for."
   @spec systems() :: [String.t()]
