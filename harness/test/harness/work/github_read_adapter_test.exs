@@ -95,6 +95,42 @@ defmodule Harness.Work.GitHubReadAdapterTest do
                      %{"per_page" => "2", "page" => "2"}}
   end
 
+  test "a text page size is parsed before paging and cannot stop at page one" do
+    page1 = fixture(@issues_page_1)
+    page2 = fixture(@issues_page_2)
+
+    stub_json(fn conn, query ->
+      case query["page"] do
+        "1" -> Req.Test.json(conn, page1)
+        "2" -> Req.Test.json(conn, page2)
+      end
+    end)
+
+    assert {:ok, issues} =
+             GitHub.list_issues(%{owner: "example-org", repo: "site"},
+               actor: @owner,
+               context: @live,
+               per_page: "2"
+             )
+
+    assert Enum.map(issues, & &1["number"]) == [7, 9]
+
+    assert_received {:request, "GET", "/repos/example-org/site/issues",
+                     %{"per_page" => "2", "page" => "1"}}
+
+    assert_received {:request, "GET", "/repos/example-org/site/issues",
+                     %{"per_page" => "2", "page" => "2"}}
+
+    assert {:error, {:invalid_per_page, "101"}} =
+             GitHub.list_issues(%{owner: "example-org", repo: "site"},
+               actor: @owner,
+               context: @live,
+               per_page: "101"
+             )
+
+    refute_received {:request, _, _, _}
+  end
+
   test "list_check_runs_for_ref and get_combined_status_for_ref keep GitHub's map shapes" do
     page1 = fixture(@check_runs_page_1)
     page2 = fixture(@check_runs_page_2)

@@ -128,20 +128,22 @@ defmodule Harness.Work.Adapter.GitHub do
   # -- paging -----------------------------------------------------------------
 
   defp paged_list(operation, params, opts) do
-    per_page = per_page(params, opts)
-    cap = max_pages(opts)
+    with {:ok, per_page} <- per_page(params, opts) do
+      cap = max_pages(opts)
 
-    collect(operation, params, opts, per_page, cap, 1, [], fn
-      page when is_list(page) -> {:ok, page}
-      _other -> {:error, {:bad_response, operation}}
-    end)
+      collect(operation, params, opts, per_page, cap, 1, [], fn
+        page when is_list(page) -> {:ok, page}
+        _other -> {:error, {:bad_response, operation}}
+      end)
+    end
   end
 
   defp paged_map(operation, params, opts, key) do
-    per_page = per_page(params, opts)
-    cap = max_pages(opts)
+    with {:ok, per_page} <- per_page(params, opts) do
+      cap = max_pages(opts)
 
-    collect_map(operation, params, opts, per_page, cap, 1, nil, [], key)
+      collect_map(operation, params, opts, per_page, cap, 1, nil, [], key)
+    end
   end
 
   defp collect(operation, params, opts, per_page, cap, page, acc, extract) do
@@ -198,9 +200,27 @@ defmodule Harness.Work.Adapter.GitHub do
     end
   end
 
+  # GitHub's page size is an integer 1..100. A text form is cast before
+  # paging so the comparison with a page's length is numeric, never a binary
+  # (in Elixir a number sorts before a binary, which would stop at page one).
   defp per_page(params, opts) do
-    Keyword.get(opts, :per_page) || Map.get(params, :per_page) || Map.get(params, "per_page") ||
-      @default_per_page
+    raw =
+      Keyword.get(opts, :per_page) || Map.get(params, :per_page) || Map.get(params, "per_page") ||
+        @default_per_page
+
+    case raw do
+      n when is_integer(n) and n >= 1 and n <= 100 ->
+        {:ok, n}
+
+      s when is_binary(s) ->
+        case Integer.parse(String.trim(s)) do
+          {n, ""} when n >= 1 and n <= 100 -> {:ok, n}
+          _ -> {:error, {:invalid_per_page, s}}
+        end
+
+      other ->
+        {:error, {:invalid_per_page, other}}
+    end
   end
 
   defp max_pages(opts) do
