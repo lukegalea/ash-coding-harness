@@ -46,7 +46,7 @@ defmodule Harness.Drive.Diff do
       {:ok, %{files: files, patch: patch, digest: digest, tree: candidate}}
     else
       {:error, reason} = error ->
-        IO.warn("the diff could not be read from trees: " <> reason)
+        IO.warn("the diff could not be read from trees: " <> reason_text(reason))
         error
     end
   end
@@ -217,33 +217,30 @@ defmodule Harness.Drive.Diff do
   defp parse_name_status(_tokens, _acc), do: {:error, "git's -z name-status output is malformed"}
 
   defp git_env(worktree, env, args) do
-    case System.cmd("git", ["-C", worktree | args], env: env, stderr_to_stdout: true) do
-      {_, 0} -> {:ok, nil}
-      {out, _} -> {:error, String.trim(out)}
+    case Harness.Execution.WorkspaceGit.run_env(worktree, args, env) do
+      {:ok, _} -> {:ok, nil}
+      {:error, reason} -> {:error, reason}
     end
-  rescue
-    e -> {:error, Exception.message(e)}
   end
 
   defp git_env_out(worktree, env, args) do
-    case System.cmd("git", ["-C", worktree | args], env: env, stderr_to_stdout: true) do
-      {out, 0} -> {:ok, String.trim(out)}
-      {out, _} -> {:error, String.trim(out)}
+    case Harness.Execution.WorkspaceGit.run_env(worktree, args, env) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, reason}
     end
-  rescue
-    e -> {:error, Exception.message(e)}
   end
 
   defp git_out(worktree, args) do
-    case System.cmd("git", ["-C", worktree | args], stderr_to_stdout: true) do
-      {out, 0} -> {:ok, String.trim(out)}
-      {out, _} -> {:error, String.trim(out)}
+    case Harness.Execution.WorkspaceGit.run(worktree, args) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, reason}
     end
-  rescue
-    e -> {:error, Exception.message(e)}
   end
 
   defp random_hex(bytes), do: Base.encode16(:crypto.strong_rand_bytes(bytes), case: :lower)
+
+  defp reason_text(reason) when is_binary(reason), do: reason
+  defp reason_text(reason), do: inspect(reason)
 
   defp glob(pattern) do
     source =

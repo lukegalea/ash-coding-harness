@@ -44,6 +44,22 @@ defmodule Harness.Mission do
         allow_nil?(false)
         default([])
       end
+
+      attribute :git_dir, :string do
+        public?(true)
+        allow_nil?(true)
+        constraints(max_length: 1024)
+      end
+
+      attribute :common_git_dir, :string do
+        public?(true)
+        allow_nil?(true)
+        constraints(max_length: 1024)
+      end
+    end
+
+    changes do
+      change({Harness.Mission.Workspace.Changes.RecordGit, []})
     end
 
     actions do

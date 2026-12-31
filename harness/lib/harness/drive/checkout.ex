@@ -41,6 +41,7 @@ defmodule Harness.Drive.Checkout do
          {:ok, sha} <- commit(repo, Keyword.get(opts, :base, "HEAD")),
          :ok <- File.mkdir_p(root()) |> mkdir_result(),
          {:ok, _} <- git(repo, ["worktree", "add", "-b", branch, dir, sha]) do
+      _ = Harness.Execution.WorkspaceGit.remember(dir)
       {:ok, %{path: dir, base: sha, branch: branch}}
     end
   end
@@ -58,7 +59,9 @@ defmodule Harness.Drive.Checkout do
           else: {:error, "#{repo} is not the top level of a git repository"}
 
       {:error, _} ->
-        {:error, "#{repo} is not a git repository"}
+        if File.dir?(repo),
+          do: {:error, "#{repo} is not the top level of a git repository"},
+          else: {:error, "#{repo} is not a git repository"}
     end
   end
 
@@ -180,12 +183,5 @@ defmodule Harness.Drive.Checkout do
 
   @doc "Run git in `dir` and trim its stdout. `{:ok, out}` on exit 0, `{:error, out}` otherwise."
   @spec git(String.t(), [String.t()]) :: {:ok, String.t()} | {:error, String.t()}
-  def git(dir, args) do
-    case System.cmd("git", ["-C", dir | args], stderr_to_stdout: true) do
-      {out, 0} -> {:ok, out}
-      {out, _code} -> {:error, String.trim(out)}
-    end
-  rescue
-    e -> {:error, Exception.message(e)}
-  end
+  def git(dir, args), do: Harness.Execution.WorkspaceGit.run(dir, args)
 end
