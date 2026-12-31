@@ -42,6 +42,7 @@ defmodule Harness.Drive do
     Contract,
     Data,
     Diff,
+    Formatting,
     Integration,
     Setup,
     StartingCheck,
@@ -845,6 +846,7 @@ defmodule Harness.Drive do
     with {:ok, run} <- fetch(run_id) do
       mission = mission(run)
       verdict = run.verdict || %{}
+      formatting = Formatting.view(run)
 
       {:ok,
        %{
@@ -861,6 +863,7 @@ defmodule Harness.Drive do
            end,
          decision: verdict["decision"],
          answer: answer(run),
+         formatting: formatting,
          starting_check: StartingCheck.view(run),
          ended: %{status: run.status, error_code: run.error_code, repairs: run.repair_count},
          cost: %{
@@ -911,14 +914,18 @@ defmodule Harness.Drive do
          {:ok, decided} <- accept(run, opts[:note], opts),
          {:ok, decided} <-
            record_signed(run, workspace, opts[:digest], fingerprint, opts, decided) do
-      commit_accepted(run, decided, accepted_tree)
+      result = commit_accepted(run, decided, accepted_tree)
+      Formatting.record_run(run.id)
+      result
     end
   end
 
   def decide(run_id, :reject, opts) do
     with {:ok, run} <- fetch(run_id),
          :ok <- require_text(opts[:reason], :reason_required) do
-      apply_decision(run, :reject, opts[:reason])
+      result = apply_decision(run, :reject, opts[:reason])
+      Formatting.record_run(run.id)
+      result
     end
   end
 
