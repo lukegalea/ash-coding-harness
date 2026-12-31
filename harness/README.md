@@ -35,7 +35,7 @@ mix run priv/first_run.exs    # the first governed Local loop
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HARNESS_LOCAL_URL` | `http://localhost:8000/v1` | Local OpenAI-compatible serve, auth-none |
+| `HARNESS_LOCAL_URL` | `http://localhost:8080/v1` | Local OpenAI-compatible serve, auth-none |
 | `HARNESS_AGENT_MODEL` | `local-coder/qwen3.8-27b` | the model id served there (`HARNESS_MODEL` is only the bench's record label) |
 | `HARNESS_API_KEY` | `local` | dummy key; the serve is auth-none. A registry-selected run's key comes only from the variable its entry names (`api_key_env`, e.g. `OPENROUTER_API_KEY`); the bare `HARNESS_LLM_PROVIDER=openrouter` path reads `HARNESS_API_KEY`, then `OPENROUTER_API_KEY` |
 | `HARNESS_MODEL_KEY` | unset | names an entry in `config/models.exs`; its settings replace the variables above. A cloud entry (or `HARNESS_LLM_PROVIDER=openrouter`) is refused without `HARNESS_CLOUD_APPROVED=<provider>` |

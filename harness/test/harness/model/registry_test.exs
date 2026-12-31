@@ -47,6 +47,9 @@ defmodule Harness.Model.RegistryTest do
         extra
       )
 
+  # Private addresses are built from parts, so no private address is written out.
+  defp ip(parts), do: Enum.map_join(parts, ".", &to_string/1)
+
   describe "the entries" do
     test "name their credentials by variable, never by value" do
       assert map_size(entries()) >= 3
@@ -131,11 +134,18 @@ defmodule Harness.Model.RegistryTest do
 
       sel =
         Select.from_env!(
-          %{"HARNESS_MODEL_KEY" => "default", "HARNESS_LOCAL_URL" => "http://x:1/v1"},
+          %{"HARNESS_MODEL_KEY" => "default", "HARNESS_LOCAL_URL" => "http://127.0.0.1:1/v1"},
           entries()
         )
 
-      assert sel.base_url == "http://x:1/v1"
+      assert sel.base_url == "http://127.0.0.1:1/v1"
+
+      assert_raise ArgumentError, ~r/names a public host \("x"\)/, fn ->
+        Select.from_env!(
+          %{"HARNESS_MODEL_KEY" => "default", "HARNESS_LOCAL_URL" => "http://x:1/v1"},
+          entries()
+        )
+      end
     end
 
     test "the 1214 flash is refused without approval, and resolves to its own id with it" do
@@ -251,6 +261,40 @@ defmodule Harness.Model.RegistryTest do
       sel = Select.from_env!(Map.put(cloud_env(), "HARNESS_MODEL_KEY", "sonnet-5-5"), entries())
       refute inspect(sel) =~ @secret
       refute inspect(sel, limit: :infinity, pretty: true) =~ "TESTSECRET"
+    end
+  end
+
+  describe "the local gate" do
+    test "a local entry accepts a private-address or local-name URL" do
+      for url <- [
+            "http://#{ip([10, 0, 0, 1])}:8080/v1",
+            "http://#{ip([172, 16, 0, 1])}:8080/v1",
+            "http://#{ip([192, 168, 0, 1])}:8080/v1",
+            "http://#{ip([100, 64, 0, 1])}:8080/v1",
+            "http://127.0.0.1:11434/v1",
+            "http://[::1]:8080/v1",
+            "http://omen.local:8080/v1",
+            "http://localhost:8080/v1"
+          ] do
+        assert {:ok, %Select.Selection{base_url: ^url}} =
+                 Select.resolve("default", %{"HARNESS_LOCAL_URL" => url}, entries())
+      end
+    end
+
+    test "a local entry refuses a public host, and prints no key material" do
+      assert {:error, message} =
+               Select.resolve(
+                 "default",
+                 %{"HARNESS_LOCAL_URL" => "https://api.openai.com/v1"},
+                 entries()
+               )
+
+      assert message =~ ~r/names a public host \("api.openai.com"\)/
+      refute message =~ "sk-"
+    end
+
+    test "a cloud entry is never checked" do
+      assert {:ok, %{base_url: nil}} = Select.resolve("sonnet-5-5", cloud_env(), entries())
     end
   end
 
