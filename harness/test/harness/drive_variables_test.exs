@@ -86,6 +86,7 @@ defmodule Harness.DriveVariablesTest do
 
       run = Ash.get!(Run, run_id, actor: @owner)
       assert run.variables["change_summary"] == "lib/greeting.txt added"
+      assert run.variables["_harness_calls_left"] == "on"
 
       if "goal" in AshAgent.AgentVersion.Definition.variables(run_instructions(run)) do
         assert run.variables["goal"] == "Review the change in the workspace."

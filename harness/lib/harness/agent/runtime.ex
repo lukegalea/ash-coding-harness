@@ -131,6 +131,7 @@ defmodule Harness.AgentRuntime do
     |> guard_window(loop_opts[:context_window])
     |> add_edit_policy_note(messages, run)
     |> add_observation_note(run)
+    |> add_calls_left_note(run)
   end
 
   @doc """
@@ -412,6 +413,59 @@ defmodule Harness.AgentRuntime do
   end
 
   defp add_observation_note(fail, _run), do: fail
+
+  # The remaining tool-call budget notice (Harness.Loop.CallsLeft): only when
+  # the run's recorded setting is on, and only to the newest tool result once
+  # 20% or fewer of the calls remain. A run started without the recorded
+  # setting (including a frozen bench row) is left untouched.
+  defp add_calls_left_note({:ok, prepared}, run) do
+    if Harness.Loop.CallsLeft.enabled?(run) do
+      max = tool_call_limit(run)
+      {:ok, Harness.Loop.CallsLeft.annotate(prepared, max, run_tool_calls(run))}
+    else
+      {:ok, prepared}
+    end
+  end
+
+  defp add_calls_left_note(fail, _run), do: fail
+
+  # The same accounting ClaimStep uses: the smaller of the run's envelope meter
+  # (as granted, and extended) and the pinned agent version's `max_tool_calls`,
+  # and what the run and its delegated children have used or hold.
+  defp tool_call_limit(run) do
+    AshAgent.Delegation.Grant.limit(run, agent_limits(run), "tool_calls")
+  end
+
+  defp run_tool_calls(run), do: AshAgent.Delegation.Child.used(run, "tool_calls")
+
+  defp agent_limits(run) do
+    limits =
+      case Map.get(run, :__metadata__, %{}) do
+        %{agent_version: %{limits: limits}} when is_map(limits) ->
+          limits
+
+        _ ->
+          fetch_agent_limits(run)
+      end
+
+    Map.new(limits || %{}, fn {key, value} -> {to_string(key), value} end)
+  end
+
+  defp fetch_agent_limits(run) do
+    case Map.get(run, :agent_version_id) do
+      id when is_binary(id) ->
+        case Ash.get(Harness.Execution.AgentVersion, id,
+               authorize?: false,
+               not_found_error?: false
+             ) do
+          {:ok, %{limits: limits}} when is_map(limits) -> limits
+          _ -> %{}
+        end
+
+      _ ->
+        %{}
+    end
+  end
 
   # The run's first model call: no tool result and no assistant turn yet —
   # any assistant message means a call already happened. Shape mirrors

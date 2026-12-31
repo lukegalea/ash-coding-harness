@@ -94,6 +94,11 @@ defmodule Harness.Mission.Missions do
       end)
 
     attrs
+    |> Map.update(
+      :variables,
+      Harness.Loop.CallsLeft.record(%{}),
+      &Harness.Loop.CallsLeft.record/1
+    )
     |> Map.merge(%{input: input, agent: mission.agent_key, mission_id: mission.id})
     |> Runner.start(opts)
   end
