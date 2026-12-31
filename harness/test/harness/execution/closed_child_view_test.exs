@@ -156,6 +156,29 @@ defmodule Harness.Execution.ClosedChildViewTest do
     """
   end
 
+  test "the closed view gives the child SHELL, and the shell it names exists there" do
+    if ClosedChildView.available?() do
+      wt = tmp_dir("shell")
+      File.mkdir_p!(wt)
+      git!(wt, ["init", "-q"])
+      git!(wt, ["commit", "-q", "--allow-empty", "-m", "base"])
+
+      [record] =
+        Checks.run(wt, [
+          %{
+            "id" => "shell",
+            "kind" => "command",
+            "command" => "printf '%s\n' \"$SHELL\"; test -x \"$SHELL\"",
+            "__closed_view" => "closed"
+          }
+        ])
+
+      assert record["exit"] == 0
+      assert String.trim(record["output"]) == "/bin/sh"
+      File.rm_rf(wt)
+    end
+  end
+
   test "a check runs in the closed view" do
     if ClosedChildView.available?() do
       wt = tmp_dir("check")
