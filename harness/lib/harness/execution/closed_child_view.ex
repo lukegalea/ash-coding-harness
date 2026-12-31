@@ -336,24 +336,121 @@ defmodule Harness.Execution.ClosedChildView do
     common_args ++ gitdir_args ++ gitfile_args
   end
 
+  @doc "The host Mix home (`MIX_HOME` when set, else `~/.mix`)."
+  @spec mix_home() :: String.t()
+  def mix_home do
+    case System.get_env("MIX_HOME") do
+      dir when is_binary(dir) and dir != "" -> Path.expand(dir)
+      _ -> Path.join(System.user_home!(), ".mix")
+    end
+  end
+
+  @doc "The host Hex home (`HEX_HOME` when set, else `~/.hex`)."
+  @spec hex_home() :: String.t()
+  def hex_home do
+    case System.get_env("HEX_HOME") do
+      dir when is_binary(dir) and dir != "" -> Path.expand(dir)
+      _ -> Path.join(System.user_home!(), ".hex")
+    end
+  end
+
+  @doc "The Elixir/OTP directory name Mix uses for its local Rebar3."
+  @spec mix_toolchain_key() :: String.t()
+  def mix_toolchain_key do
+    [major, minor | _] = String.split(System.version(), ".")
+    otp = System.otp_release() |> String.split(".") |> hd()
+    "#{major}-#{minor}-otp-#{otp}"
+  end
+
+  @doc "The host Rebar3 for the exact Elixir/OTP, and its path inside the view."
+  @spec rebar3() :: {:ok, String.t(), String.t()} | :error
+  def rebar3 do
+    key = mix_toolchain_key()
+    host = Path.join([mix_home(), "elixir", key, "rebar3"])
+
+    if executable?(host),
+      do: {:ok, host, "/cache/mix/elixir/#{key}/rebar3"},
+      else: :error
+  end
+
+  @doc "The host's Hex archive, if installed in the Mix home."
+  @spec hex_archive() :: String.t() | nil
+  def hex_archive do
+    patterns = [
+      Path.join([mix_home(), "archives", "hex-*", "hex-*", "ebin", "hex.app"]),
+      Path.join([mix_home(), "archives", "hex-*", "ebin", "hex.app"])
+    ]
+
+    Enum.find_value(patterns, fn pattern ->
+      case Path.wildcard(pattern) do
+        [path | _] -> path
+        [] -> nil
+      end
+    end)
+  end
+
+  @doc """
+  What the closed view lacks before Mix can run offline: Rebar 3 for the exact
+  Elixir/OTP version, and the Hex archive. Empty when both are available.
+  """
+  @spec package_toolchain_problems() :: [String.t()]
+  def package_toolchain_problems do
+    key = mix_toolchain_key()
+    expected = Path.join([mix_home(), "elixir", key, "rebar3"])
+
+    rebar =
+      case rebar3() do
+        {:ok, _, _} ->
+          []
+
+        :error ->
+          [
+            "Rebar 3 for Elixir #{System.version()} / OTP #{System.otp_release()} is missing " <>
+              "(expected #{expected}); install it on the host with: mix local.rebar --force"
+          ]
+      end
+
+    hex =
+      if hex_archive() do
+        []
+      else
+        [
+          "Hex is missing from #{Path.join(mix_home(), "archives")}; " <>
+            "install it on the host with: mix local.hex --force"
+        ]
+      end
+
+    rebar ++ hex
+  end
+
   @doc """
   The standard Mix/Hex package caches, mounted read-only outside the empty home:
-  `~/.mix` (the Hex archive) at `/cache/mix` with `MIX_HOME`, and `~/.hex` at
+  the host's Mix home at `/cache/mix` with `MIX_HOME`, and its Hex home at
   `/cache/hex` with `HEX_HOME`.
   """
   def standard_caches do
-    home = System.user_home!()
-
     [
-      %{host: Path.join(home, ".mix"), mount: "/cache/mix", env: "MIX_HOME"},
-      %{host: Path.join(home, ".hex"), mount: "/cache/hex", env: "HEX_HOME"}
+      %{host: mix_home(), mount: "/cache/mix", env: "MIX_HOME"},
+      %{host: hex_home(), mount: "/cache/hex", env: "HEX_HOME"}
     ]
     |> Enum.filter(&File.dir?(&1.host))
   end
 
   @doc "The environment names the standard caches set inside the closed view."
   def standard_cache_env do
-    for %{mount: mount, env: name} <- standard_caches(), do: {name, mount}
+    base = for %{mount: mount, env: name} <- standard_caches(), do: {name, mount}
+
+    case rebar3() do
+      {:ok, _host, mount} -> base ++ [{"MIX_REBAR3", mount}]
+      :error -> base
+    end
+  end
+
+  defp executable?(path) do
+    case File.stat(path) do
+      {:ok, %{type: :regular, mode: mode}} -> Bitwise.band(mode, 0o111) != 0
+      _ -> false
+    end
   end
 
   @doc "Package cache directories mounted read-only in the closed view."

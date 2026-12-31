@@ -287,7 +287,17 @@ defmodule Harness.Drive do
         true ->
           case Harness.Execution.ClosedChildView.db_env_names(task.env) do
             [] ->
-              :ok
+              case Harness.Execution.ClosedChildView.package_toolchain_problems() do
+                [] ->
+                  :ok
+
+                problems ->
+                  {:error,
+                   [
+                     "closed child view cannot run Mix offline: " <>
+                       Enum.join(problems, "; ")
+                   ]}
+              end
 
             names ->
               {:error,
