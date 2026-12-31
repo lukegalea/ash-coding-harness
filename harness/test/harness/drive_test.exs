@@ -314,23 +314,32 @@ defmodule Harness.DriveTest do
       git!(repo, ["add", "mix.exs", ".formatter.exs"])
       git!(repo, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qm", "mix"])
 
-      ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
-      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
-      File.mkdir_p!(Path.join(repo, "lib"))
-      File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
+      if Harness.Execution.ClosedChildView.available?() do
+        ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
 
-      File.write!(
-        Path.join(repo, "lib/greeting.ex"),
-        "defmodule Greeting do\n  def hi, do:  :hi\nend\n"
-      )
+        assert {:ok, %{run_id: run_id}} =
+                 Drive.submit(@task,
+                   workspace: workspace.id,
+                   agent: key,
+                   variables: %{"_harness_child_view" => "closed"}
+                 )
 
-      assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
-      assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+        File.mkdir_p!(Path.join(repo, "lib"))
+        File.write!(Path.join(repo, "lib/greeting.txt"), "hello\n")
 
-      assert {:ok, %{formatting: %{result: "not_formatted", unformatted: unformatted}}} =
-               Drive.verdict(run_id)
+        File.write!(
+          Path.join(repo, "lib/greeting.ex"),
+          "defmodule Greeting do\n  def hi, do:  :hi\nend\n"
+        )
 
-      assert "lib/greeting.ex" in unformatted
+        assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+        assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
+
+        assert {:ok, %{formatting: %{result: "not_formatted", unformatted: unformatted}}} =
+                 Drive.verdict(run_id)
+
+        assert "lib/greeting.ex" in unformatted
+      end
     end
 
     test "records the starting-tree check and shows it in status, runs and the verdict", %{
