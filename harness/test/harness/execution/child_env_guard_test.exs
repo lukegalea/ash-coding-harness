@@ -20,6 +20,7 @@ defmodule Harness.Execution.ChildEnvGuardTest do
     # git plumbing
     {"harness/drive/acceptance_signature.ex", "git", "origin URL read"},
     {"harness/drive/checkout.ex", "git", "checkout plumbing"},
+    {"harness/execution/workspace_git.ex", "git", "recorded git dirs"},
     {"harness/drive/diff.ex", "git", "diff and index plumbing"},
     {"harness/mission/ex_unit_check.ex", "git", "base test tree archive"},
     {"harness/mission/sandbox.ex", "git", "sandbox bundle and refs"},
