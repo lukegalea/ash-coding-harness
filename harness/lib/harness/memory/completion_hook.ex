@@ -43,7 +43,7 @@ defmodule Harness.Memory.CompletionHook do
   defp observe(%Run{id: run_id}, result) do
     outcome = outcome_of(result)
 
-    if outcome in [:completed, :failed, :cancelled] do
+    if outcome in [:completed, :failed, :cancelled, :waiting] do
       Harness.Drive.Formatting.record_run(run_id)
     end
 

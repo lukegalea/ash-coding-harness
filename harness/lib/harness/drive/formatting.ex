@@ -18,7 +18,9 @@ defmodule Harness.Drive.Formatting do
   `"nothing_to_check"`.
 
   The result has `unformatted` and `unchecked` lists: `unchecked` names every
-  changed Elixir file whose project could not be checked.
+  changed Elixir file whose project could not be checked. It also carries the
+  diff `digest` it was checked against; a run waiting for review is checked too,
+  and a check is repeated when the diff digest changed (a repair turn).
   """
 
   alias Harness.Drive.{Diff, ThrowawayCopy}
@@ -76,7 +78,7 @@ defmodule Harness.Drive.Formatting do
   @doc "A `not_known` result for callers that cannot run the check."
   @spec not_known(String.t()) :: map()
   def not_known(reason) do
-    %{result: "not_known", unformatted: [], unchecked: [], reason: reason}
+    %{result: "not_known", unformatted: [], unchecked: [], reason: reason, digest: nil}
   end
 
   @doc "Whether `run` already has a stored formatting result."
@@ -101,31 +103,33 @@ defmodule Harness.Drive.Formatting do
   end
 
   @doc """
-  Check and store the formatting result for a run that has just ended. Does
-  nothing when a result is already stored or the run is missing. Never raises
-  and never changes the run's status, verdict or decision.
+  Check and store the formatting result when a run ends or waits for review.
+  Skips the check when the stored result is for the same diff digest. Reads the
+  run again just before writing so a concurrent update is not overwritten.
+  Never raises and never changes the run's status, verdict or decision.
   """
   @spec record_run(String.t() | nil) :: :ok
   def record_run(run_id) when is_binary(run_id) do
     try do
       actor = Identity.owner_actor()
 
-      case Ash.get(Run, run_id, actor: actor) do
-        {:ok, run} ->
-          if not stored?(run) do
-            result = check_run(run)
+      with {:ok, run} <- Ash.get(Run, run_id, actor: actor),
+           true <- eligible?(run),
+           {:ok, workspace} <- workspace(run, actor) do
+        current = current_digest(workspace)
+        stored = stored_result(run)
 
-            _ =
-              Ash.update(run, %{formatting: stringify(result)},
-                action: :record_formatting,
-                actor: actor
-              )
-          end
-
+        if is_binary(current) and stored_digest(stored) == current do
           :ok
+        else
+          result = check_run(run, workspace)
+          result = put_current_digest(result, current)
+          write_result(run_id, result, actor)
+        end
 
-        _ ->
-          :ok
+        :ok
+      else
+        _ -> :ok
       end
     rescue
       _ -> :ok
@@ -136,16 +140,56 @@ defmodule Harness.Drive.Formatting do
 
   def record_run(_run_id), do: :ok
 
-  defp check_run(run) do
-    actor = Identity.owner_actor()
+  defp eligible?(%{status: status}) when status in [:completed, :failed, :cancelled], do: true
 
-    case workspace(run, actor) do
-      {:ok, workspace} ->
-        check(workspace, closed_view: ClosedChildView.view(run) == "closed")
+  defp eligible?(%{status: :waiting, blocked_on: on}) when on in [:review, "review"], do: true
+
+  defp eligible?(_run), do: false
+
+  defp write_result(run_id, result, actor) do
+    case Ash.get(Run, run_id, actor: actor) do
+      {:ok, fresh} ->
+        if is_binary(result.digest) and stored_digest(stored_result(fresh)) == result.digest do
+          :ok
+        else
+          _ =
+            Ash.update(fresh, %{formatting: stringify(result)},
+              action: :record_formatting,
+              actor: actor
+            )
+
+          :ok
+        end
 
       _ ->
-        not_known("the run has no workspace to check")
+        :ok
     end
+  end
+
+  defp current_digest(%{path: path, base: base} = workspace)
+       when is_binary(path) and is_binary(base) do
+    warm = Map.get(workspace, :warm_exclude) || Map.get(workspace, "warm_exclude") || []
+
+    case Diff.read(path, base, warm_exclude: warm) do
+      {:ok, %{digest: digest}} when is_binary(digest) -> digest
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  catch
+    _, _ -> nil
+  end
+
+  defp current_digest(_workspace), do: nil
+
+  defp put_current_digest(result, current) when is_binary(current) do
+    if is_binary(Map.get(result, :digest)), do: result, else: Map.put(result, :digest, current)
+  end
+
+  defp put_current_digest(result, _current), do: result
+
+  defp check_run(run, workspace) do
+    check(workspace, closed_view: ClosedChildView.view(run) == "closed")
   end
 
   defp workspace(%{subject_type: "Harness.Mission.Workspace", subject_id: id}, actor) do
@@ -182,16 +226,19 @@ defmodule Harness.Drive.Formatting do
 
   defp check_copy(copy, base, warm_exclude, closed?, timeout) do
     case Diff.read(copy, base, warm_exclude: warm_exclude) do
-      {:ok, %{files: files}} ->
+      {:ok, %{files: files, digest: digest}} ->
         elixir =
           for %{"path" => file, "op" => op} <- files, op != "delete", elixir?(file), do: file
 
-        if elixir == [] do
-          %{result: "nothing_to_check", unformatted: [], unchecked: [], reason: nil}
-        else
-          projects = Enum.group_by(elixir, &Validate.project_of(copy, &1))
-          summarize(Enum.map(projects, &check_project(copy, &1, closed?, timeout)))
-        end
+        result =
+          if elixir == [] do
+            %{result: "nothing_to_check", unformatted: [], unchecked: [], reason: nil}
+          else
+            projects = Enum.group_by(elixir, &Validate.project_of(copy, &1))
+            summarize(Enum.map(projects, &check_project(copy, &1, closed?, timeout)))
+          end
+
+        Map.put(result, :digest, digest)
 
       {:error, reason} ->
         not_known("the changed files could not be read: #{inspect(reason)}")
@@ -340,12 +387,21 @@ defmodule Harness.Drive.Formatting do
 
   defp variables_of(_run), do: %{}
 
+  defp stored_result(run) do
+    variables = variables_of(run)
+    Map.get(variables, @key) || Map.get(variables, String.to_atom(@key))
+  end
+
+  defp stored_digest(%{} = result), do: Map.get(result, "digest") || Map.get(result, :digest)
+  defp stored_digest(_result), do: nil
+
   defp stringify(result) do
     %{
       "result" => result.result,
       "unformatted" => result.unformatted,
       "unchecked" => result.unchecked,
-      "reason" => result.reason
+      "reason" => result.reason,
+      "digest" => Map.get(result, :digest)
     }
   end
 
@@ -354,7 +410,8 @@ defmodule Harness.Drive.Formatting do
       result: Map.get(result, "result") || Map.get(result, :result) || "not_known",
       unformatted: Map.get(result, "unformatted") || Map.get(result, :unformatted) || [],
       unchecked: Map.get(result, "unchecked") || Map.get(result, :unchecked) || [],
-      reason: Map.get(result, "reason") || Map.get(result, :reason)
+      reason: Map.get(result, "reason") || Map.get(result, :reason),
+      digest: Map.get(result, "digest") || Map.get(result, :digest)
     }
   end
 
