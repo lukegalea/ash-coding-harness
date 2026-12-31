@@ -362,7 +362,7 @@ defmodule Harness.TypedStopTest do
         {%{
            "kind" => "scope_must_change",
            "detail" => "why",
-           "needed" => [Map.put(@scope, "name", "/tmp/lib/**")]
+           "needed" => [Map.put(@scope, "name", "/absolute/lib/**")]
          }, "needed[0].name"},
         {%{
            "kind" => "scope_must_change",
