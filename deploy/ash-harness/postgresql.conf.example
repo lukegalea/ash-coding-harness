@@ -1,0 +1,6 @@
+# Append to the cluster's postgresql.conf (replace @SOCKET_DIR@ and @PORT@).
+listen_addresses = ''
+port = @PORT@
+unix_socket_directories = '@SOCKET_DIR@'
+unix_socket_permissions = 0700
+password_encryption = scram-sha-256

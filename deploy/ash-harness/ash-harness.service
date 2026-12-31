@@ -1,0 +1,18 @@
+[Unit]
+Description=Ash coding harness runtime (account deployment)
+After=ash-harness-postgres.service
+Wants=ash-harness-postgres.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ash-coding-harness
+EnvironmentFile=%h/.config/ash-coding-harness/harness.env
+ExecStart=%h/ash-coding-harness/deploy/ash-harness/serve.sh
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

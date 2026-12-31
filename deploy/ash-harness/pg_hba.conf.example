@@ -1,0 +1,7 @@
+# Local Unix-socket access only; TCP is rejected.
+# Owner migrates with a password from its separate credential file.
+local all ash_harness_owner scram-sha-256
+# The service account (OS user ash-harness) maps to the runtime role by peer auth.
+local all ash_harness_runtime peer map=ash_harness
+local all all reject
+host all all all reject
