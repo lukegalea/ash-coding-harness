@@ -40,6 +40,11 @@ defmodule Harness.Mission.ExUnitCheckTest do
     test "tagged" do
       assert Calc.add(0, 0) == 0
     end
+
+    @tag ac: "EXP-(1)/AC-2'x"
+    test "odd tag" do
+      assert Calc.add(1, 1) == 2
+    end
   end
   """
 
@@ -168,6 +173,35 @@ defmodule Harness.Mission.ExUnitCheckTest do
 
     observe = %{"type" => "exunit", "suite" => "unit", "ac" => "EXP-1/AC-2", "check" => "x"}
     assert verdict(observe, check) == "met"
+  end
+
+  test "an ac tag with a quote or parenthesis is passed quoted" do
+    {repo, base} = project!(base_files())
+    ac = "EXP-(1)/AC-2'x"
+
+    [check] = Checks.run(repo, [spec({:ac, ac}, base)])
+    assert check["exit"] == 0
+    assert %{"checks" => results} = check["results"]
+
+    assert Enum.any?(results, fn r ->
+             r["name"] == "odd tag" and r["status"] == "passed" and r["tags"]["ac"] == ac
+           end)
+
+    observe = %{"type" => "exunit", "suite" => "unit", "ac" => ac, "check" => "x"}
+    assert verdict(observe, check) == "met"
+  end
+
+  test "an ac tag with shell metacharacters is passed as one word, not run" do
+    {repo, base} = project!(base_files())
+
+    dir = Harness.TestTmp.dir("exunit-ac-injection")
+    File.mkdir_p!(dir)
+    marker = Path.join(dir, "marker")
+
+    ac = "E;touch #{marker};true"
+    [check] = Checks.run(repo, [spec({:ac, ac}, base)])
+    refute File.exists?(marker)
+    assert check["kind"] == "test"
   end
 
   test "the base test decides: a candidate test edit cannot hide a broken change" do

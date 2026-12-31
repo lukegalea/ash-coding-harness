@@ -21,8 +21,11 @@ defmodule Harness.Mission.ExUnitCheck do
     * **The base commit's tests.** The project's `test/` tree is taken from the
       base commit (`git archive <base> -- <project>/test`) into a temporary
       overlay outside the workspace; the candidate's code and the rest of its
-      project are symlinked beside it. The agent's edits to tests, the test
-      helper or support files cannot change what is run.
+      project are symlinked beside it. Edits the agent made to test files, the
+      test helper or support files do not change what runs. The rest of the
+      project, including `mix.exs` and `config`, comes from the candidate, so a
+      candidate's Mix configuration can still change how `mix test` runs (for
+      example an alias named `test`).
     * **A new envelope path per run, outside the workspace.** The formatter
       writes to a fresh directory under the system temporary directory; a
       directory or file that already exists is refused and never read.
@@ -204,10 +207,10 @@ defmodule Harness.Mission.ExUnitCheck do
         args ++
           ["--formatter", "ExUnit.CLIFormatter", "--formatter", "HarnessMissionExUnitFormatter"]
 
-      command = Enum.join(["mix" | args], " ")
+      shell_command = Enum.map_join(["mix" | args], " ", &quote_shell/1)
 
       full =
-        "cd #{quote_shell(overlay)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(command)} 2>&1"
+        "cd #{quote_shell(overlay)} 2>/dev/null && timeout -k 10 #{@cap_s} sh -c #{quote_shell(shell_command)} 2>&1"
 
       before = File.exists?(envelope)
 

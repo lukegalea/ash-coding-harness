@@ -558,7 +558,7 @@ defmodule Harness.Drive.Task do
             criterion(item_key, "AC-check", "The task's test command exits 0 on the result.", [
               observe
             ]),
-          task.exunit && exunit_criterion(item_key, task.exunit, Map.get(task, :env, [])),
+          task.exunit && exunit_criterion(item_key, task),
           criterion(item_key, "AC-scope", "Only the task's scope changed.", [
             %{"type" => "footprint", "within" => task.scope}
           ])
@@ -627,7 +627,9 @@ defmodule Harness.Drive.Task do
 
   def exunit_spec(_task), do: nil
 
-  defp exunit_criterion(key, exunit, env) do
+  @doc "The `exunit` observation a task's `exunit:` field declares, or nil."
+  @spec exunit_observation(t()) :: map() | nil
+  def exunit_observation(%{exunit: %{} = exunit} = task) do
     observation =
       case exunit do
         %{test: test} when is_binary(test) ->
@@ -635,9 +637,21 @@ defmodule Harness.Drive.Task do
 
         %{ac: ac} when is_binary(ac) ->
           %{"type" => "exunit", "suite" => exunit.suite, "ac" => ac, "check" => "task-exunit"}
+
+        _ ->
+          nil
       end
 
-    observation = if env != [], do: Map.put(observation, "env", env), else: observation
+    case {observation, Map.get(task, :env, [])} do
+      {%{} = observation, names} when names != [] -> Map.put(observation, "env", names)
+      {observation, _names} -> observation
+    end
+  end
+
+  def exunit_observation(_task), do: nil
+
+  defp exunit_criterion(key, task) do
+    exunit = task.exunit
 
     descriptor =
       case exunit do
@@ -645,7 +659,9 @@ defmodule Harness.Drive.Task do
         %{ac: ac} -> "tagged ac #{ac}"
       end
 
-    criterion(key, "AC-exunit", "The committed ExUnit #{descriptor} passes.", [observation])
+    criterion(key, "AC-exunit", "The committed ExUnit #{descriptor} passes.", [
+      exunit_observation(task)
+    ])
   end
 
   defp sandbox_criterion(_key, nil), do: []

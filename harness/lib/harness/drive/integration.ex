@@ -435,9 +435,15 @@ defmodule Harness.Drive.Integration do
                   end
               end
             else
-              case exunit_gate(dir, task, fresh) do
-                :ok -> :green
-                {:error, _reason} -> :red
+              case exunit_gate_decision(dir, task, fresh) do
+                {:in, _reason} ->
+                  :green
+
+                {:out, _reason} ->
+                  :red
+
+                {:unknown, reason} ->
+                  {:error, "the ExUnit check could not decide on the base: " <> reason}
               end
             end
 
@@ -660,9 +666,10 @@ defmodule Harness.Drive.Integration do
       not is_nil(exunit_spec(task)) ->
         case setup_for_gate(dir, task) do
           :ok ->
-            case exunit_gate(dir, task, fresh) do
-              :ok -> {:ok, :ran}
-              {:error, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+            case exunit_gate_decision(dir, task, fresh) do
+              {:in, _reason} -> {:ok, :ran}
+              {:out, reason} -> {:gate, %{reason: "the gate failed: " <> reason}}
+              {:unknown, reason} -> {:error, "the ExUnit check could not decide: " <> reason}
             end
 
           {:error, reason} ->
@@ -677,24 +684,46 @@ defmodule Harness.Drive.Integration do
   defp exunit_spec(task), do: Harness.Drive.Task.exunit_spec(task)
 
   # The task's ExUnit check in a gate worktree: the base commit's test tree with
-  # the worktree's code. The record's exit status is the gate result.
-  defp exunit_gate(dir, task, base) do
+  # the worktree's code. The decision is the same one the done-condition uses
+  # (`AshAcceptance.AgentRun.Observe` on the check record): the named test (or
+  # ac tag) decides, not the exit status of the whole file. `:in` is a pass,
+  # `:out` is a failed named test, and `:unknown` (missing, skipped, unreadable,
+  # a run that could not prepare) refuses the landing with the observation's
+  # reason instead of recording a gate pass or a red nobody can trust.
+  defp exunit_gate_decision(dir, task, base) do
     spec = task |> exunit_spec() |> Map.put("base", base)
 
     case Checks.run(dir, [spec]) do
-      [%{"exit" => 0}] ->
-        :ok
+      [%{} = check] ->
+        observe_exunit(task, check)
 
-      [%{"exit" => code, "output" => out}] ->
-        {:error, "the ExUnit check failed (exit #{code}): " <> tail_out(out)}
+      [] ->
+        {:unknown, "the ExUnit check did not run"}
 
-      _other ->
-        {:error, "the ExUnit check could not run"}
+      other ->
+        {:unknown, "the ExUnit check returned an unexpected result: #{inspect(other)}"}
     end
   end
 
-  defp tail_out(out) do
-    out |> to_string() |> String.slice(-1_000, 1_000) |> String.trim()
+  defp observe_exunit(task, check) do
+    run =
+      AshAcceptance.AgentRun.new!(%{
+        "id" => "landing-gate",
+        "agent" => "coder",
+        "version" => "gate",
+        "status" => "completed",
+        "checks" => [Map.put(check, "environment", "test")]
+      })
+
+    fact =
+      AshAcceptance.AgentRun.Observe.evaluate(
+        "task-exunit",
+        0,
+        Harness.Drive.Task.exunit_observation(task),
+        run
+      )
+
+    {fact.partition, to_string(fact.reason)}
   end
 
   # The merge moves the landing branch to the rebased head with `update-ref` in the common
