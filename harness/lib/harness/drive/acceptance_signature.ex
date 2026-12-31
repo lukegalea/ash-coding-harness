@@ -292,13 +292,11 @@ defmodule Harness.Drive.AcceptanceSignature do
   def repo_identity(nil), do: nil
 
   def repo_identity(workspace) do
-    case System.cmd("git", ["-C", workspace.path, "config", "--get", "remote.origin.url"],
-           stderr_to_stdout: true
-         ) do
+    case Harness.Execution.WorkspaceGit.run(workspace, ["config", "--get", "remote.origin.url"]) do
       # The identity is stored on the acceptance row and printed for the owner:
       # any user:token@ in the origin URL is stripped, so no credential is ever
       # carried in the signed text (review of #248, point 9).
-      {url, 0} -> url |> String.trim() |> strip_credentials()
+      {:ok, url} -> url |> String.trim() |> strip_credentials()
       _ -> Path.absname(workspace.path)
     end
   end

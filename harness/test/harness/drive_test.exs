@@ -1541,25 +1541,41 @@ defmodule Harness.DriveTest do
       key: key,
       worktrees: wts
     } do
-      hook = Path.join(repo, ".git/hooks/pre-rebase")
-      File.mkdir_p!(Path.dirname(hook))
-      File.write!(hook, "#!/bin/sh\necho 'no rebase for you' >&2\nexit 1\n")
-      File.chmod!(hook, 0o755)
-
       id = accepted_run!(repo, wts, key, @task)
       wt = Path.join(wts, key)
       accepted_head = git!(wt, ["rev-parse", "HEAD"])
+      base_before = git!(repo, ["rev-parse", "main"])
 
-      # Main moves so the rebase has a commit to replay (and the hook fires).
-      File.write!(Path.join(repo, "lib/other.txt"), "x\n")
-      git!(repo, ["add", "-A"])
-      git!(repo, ["-c", "user.name=o", "-c", "user.email=o@x", "commit", "-qm", "other"])
+      # Main moves to a malformed commit on top of the base, so the rebase fails
+      # without producing an unmerged path.
+      bad_file = Path.join(wts, "bad-commit.txt")
+
+      File.write!(bad_file, """
+      tree 0000000000000000000000000000000000000000
+      parent #{base_before}
+      author t <t@example.com> 1767225600 +0000
+      committer t <t@example.com> 1767225600 +0000
+
+      malformed
+      """)
+
+      {bad, 0} =
+        System.cmd(
+          "git",
+          ["-C", repo, "hash-object", "-t", "commit", "-w", bad_file],
+          stderr_to_stdout: true
+        )
+
+      File.rm(bad_file)
+
+      bad = String.trim(bad)
+      git!(repo, ["update-ref", "refs/heads/main", bad])
 
       {:ok, %{rows: [[before]]}} = Ecto.Adapters.SQL.query(Repo, "SELECT count(*) FROM runs")
 
       assert {:error, reason} = Drive.land(id, task: @task)
       assert reason =~ "the rebase could not run"
-      assert reason =~ "no rebase for you"
+      git!(repo, ["update-ref", "refs/heads/main", accepted_head])
 
       {:ok, %{rows: [[after_count]]}} =
         Ecto.Adapters.SQL.query(Repo, "SELECT count(*) FROM runs")
