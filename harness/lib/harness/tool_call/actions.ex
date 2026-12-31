@@ -96,7 +96,12 @@ defmodule Harness.ToolCall.Actions do
 
               {:ok, path} ->
                 with {:ok, args} <- in_scope(tool, args, path, input) do
-                  resolve_executor().execute(path, tool, run_args(tool, args, input))
+                  args =
+                    tool
+                    |> run_args(args, input)
+                    |> put_closed_view(input)
+
+                  resolve_executor().execute(path, tool, args)
                 end
             end
           end
@@ -534,6 +539,14 @@ defmodule Harness.ToolCall.Actions do
   end
 
   defp run_args(_tool, args, _input), do: args
+
+  # The closed child view is a setting recorded on the run; every tool that
+  # launches child code reads this hidden flag and passes it to ChildEnv.
+  defp put_closed_view(args, input) do
+    if Harness.Execution.ClosedChildView.view_for_run_id(run_id_of(input)) == "closed",
+      do: Map.put(args, "__closed_view", "closed"),
+      else: args
+  end
 
   # The run a tool call belongs to (in-loop context, or via its invocation).
   defp run_id_of(input) do

@@ -33,6 +33,7 @@ defmodule Harness.Execution.ChildEnvGuardTest do
     {"harness/drive/data.ex", "chmod", "staged data permissions"},
     {"harness/drive/data.ex", "cp", "staged data copy"},
     {"harness/execution/child_env.ex", "timeout", "process-view probe"},
+    {"harness/execution/closed_child_view.ex", "timeout", "closed-view probe"},
     {"harness/mission/ex_unit_check.ex", "tar", "base test tree extraction"},
     {"harness/mission/sandbox/ssh.ex", "/bin/sh", "ssh transport client"},
     {"harness/mission/workspace_ops.ex", "psql", "workspace database provisioning"},

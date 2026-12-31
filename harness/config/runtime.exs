@@ -502,6 +502,15 @@ config :harness,
        :strict_profile,
        config_env() != :test and System.get_env("HARNESS_STRICT_PROFILE") in ~w(1 true)
 
+config :harness,
+       :closed_child_view,
+       config_env() != :test and System.get_env("HARNESS_CLOSED_CHILD_VIEW") in ~w(1 true)
+
+config :harness,
+       :closed_child_view_caches,
+       System.get_env("HARNESS_CLOSED_CHILD_VIEW_CACHES", "")
+       |> String.split(":", trim: true)
+
 # Acceptance signing (the landing-to-default-branch boundary): the host's
 # allowed-signers file at ONE fixed path, read from the filesystem rather than
 # the environment — an agent controls its own environment and must not be able

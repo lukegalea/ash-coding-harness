@@ -67,20 +67,25 @@ defmodule Harness.Tools.Local do
   done-condition), that check runs instead and returns the parsed report, the named test's status
   and its failure text. `target` and `tag` are `mix test` arguments and do not apply to either.
   """
-  def run_tests(workspace_path, %{"__task_test" => command}) when is_binary(command) do
-    case WorkspaceOps.run_command(workspace_path, command) do
+  def run_tests(workspace_path, %{"__task_test" => command} = args) when is_binary(command) do
+    case WorkspaceOps.run_command(workspace_path, command, closed_opts(workspace_path, args)) do
       {:ok, exit, output} -> {:ok, %{exit_status: exit, command: command, tail: output}}
       {:error, reason} -> {:error, {:run_tests, reason}}
     end
   end
 
-  def run_tests(workspace_path, %{"__task_exunit" => spec}) when is_map(spec) do
+  def run_tests(workspace_path, %{"__task_exunit" => spec} = args) when is_map(spec) do
+    spec =
+      if args["__closed_view"] in [true, "closed", :closed],
+        do: Map.put(spec, "__closed_view", "closed"),
+        else: spec
+
     {:ok, exunit_result(workspace_path, spec)}
   end
 
   def run_tests(workspace_path, args) do
     with {:ok, argv} <- test_argv(args || %{}) do
-      case WorkspaceOps.run_tests(workspace_path, argv) do
+      case WorkspaceOps.run_tests(workspace_path, argv, closed_opts(workspace_path, args)) do
         {:ok, exit, output} ->
           {:ok, Map.put(TestReport.parse(output), :exit_status, exit)}
 
@@ -88,6 +93,12 @@ defmodule Harness.Tools.Local do
           {:error, {:run_tests, reason}}
       end
     end
+  end
+
+  defp closed_opts(workspace_path, args) do
+    if is_map(args) and args["__closed_view"] in [true, "closed", :closed],
+      do: [closed_view: true, worktree: workspace_path],
+      else: []
   end
 
   defp exunit_result(workspace_path, spec) do

@@ -147,11 +147,22 @@ defmodule Harness.Mission.DoneCondition do
         []
 
       workspace ->
+        closed? = Harness.Execution.ClosedChildView.view(run) == "closed"
+        view_opts = if closed?, do: [closed_view: true], else: []
+
         # Read before the checks run: the code they run on is HEAD plus whatever
         # is uncommitted at this moment.
-        clean? = Checks.clean?(workspace.path)
-        tree = Evidence.tree(Checks.tree(workspace.path), clean?)
-        checks = Evidence.stamp(runner().(workspace.path, check_specs(mission, workspace.base)))
+        clean? = Checks.clean?(workspace.path, view_opts)
+        tree = Evidence.tree(Checks.tree(workspace.path, view_opts), clean?)
+
+        specs =
+          mission
+          |> check_specs(workspace.base)
+          |> Enum.map(fn spec ->
+            if closed?, do: Map.put(spec, "__closed_view", "closed"), else: spec
+          end)
+
+        checks = Evidence.stamp(runner().(workspace.path, specs))
 
         # Recorded before the verdict uses it, so the run's trace holds what it
         # was decided on (`Harness.Mission.Evidence`). A failed write loses only
@@ -163,8 +174,11 @@ defmodule Harness.Mission.DoneCondition do
           # kind); the acceptance run reading them gets the package's kinds.
           checks: Evidence.agent_run_checks(checks),
           changes:
-            Checks.changes(workspace.path, workspace.base,
-              warm_exclude: workspace.warm_exclude || []
+            Checks.changes(
+              workspace.path,
+              workspace.base,
+              [warm_exclude: workspace.warm_exclude || []] ++
+                if(closed?, do: [closed_view: true], else: [])
             ),
           tree: tree
         ]

@@ -187,7 +187,7 @@ defmodule Harness.Tools.Kit do
          :ok <- ShellGuard.check(root, command) do
       Kit.Shell.run(root, command,
         timeout: arg(args, "timeout"),
-        env: Harness.Execution.ChildEnv.for_child()
+        env: Harness.Execution.ChildEnv.for_child(closed_opts(root, args))
       )
     end
   end
@@ -201,11 +201,11 @@ defmodule Harness.Tools.Kit do
 
   # The workspace's Mix app, resolved as the `run` catalog's mix verbs resolve it: one
   # project at the root of a foreign task repository, `harness/` in the harness's own.
-  defp run(root, "diagnostics", _args),
+  defp run(root, "diagnostics", args),
     do:
       Kit.Diagnostics.run(root,
         project: app_rel(root),
-        env: Harness.Execution.ChildEnv.for_child()
+        env: Harness.Execution.ChildEnv.for_child(closed_opts(root, args))
       )
 
   # Structured edits (engine 3.3).
@@ -251,6 +251,12 @@ defmodule Harness.Tools.Kit do
   end
 
   defp run(_root, tool, _args), do: {:error, {:unknown_tool, tool}}
+
+  defp closed_opts(root, args) do
+    if is_map(args) and args["__closed_view"] in [true, "closed", :closed],
+      do: [closed_view: true, worktree: root],
+      else: []
+  end
 
   # The mechanism's own digest guard refused `call`. When every rule of
   # `Harness.Edit.Rebase` holds it runs again against the file as it stands

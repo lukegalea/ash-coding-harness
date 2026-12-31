@@ -528,6 +528,60 @@ defmodule Harness.DriveTest do
               }} = Drive.status(run_id)
     end
 
+    test "closed child view is recorded on the run and reported; an unavailable host or a database task is refused",
+         %{workspace: workspace} do
+      saved =
+        {Application.get_env(:harness, :closed_child_view),
+         Application.get_env(:harness, :closed_child_view_probe)}
+
+      Application.put_env(:harness, :closed_child_view, true)
+
+      Application.put_env(:harness, :closed_child_view_probe, %{
+        available: true,
+        mechanism: "bwrap --unshare-net (allow-list)",
+        reason: nil
+      })
+
+      on_exit(fn ->
+        {view, probe} = saved
+        Application.put_env(:harness, :closed_child_view, view)
+        Application.put_env(:harness, :closed_child_view_probe, probe)
+      end)
+
+      key = "drive-closed-#{System.unique_integer([:positive])}"
+      version = publish!(key, [])
+
+      on_exit(fn ->
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+          Ecto.UUID.dump!(version.id)
+        ])
+      end)
+
+      ScriptedModel.script!(["SYNTHETIC: done."])
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      run = Ash.get!(Run, run_id, actor: @owner)
+      assert run.variables["_harness_child_view"] == "closed"
+
+      assert {:ok,
+              %{
+                child_view: "closed",
+                child_isolation: %{view: "closed"}
+              }} = Drive.status(run_id)
+
+      db_task = String.replace(@task, "title:", "env:\n  - PGHOST\ntitle:")
+      assert {:error, [message]} = Drive.submit(db_task, workspace: workspace.id, agent: key)
+      assert message =~ "closed child view provides no database"
+
+      Application.put_env(:harness, :closed_child_view_probe, %{
+        available: false,
+        mechanism: nil,
+        reason: "synthetic refusal"
+      })
+
+      assert {:error, [message]} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      assert message =~ "closed child view is not available"
+    end
+
     test "a completed run is carried on with a note, in a new run; once, and only with a note",
          %{repo: repo, key: key, workspace: workspace} do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done.", "SYNTHETIC: again."])
