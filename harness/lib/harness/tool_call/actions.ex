@@ -35,10 +35,16 @@ defmodule Harness.ToolCall.Actions do
       end
 
     outcome =
-      case Harness.TypedStop.new(args) do
-        {:ok, park} ->
-          {:ok,
-           %{"stopped" => true, "kind" => Atom.to_string(park.kind), "detail" => park.detail}}
+      case Harness.TypedStop.new_with_request(args) do
+        {:ok, park, needed} ->
+          payload = %{
+            "stopped" => true,
+            "kind" => Atom.to_string(park.kind),
+            "detail" => park.detail
+          }
+
+          payload = if needed == [], do: payload, else: Map.put(payload, "needed", needed)
+          {:ok, payload}
 
         {:error, reason} ->
           {:error, {:stop_refused, reason}}

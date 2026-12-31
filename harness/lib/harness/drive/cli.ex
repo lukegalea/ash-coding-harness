@@ -6,6 +6,7 @@ defmodule Harness.Drive.CLI do
 
       harness submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
       harness status <run>
+      harness requests
       harness runs [--status <s>[,<s>..]] [--limit <n>] [--before <iso8601>]
       harness backlog [--state <s>[,<s>..]] [--limit <n>]
       harness work show <item>
@@ -36,6 +37,7 @@ defmodule Harness.Drive.CLI do
   usage: harness <verb> ...
     submit <task.md> (--repo <path> [--base <commit>] [--data <dir>] | --workspace <id>) [--agent <key>]
     status <run>
+    requests
     runs [--status <s>[,<s>..]] [--limit <n>] [--before <iso8601>]
     backlog [--state <s>[,<s>..]] [--limit <n>]
     work show <item>
@@ -97,17 +99,26 @@ defmodule Harness.Drive.CLI do
     end
   end
 
-  defp dispatch(["status", run], _opts), do: Drive.status(run)
+  defp dispatch(["status", run], _opts) do
+    with {:ok, status} <- Drive.status(run), do: {:ok, sanitize(status)}
+  end
+
+  defp dispatch(["requests"], _opts) do
+    with {:ok, requests} <- Drive.open_requests(), do: {:ok, sanitize(requests)}
+  end
 
   defp dispatch(["runs" | rest], _opts) do
     with {:ok, flags} <- flags_or_usage(rest),
          {:ok, status} <- runs_status(flags["status"]),
          :ok <- validate_positive(flags["limit"]) do
-      Drive.list_runs(
-        status: status,
-        limit: limit_of(flags),
-        before: flags["before"]
-      )
+      with {:ok, rows} <-
+             Drive.list_runs(
+               status: status,
+               limit: limit_of(flags),
+               before: flags["before"]
+             ) do
+        {:ok, sanitize(rows)}
+      end
     end
   end
 
@@ -673,6 +684,21 @@ defmodule Harness.Drive.CLI do
   defp inspect_detail(detail), do: inspect(detail)
 
   defp encode(data), do: data |> scrub() |> Jason.encode!()
+
+  # Model-written text (stop details, capability/scope requests) is untrusted: strip
+  # control characters wherever the CLI shows it. Only the verbs that show such text
+  # pass through sanitize/1; diff patches keep their newlines.
+  defp sanitize(data) when is_binary(data) do
+    data
+    |> String.replace_invalid()
+    |> String.replace(~r/[\x00-\x1F\x7F-\x9F]/u, "")
+  end
+
+  defp sanitize(%DateTime{} = data), do: data
+  defp sanitize(%{__struct__: _} = data), do: data
+  defp sanitize(data) when is_map(data), do: Map.new(data, fn {k, v} -> {k, sanitize(v)} end)
+  defp sanitize(data) when is_list(data), do: Enum.map(data, &sanitize/1)
+  defp sanitize(data), do: data
 
   # A patch can hold bytes that are not text; JSON cannot.
   defp scrub(data) when is_binary(data), do: String.replace_invalid(data)

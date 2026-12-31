@@ -481,6 +481,161 @@ defmodule Harness.DriveTest do
       refute status.blocked_on == "stuck"
     end
 
+    test "structured capability request is shown, listed, sanitized in the CLI, and resume changes nothing",
+         %{workspace: workspace} do
+      key = "drive-park-req-#{System.unique_integer([:positive])}"
+      version = publish!(key, [%{"target" => "Harness.ToolCall.stop"}])
+      name = "acme-migrate-#{System.unique_integer([:positive])}"
+      why = "the task needs a command this run was not given" <> <<27, 7>>
+      needed = [%{"what" => "command", "name" => name, "why" => why}]
+
+      ScriptedModel.script!([
+        {:tools,
+         [
+           {"c1", "stop",
+            %{
+              "kind" => "capability_missing",
+              "detail" => "needs a migration command",
+              "needed" => needed
+            }}
+         ]},
+        "SYNTHETIC: done."
+      ])
+
+      assert {:ok, %{run_id: run_id, mission_id: mission_id}} =
+               Drive.submit(@task, workspace: workspace.id, agent: key)
+
+      on_exit(fn ->
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM park_requests WHERE run_id = $1", [
+          Ecto.UUID.dump!(run_id)
+        ])
+
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+          Ecto.UUID.dump!(version.id)
+        ])
+      end)
+
+      snapshot = fn ->
+        run = Ash.get!(Run, run_id, actor: @owner)
+        mission = Ash.get!(Harness.Execution.Mission, mission_id, actor: @owner)
+        ws = Ash.get!(Workspace, workspace.id, actor: @owner)
+
+        Jason.encode!(%{
+          toolset: version.toolset,
+          write_scope: mission.write_scope,
+          child_view: Harness.Execution.ClosedChildView.view(run),
+          variables: run.variables,
+          workspace: %{path: ws.path, base: ws.base, branch: ws.branch}
+        })
+      end
+
+      before_stop = snapshot.()
+
+      parked = step_until(run_id, &(&1.blocked_on == "stuck"), 60)
+      assert parked.park_kind == :capability_missing
+      assert parked.needed == [%{what: "command", name: name, why: why}]
+
+      assert {:ok, %{requests: groups}} = Drive.open_requests()
+      group = Enum.find(groups, &(&1.what == "command" and &1.name == name))
+      assert group != nil
+      assert run_id in group.run_ids
+      assert group.count >= 1
+
+      assert {0, status_json} = Harness.Drive.CLI.run(["status", run_id])
+      status = Jason.decode!(status_json)
+
+      assert status["needed"] == [
+               %{
+                 "what" => "command",
+                 "name" => name,
+                 "why" => "the task needs a command this run was not given"
+               }
+             ]
+
+      refute status_json =~ "\\u0000"
+      refute status_json =~ "\\u0007"
+
+      assert {0, requests_json} = Harness.Drive.CLI.run(["requests"])
+      assert %{"requests" => listed} = Jason.decode!(requests_json)
+
+      assert Enum.any?(
+               listed,
+               &(&1["what"] == "command" and &1["name"] == name and run_id in &1["run_ids"])
+             )
+
+      assert {:error, {:approval_required, "capability_missing"}} = Drive.resume(run_id)
+
+      assert {:ok, %{status: :queued}} =
+               Drive.resume(run_id,
+                 note: "Person reviewed the request; run under the old approval."
+               )
+
+      assert snapshot.() == before_stop
+
+      assert {:ok, %{requests: after_groups}} = Drive.open_requests()
+      refute Enum.any?(after_groups, &(&1.what == "command" and &1.name == name))
+    end
+
+    test "open requests group two runs by (what, name) and drop a resumed one",
+         %{workspace: workspace} do
+      key = "drive-park-two-#{System.unique_integer([:positive])}"
+      version = publish!(key, [%{"target" => "Harness.ToolCall.stop"}])
+      name = "two-runs-#{System.unique_integer([:positive])}"
+
+      needed = [
+        %{"what" => "data", "name" => name, "why" => "the task needs the same external data"}
+      ]
+
+      stop = fn run_id ->
+        ScriptedModel.script_for!(run_id, [
+          {:tools,
+           [
+             {"c1", "stop",
+              %{
+                "kind" => "capability_missing",
+                "detail" => "needs data",
+                "needed" => needed
+              }}
+           ]}
+        ])
+      end
+
+      assert {:ok, %{run_id: r1}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      stop.(r1)
+      step_until(r1, &(&1.blocked_on == "stuck"), 60)
+
+      assert {:ok, %{run_id: r2}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      stop.(r2)
+      step_until(r2, &(&1.blocked_on == "stuck"), 60)
+
+      on_exit(fn ->
+        for id <- [r1, r2] do
+          Ecto.Adapters.SQL.query(Repo, "DELETE FROM park_requests WHERE run_id = $1", [
+            Ecto.UUID.dump!(id)
+          ])
+        end
+
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+          Ecto.UUID.dump!(version.id)
+        ])
+      end)
+
+      assert {:ok, %{requests: groups}} = Drive.open_requests()
+      group = Enum.find(groups, &(&1.what == "data" and &1.name == name))
+      assert group != nil
+      assert Enum.sort(group.run_ids) == Enum.sort([r1, r2])
+      assert group.count == 2
+
+      assert {:ok, %{status: :queued}} =
+               Drive.resume(r1, note: "Person resumed r1 under the old approval.")
+
+      assert {:ok, %{requests: after_groups}} = Drive.open_requests()
+      after_group = Enum.find(after_groups, &(&1.what == "data" and &1.name == name))
+      assert after_group != nil
+      assert after_group.run_ids == [r2]
+      assert after_group.count == 1
+    end
+
     test "a provider-shaped typed stop parks at the next step with no repair turn or extra model call",
          %{workspace: workspace} do
       key = "drive-stop-wrapped-#{System.unique_integer([:positive])}"

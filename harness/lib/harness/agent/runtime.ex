@@ -107,9 +107,13 @@ defmodule Harness.AgentRuntime do
 
     # A typed stop (`Harness.TypedStop`): a successful `stop` tool call in the current user
     # turn parks the run for a person with the reason as data, before any further model call.
-    case Harness.TypedStop.from_messages(messages) do
-      {:ok, park} -> {:park, :needs_person, park}
-      :none -> prepare_loop(run, messages)
+    case Harness.TypedStop.from_messages_with_request(messages) do
+      {:ok, park, needed} ->
+        Harness.ParkRequest.record(run, park, needed)
+        {:park, :needs_person, park}
+
+      :none ->
+        prepare_loop(run, messages)
     end
   end
 
