@@ -84,6 +84,20 @@ jobs:
         working-directory: harness
         run: mix test
 
+      # The deployment guards live outside Ecto migrations; run the acceptance and
+      # landing tests with finished_records.sql installed in a throwaway database
+      # so the guard and the code cannot drift apart.
+      - name: Finished-record guard tests
+        working-directory: harness
+        env:
+          PGDATABASE_TEST: harness_test_guard
+        run: |
+          command -v psql >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+          mix ecto.create
+          mix ecto.migrate
+          psql -h 127.0.0.1 -p "$PGPORT" -U postgres -d harness_test_guard -v ON_ERROR_STOP=1 -f ../deploy/ash-harness/finished_records.sql
+          mix test test/harness/drive_test.exs
+
   # The ontology benchmark's competency-question grader (harness/priv/bench/ontology/grader): its
   # own Mix project, built and tested on its own, never inside the harness's VM or the fixture's.
   # It needs no database and calls no model.
