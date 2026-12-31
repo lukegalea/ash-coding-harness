@@ -689,9 +689,18 @@ defmodule Harness.Drive.CLI do
   # control characters wherever the CLI shows it. Only the verbs that show such text
   # pass through sanitize/1; diff patches keep their newlines.
   defp sanitize(data) when is_binary(data) do
-    data
-    |> String.replace_invalid()
-    |> String.replace(~r/[\x00-\x1F\x7F-\x9F]/u, "")
+    cleaned =
+      data
+      |> String.replace_invalid()
+      |> String.replace(~r/[\x00-\x08\x0B-\x1F\x7F-\x9F]/u, "")
+
+    Enum.reduce(0x202A..0x2069, cleaned, fn codepoint, acc ->
+      if codepoint in 0x202A..0x202E or codepoint in 0x2066..0x2069 do
+        String.replace(acc, <<codepoint::utf8>>, "")
+      else
+        acc
+      end
+    end)
   end
 
   defp sanitize(%DateTime{} = data), do: data

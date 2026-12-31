@@ -637,9 +637,11 @@ defmodule Harness.Drive do
   with the run ids and their count. Read-only: this is a list for a person deciding what
   to build or grant, never a grant.
   """
-  @spec open_requests() :: {:ok, %{requests: [map()]}}
+  @spec open_requests() :: {:ok, %{requests: [map()]}} | {:error, term()}
   def open_requests do
-    {:ok, %{requests: Harness.ParkRequest.open_requests()}}
+    with {:ok, requests} <- Harness.ParkRequest.open_requests() do
+      {:ok, %{requests: requests}}
+    end
   end
 
   @doc """

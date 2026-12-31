@@ -321,8 +321,6 @@ defmodule Harness.TypedStopTest do
       cases = [
         {%{"kind" => "capability_missing", "detail" => "why", "needed" => "x"},
          "needed must be a list"},
-        {%{"kind" => "capability_missing", "detail" => "why", "needed" => []},
-         "needed must have 1 to 5"},
         {%{
            "kind" => "capability_missing",
            "detail" => "why",
@@ -375,6 +373,60 @@ defmodule Harness.TypedStopTest do
         assert {:error, reason} = TypedStop.new(params)
         assert reason =~ field
       end
+    end
+
+    test "empty needed values are treated as not given for all four kinds" do
+      for kind <- TypedStop.kinds(),
+          value <- [[], "", nil] do
+        assert {:ok, %Park{kind: ^kind}, []} =
+                 TypedStop.new_with_request(%{
+                   "kind" => Atom.to_string(kind),
+                   "detail" => "why",
+                   "needed" => value
+                 })
+      end
+    end
+
+    test "needed may be a JSON string list or a single object" do
+      list = Jason.encode!([@capability])
+
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "why",
+                 "needed" => list
+               })
+
+      assert entry == @capability
+
+      object = Jason.encode!(@scope)
+
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "scope_must_change",
+                 "detail" => "why",
+                 "needed" => object
+               })
+
+      assert entry == @scope
+
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "why",
+                 "needed" => @capability
+               })
+
+      assert entry == @capability
+
+      assert {:error, reason} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "why",
+                 "needed" => "[not json]"
+               })
+
+      assert reason =~ "needed"
     end
 
     test "from_messages_with_request returns the validated entries beside the park" do

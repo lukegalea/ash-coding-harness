@@ -486,7 +486,7 @@ defmodule Harness.DriveTest do
       key = "drive-park-req-#{System.unique_integer([:positive])}"
       version = publish!(key, [%{"target" => "Harness.ToolCall.stop"}])
       name = "acme-migrate-#{System.unique_integer([:positive])}"
-      why = "the task needs a command this run was not given" <> <<27, 7>>
+      why = "the task needs a command this run was not given" <> <<27, 7>> <> "\u202E"
       needed = [%{"what" => "command", "name" => name, "why" => why}]
 
       ScriptedModel.script!([
@@ -495,7 +495,7 @@ defmodule Harness.DriveTest do
            {"c1", "stop",
             %{
               "kind" => "capability_missing",
-              "detail" => "needs a migration command",
+              "detail" => "needs a migration command\nline two",
               "needed" => needed
             }}
          ]},
@@ -552,8 +552,9 @@ defmodule Harness.DriveTest do
                }
              ]
 
-      refute status_json =~ "\\u0000"
+      assert status["blocked_reason"] == "needs a migration command\nline two"
       refute status_json =~ "\\u0007"
+      refute status_json =~ "202E"
 
       assert {0, requests_json} = Harness.Drive.CLI.run(["requests"])
       assert %{"requests" => listed} = Jason.decode!(requests_json)
@@ -574,6 +575,63 @@ defmodule Harness.DriveTest do
 
       assert {:ok, %{requests: after_groups}} = Drive.open_requests()
       refute Enum.any?(after_groups, &(&1.what == "command" and &1.name == name))
+    end
+
+    test "empty and JSON-string needed values are parked through a submitted run",
+         %{workspace: workspace} do
+      key = "drive-park-forms-#{System.unique_integer([:positive])}"
+      version = publish!(key, [%{"target" => "Harness.ToolCall.stop"}])
+      on_exit(fn -> :ok end)
+
+      assert {:ok, %{run_id: r1}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+
+      ScriptedModel.script_for!(r1, [
+        {:tools,
+         [
+           {"c1", "stop",
+            %{
+              "kind" => "environment_broken",
+              "detail" => "db down",
+              "needed" => []
+            }}
+         ]}
+      ])
+
+      parked1 = step_until(r1, &(&1.blocked_on == "stuck"), 60)
+      assert parked1.park_kind == :environment_broken
+      assert parked1.needed == []
+
+      assert {:ok, %{run_id: r2}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      name = "json-need-#{System.unique_integer([:positive])}"
+
+      needed_string =
+        Jason.encode!([%{"what" => "command", "name" => name, "why" => "needs a command"}])
+
+      ScriptedModel.script_for!(r2, [
+        {:tools,
+         [
+           {"c1", "stop",
+            %{
+              "kind" => "capability_missing",
+              "detail" => "needs a command",
+              "needed" => needed_string
+            }}
+         ]}
+      ])
+
+      parked2 = step_until(r2, &(&1.blocked_on == "stuck"), 60)
+      assert parked2.park_kind == :capability_missing
+      assert parked2.needed == [%{what: "command", name: name, why: "needs a command"}]
+
+      for id <- [r1, r2] do
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM park_requests WHERE run_id = $1", [
+          Ecto.UUID.dump!(id)
+        ])
+      end
+
+      Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+        Ecto.UUID.dump!(version.id)
+      ])
     end
 
     test "open requests group two runs by (what, name) and drop a resumed one",

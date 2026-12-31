@@ -127,24 +127,27 @@ defmodule Harness.ParkRequest do
   `scope_must_change` entries, grouped by `(what, name)` with sorted unique run ids and
   their count.
   """
-  @spec open_requests() :: [map()]
+  @spec open_requests() :: {:ok, [map()]} | {:error, term()}
   def open_requests do
-    rows = __MODULE__ |> Ash.read!(authorize?: false)
-    runs = runs_by_id(Enum.map(rows, & &1.run_id))
+    with {:ok, rows} <- Ash.read(__MODULE__, authorize?: false),
+         {:ok, runs} <- runs_by_id(Enum.map(rows, & &1.run_id)) do
+      groups =
+        rows
+        |> Enum.filter(fn row ->
+          case Map.get(runs, row.run_id) do
+            nil -> false
+            run -> open_for?(run, row)
+          end
+        end)
+        |> Enum.group_by(&{&1.what, &1.name})
+        |> Enum.map(fn {{what, name}, entries} ->
+          run_ids = entries |> Enum.map(& &1.run_id) |> Enum.uniq() |> Enum.sort()
+          %{what: what, name: name, run_ids: run_ids, count: length(run_ids)}
+        end)
+        |> Enum.sort_by(&{&1.what, &1.name})
 
-    rows
-    |> Enum.filter(fn row ->
-      case Map.get(runs, row.run_id) do
-        nil -> false
-        run -> open_for?(run, row)
-      end
-    end)
-    |> Enum.group_by(&{&1.what, &1.name})
-    |> Enum.map(fn {{what, name}, entries} ->
-      run_ids = entries |> Enum.map(& &1.run_id) |> Enum.uniq() |> Enum.sort()
-      %{what: what, name: name, run_ids: run_ids, count: length(run_ids)}
-    end)
-    |> Enum.sort_by(&{&1.what, &1.name})
+      {:ok, groups}
+    end
   end
 
   defp open_for?(run, row) do
@@ -153,16 +156,16 @@ defmodule Harness.ParkRequest do
       (run.park_evidence || []) == (row.evidence || [])
   end
 
-  defp runs_by_id([]), do: %{}
+  defp runs_by_id([]), do: {:ok, %{}}
 
   defp runs_by_id(ids) do
     ids = Enum.uniq(ids)
 
-    Harness.Execution.Run
-    |> Ash.Query.filter(id in ^ids)
-    |> Ash.read!(actor: Harness.Execution.Identity.owner_actor())
-    |> Map.new(&{&1.id, &1})
-  rescue
-    _ -> %{}
+    case Harness.Execution.Run
+         |> Ash.Query.filter(id in ^ids)
+         |> Ash.read(actor: Harness.Execution.Identity.owner_actor()) do
+      {:ok, runs} -> {:ok, Map.new(runs, &{&1.id, &1})}
+      {:error, error} -> {:error, {:unavailable, error}}
+    end
   end
 end

@@ -116,29 +116,62 @@ defmodule Harness.TypedStop do
         true -> nil
       end
 
-    cond do
-      is_nil(value) ->
+    case normalize_needed(value) do
+      {:ok, []} ->
         {:ok, []}
 
-      kind not in @needed_kinds ->
-        {:error, "needed is only allowed when kind is capability_missing or scope_must_change"}
+      {:ok, list} ->
+        cond do
+          kind not in @needed_kinds ->
+            {:error,
+             "needed is only allowed when kind is capability_missing or scope_must_change"}
 
-      not is_list(value) ->
-        {:error, "needed must be a list of 1 to 5 entries"}
+          length(list) < 1 or length(list) > @max_entries ->
+            {:error, "needed must have 1 to 5 entries"}
 
-      length(value) < 1 or length(value) > @max_entries ->
-        {:error, "needed must have 1 to 5 entries"}
+          true ->
+            list
+            |> Enum.with_index()
+            |> Enum.reduce_while({:ok, []}, fn {entry, index}, {:ok, acc} ->
+              case needed_entry(kind, entry, index) do
+                {:ok, checked} -> {:cont, {:ok, acc ++ [checked]}}
+                {:error, reason} -> {:halt, {:error, reason}}
+              end
+            end)
+        end
 
-      true ->
-        value
-        |> Enum.with_index()
-        |> Enum.reduce_while({:ok, []}, fn {entry, index}, {:ok, acc} ->
-          case needed_entry(kind, entry, index) do
-            {:ok, checked} -> {:cont, {:ok, acc ++ [checked]}}
-            {:error, reason} -> {:halt, {:error, reason}}
-          end
-        end)
+      {:error, reason} ->
+        {:error, reason}
     end
+  end
+
+  # Small models often send an optional field as an empty list, empty text or null.
+  # Those mean "not given" for every kind. A JSON string that decodes to a list or a
+  # single object is accepted; any other shape is refused by field name.
+  defp normalize_needed(nil), do: {:ok, []}
+  defp normalize_needed([]), do: {:ok, []}
+  defp normalize_needed(""), do: {:ok, []}
+
+  defp normalize_needed(value) when is_binary(value) do
+    trimmed = String.trim(value)
+
+    if trimmed == "" do
+      {:ok, []}
+    else
+      case Jason.decode(trimmed) do
+        {:ok, []} -> {:ok, []}
+        {:ok, list} when is_list(list) -> {:ok, list}
+        {:ok, map} when is_map(map) -> {:ok, [map]}
+        _ -> {:error, "needed must be a list of 1 to 5 entries or a JSON list/object"}
+      end
+    end
+  end
+
+  defp normalize_needed(list) when is_list(list), do: {:ok, list}
+  defp normalize_needed(map) when is_map(map), do: {:ok, [map]}
+
+  defp normalize_needed(_value) do
+    {:error, "needed must be a list of 1 to 5 entries"}
   end
 
   defp needed_entry(kind, entry, index) when is_map(entry) do
