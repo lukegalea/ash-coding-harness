@@ -617,6 +617,7 @@ defmodule Harness.Drive do
          blocked_reason: run.blocked_reason,
          park_kind: run.park_kind,
          park_evidence: run.park_evidence,
+         needed: Harness.ParkRequest.needed_for(run),
          parks: run.park_count,
          child_isolation:
            Map.put(
@@ -628,6 +629,18 @@ defmodule Harness.Drive do
          model: Registry.active()
        }
        |> put_closure(run)}
+    end
+  end
+
+  @doc """
+  Open structured capability and scope requests across runs, grouped by `(what, name)`
+  with the run ids and their count. Read-only: this is a list for a person deciding what
+  to build or grant, never a grant.
+  """
+  @spec open_requests() :: {:ok, %{requests: [map()]}} | {:error, term()}
+  def open_requests do
+    with {:ok, requests} <- Harness.ParkRequest.open_requests() do
+      {:ok, %{requests: requests}}
     end
   end
 
@@ -690,6 +703,7 @@ defmodule Harness.Drive do
           error_code: r.error_code,
           park_kind: r.park_kind,
           park_evidence: r.park_evidence,
+          needed: Harness.ParkRequest.needed_for(r),
           child_isolation:
             Map.put(
               Harness.Execution.ChildEnv.isolation(),

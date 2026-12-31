@@ -436,13 +436,18 @@ defmodule Harness.ToolCall do
       the run works in does not work), capability_missing (it needs a tool or access it
       was not given), test_looks_wrong (the check it is held to seems wrong),
       scope_must_change (the work does not fit the approved scope). Give `kind` and a
-      short `detail`. Nothing passes or fails: the run parks for a person, who resumes
-      it with a note.
+      short `detail`. For capability_missing or scope_must_change, optionally give
+      `needed`: one to five entries. capability_missing entries are
+      {"what": "tool"|"command"|"dependency"|"data"|"network"|"service", "name", "why"};
+      scope_must_change entries are {"what": "path", "name": a repo-relative path or glob,
+      "why"}. Nothing passes or fails: the run parks for a person, who resumes it with a
+      note; `needed` is only a request and changes no permission, scope or verdict.
       """)
 
       transaction?(false)
       argument(:kind, :string, allow_nil?: false)
       argument(:detail, :string, allow_nil?: false)
+      argument(:needed, :term)
       run(Harness.ToolCall.Actions.Stop)
     end
 
@@ -1034,6 +1039,17 @@ defmodule Harness.ToolCall do
       argument :detail, :string do
         description("Short text for the person: what is wrong and what would unblock it.")
         allow_nil?(false)
+      end
+
+      argument :needed, {:array, :map} do
+        description(
+          "Optional structured request for capability_missing or scope_must_change: 1-5 entries. " <>
+            "capability_missing: {\"what\": \"tool\"|\"command\"|\"dependency\"|\"data\"|\"network\"|\"service\", " <>
+            "\"name\", \"why\"}; scope_must_change: {\"what\": \"path\", \"name\": repo-relative path or glob, " <>
+            "\"why\"}. A request only; nothing is granted automatically."
+        )
+
+        allow_nil?(true)
       end
     end
 

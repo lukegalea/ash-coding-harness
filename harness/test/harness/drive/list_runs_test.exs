@@ -90,6 +90,7 @@ defmodule Harness.Drive.ListRunsTest do
                  :error_code,
                  :park_kind,
                  :park_evidence,
+                 :needed,
                  :child_isolation,
                  :created_at
                ])

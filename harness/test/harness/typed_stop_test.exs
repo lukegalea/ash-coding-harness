@@ -244,4 +244,207 @@ defmodule Harness.TypedStopTest do
              } = park
     end
   end
+
+  describe "needed requests" do
+    @capability %{
+      "what" => "command",
+      "name" => "acme-migrate",
+      "why" => "the task needs a command this run was not given"
+    }
+
+    @scope %{
+      "what" => "path",
+      "name" => "lib/**",
+      "why" => "the change belongs outside the approved scope"
+    }
+
+    test "capability_missing and scope_must_change accept 1 to 5 structured entries" do
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "needs a command",
+                 "needed" => [@capability]
+               })
+
+      assert entry == @capability
+
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "scope_must_change",
+                 "detail" => "needs another path",
+                 "needed" => [@scope]
+               })
+
+      assert entry == @scope
+
+      five = for i <- 1..5, do: %{@capability | "name" => "cmd-#{i}"}
+
+      assert {:ok, _park, entries} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "needs commands",
+                 "needed" => five
+               })
+
+      assert length(entries) == 5
+    end
+
+    test "a stop without needed still works" do
+      assert {:ok, %Park{kind: :capability_missing}, []} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "something is missing"
+               })
+
+      assert {:ok, %Park{kind: :environment_broken}, []} =
+               TypedStop.new_with_request(%{
+                 "kind" => "environment_broken",
+                 "detail" => "the toolchain is broken",
+                 "needed" => nil
+               })
+    end
+
+    test "needed is refused for the other two kinds, naming needed" do
+      for kind <- ["environment_broken", "test_looks_wrong"] do
+        assert {:error, reason} =
+                 TypedStop.new(%{
+                   "kind" => kind,
+                   "detail" => "why",
+                   "needed" => [@capability]
+                 })
+
+        assert reason =~ "needed"
+      end
+    end
+
+    test "bad entries are refused with a sentence naming the field" do
+      cases = [
+        {%{"kind" => "capability_missing", "detail" => "why", "needed" => "x"},
+         "needed must be a list"},
+        {%{
+           "kind" => "capability_missing",
+           "detail" => "why",
+           "needed" => List.duplicate(@capability, 6)
+         }, "needed must have 1 to 5"},
+        {%{"kind" => "capability_missing", "detail" => "why", "needed" => ["x"]}, "needed[0]"},
+        {%{
+           "kind" => "capability_missing",
+           "detail" => "why",
+           "needed" => [%{@capability | "what" => "path"}]
+         }, "needed[0].what"},
+        {%{
+           "kind" => "scope_must_change",
+           "detail" => "why",
+           "needed" => [%{@scope | "what" => "command"}]
+         }, "needed[0].what"},
+        {%{
+           "kind" => "capability_missing",
+           "detail" => "why",
+           "needed" => [Map.delete(@capability, "name")]
+         }, "needed[0].name"},
+        {%{
+           "kind" => "capability_missing",
+           "detail" => "why",
+           "needed" => [Map.put(@capability, "name", " ")]
+         }, "needed[0].name"},
+        {%{
+           "kind" => "capability_missing",
+           "detail" => "why",
+           "needed" => [Map.put(@capability, "name", String.duplicate("n", 501))]
+         }, "needed[0].name"},
+        {%{
+           "kind" => "capability_missing",
+           "detail" => "why",
+           "needed" => [Map.put(@capability, "why", String.duplicate("w", 1001))]
+         }, "needed[0].why"},
+        {%{
+           "kind" => "scope_must_change",
+           "detail" => "why",
+           "needed" => [Map.put(@scope, "name", "/absolute/lib/**")]
+         }, "needed[0].name"},
+        {%{
+           "kind" => "scope_must_change",
+           "detail" => "why",
+           "needed" => [Map.put(@scope, "name", "../lib/**")]
+         }, "needed[0].name"}
+      ]
+
+      for {params, field} <- cases do
+        assert {:error, reason} = TypedStop.new(params)
+        assert reason =~ field
+      end
+    end
+
+    test "empty needed values are treated as not given for all four kinds" do
+      for kind <- TypedStop.kinds(),
+          value <- [[], "", nil] do
+        assert {:ok, %Park{kind: ^kind}, []} =
+                 TypedStop.new_with_request(%{
+                   "kind" => Atom.to_string(kind),
+                   "detail" => "why",
+                   "needed" => value
+                 })
+      end
+    end
+
+    test "needed may be a JSON string list or a single object" do
+      list = Jason.encode!([@capability])
+
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "why",
+                 "needed" => list
+               })
+
+      assert entry == @capability
+
+      object = Jason.encode!(@scope)
+
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "scope_must_change",
+                 "detail" => "why",
+                 "needed" => object
+               })
+
+      assert entry == @scope
+
+      assert {:ok, _park, [entry]} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "why",
+                 "needed" => @capability
+               })
+
+      assert entry == @capability
+
+      assert {:error, reason} =
+               TypedStop.new_with_request(%{
+                 "kind" => "capability_missing",
+                 "detail" => "why",
+                 "needed" => "[not json]"
+               })
+
+      assert reason =~ "needed"
+    end
+
+    test "from_messages_with_request returns the validated entries beside the park" do
+      stop =
+        {"stop",
+         %{
+           "kind" => "capability_missing",
+           "detail" => "needs a command",
+           "needed" => [@capability]
+         }}
+
+      assert {:ok, %Park{kind: :capability_missing, evidence: ["tool_call:c0"]}, [entry]} =
+               TypedStop.from_messages_with_request(history([stop]))
+
+      assert entry == @capability
+
+      assert {:ok, %Park{kind: :environment_broken}, []} =
+               TypedStop.from_messages_with_request(history([@stop]))
+    end
+  end
 end
