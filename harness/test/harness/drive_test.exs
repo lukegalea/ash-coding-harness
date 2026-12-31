@@ -481,6 +481,53 @@ defmodule Harness.DriveTest do
       refute status.blocked_on == "stuck"
     end
 
+    test "a provider-shaped typed stop parks at the next step with no repair turn or extra model call",
+         %{workspace: workspace} do
+      key = "drive-stop-wrapped-#{System.unique_integer([:positive])}"
+      version = publish!(key, [%{"target" => "Harness.ToolCall.stop"}])
+      detail = "the task needs config/required.txt, which is outside lib/**"
+
+      on_exit(fn ->
+        Ecto.Adapters.SQL.query(Repo, "DELETE FROM agent_versions WHERE id = $1", [
+          Ecto.UUID.dump!(version.id)
+        ])
+      end)
+
+      ScriptedModel.script!([
+        {:tools,
+         [
+           {"c1", "stop",
+            %{
+              "input" => %{"kind" => "scope_must_change", "detail" => detail}
+            }}
+         ]}
+      ])
+
+      assert {:ok, %{run_id: run_id}} = Drive.submit(@task, workspace: workspace.id, agent: key)
+      assert {:ok, _} = Stepper.step(Run, run_id, actor: @owner)
+      execute_ready(run_id)
+      assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+
+      run = Ash.get!(Run, run_id, actor: @owner)
+
+      assert run.status == :waiting
+      assert run.blocked_on == :needs_person
+      assert run.park_kind == :scope_must_change
+      assert run.blocked_reason == detail
+      assert run.repair_count == 0
+      assert run.verdict == nil
+      assert length(ScriptedModel.calls(run_id)) == 1
+
+      assert {:ok,
+              %{
+                status: :waiting,
+                blocked_on: "stuck",
+                repairs: 0,
+                park_kind: :scope_must_change,
+                blocked_reason: ^detail
+              }} = Drive.status(run_id)
+    end
+
     test "a completed run is carried on with a note, in a new run; once, and only with a note",
          %{repo: repo, key: key, workspace: workspace} do
       ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done.", "SYNTHETIC: again."])

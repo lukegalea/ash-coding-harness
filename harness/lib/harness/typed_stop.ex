@@ -46,6 +46,8 @@ defmodule Harness.TypedStop do
   """
   @spec new(map()) :: {:ok, Park.t()} | {:error, String.t()}
   def new(params) when is_map(params) do
+    params = Harness.ToolArgs.unwrap(params)
+
     with {:ok, kind} <- kind(params["kind"] || params[:kind]),
          {:ok, detail} <- detail(params["detail"] || params[:detail]) do
       case Park.new(%{kind: kind, detail: detail}) do
@@ -131,16 +133,7 @@ defmodule Harness.TypedStop do
     end
   end
 
-  defp decode_args(args) when is_map(args), do: {:ok, args}
-
-  defp decode_args(args) when is_binary(args) do
-    case Jason.decode(args) do
-      {:ok, %{} = map} -> {:ok, map}
-      _ -> {:error, "stop arguments are not a JSON object"}
-    end
-  end
-
-  defp decode_args(_args), do: {:error, "stop arguments are not a JSON object"}
+  defp decode_args(args), do: {:ok, Harness.ToolArgs.arguments(args)}
 
   defp call_parts(%{id: id, function: %{name: name, arguments: args}}), do: {id, name, args}
 

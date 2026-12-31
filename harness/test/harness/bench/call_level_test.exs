@@ -29,6 +29,29 @@ defmodule Harness.Bench.CallLevelTest do
   alias Harness.Bench.CallLevel
   alias Harness.Bench.CallLevel.Report
 
+  test "arguments wrapped under input are read like flat arguments" do
+    flat =
+      CallLevel.call(
+        raw("shell", %{"command" => "git status"}, %{"ok" => true, "result" => %{}}, 1),
+        0
+      )
+
+    wrapped =
+      CallLevel.call(
+        raw(
+          "shell",
+          %{"input" => %{"command" => "git status"}},
+          %{"ok" => true, "result" => %{}},
+          1
+        ),
+        0
+      )
+
+    assert wrapped.key == flat.key
+    assert wrapped.family == :exec
+    assert wrapped.effect? == flat.effect?
+  end
+
   # --- builders -----------------------------------------------------------------
 
   defp body(map, bytes) do

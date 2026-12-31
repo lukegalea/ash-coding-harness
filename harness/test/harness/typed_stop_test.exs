@@ -104,6 +104,89 @@ defmodule Harness.TypedStopTest do
                TypedStop.from_messages(history([{"Harness.ToolCall__stop", args}]))
     end
 
+    test "reads a provider-shaped ReqLLM.ToolCall whose arguments wrap the input" do
+      detail = "needs paths outside lib/**"
+
+      call = %ReqLLM.ToolCall{
+        id: "c-wrapped",
+        type: "function",
+        function: %{
+          name: "stop",
+          arguments:
+            Jason.encode!(%{
+              "input" => %{"kind" => "scope_must_change", "detail" => detail}
+            })
+        }
+      }
+
+      messages = [
+        %{role: :assistant, content: [], tool_calls: [call]},
+        %{
+          role: :tool,
+          tool_call_id: "c-wrapped",
+          content: [
+            %{
+              text:
+                journaled(%{
+                  "ok" => true,
+                  "result" => %{
+                    "stopped" => true,
+                    "kind" => "scope_must_change",
+                    "detail" => detail
+                  }
+                })
+            }
+          ]
+        }
+      ]
+
+      assert {:ok,
+              %Park{
+                kind: :scope_must_change,
+                detail: ^detail,
+                evidence: ["tool_call:c-wrapped"]
+              }} = TypedStop.from_messages(messages)
+    end
+
+    test "a flat ReqLLM.ToolCall is still read" do
+      call = %ReqLLM.ToolCall{
+        id: "c-flat",
+        type: "function",
+        function: %{
+          name: "stop",
+          arguments:
+            Jason.encode!(%{
+              "kind" => "test_looks_wrong",
+              "detail" => "the test asserts the opposite"
+            })
+        }
+      }
+
+      messages = [
+        %{role: :assistant, content: [], tool_calls: [call]},
+        %{
+          role: :tool,
+          tool_call_id: "c-flat",
+          content: [
+            %{
+              text:
+                journaled(%{
+                  "ok" => true,
+                  "result" => %{
+                    "stopped" => true,
+                    "kind" => "test_looks_wrong",
+                    "detail" => "the test asserts the opposite"
+                  }
+                })
+            }
+          ]
+        }
+      ]
+
+      assert {:ok, %Park{kind: :test_looks_wrong, evidence: ["tool_call:c-flat"]}} =
+               TypedStop.from_messages(messages)
+    end
+
     test "a failed stop result is not a stop" do
       history = [
         %{

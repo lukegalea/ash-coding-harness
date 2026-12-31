@@ -61,7 +61,7 @@ defmodule Harness.Bench.CallLevel do
   """
   @spec call(map(), non_neg_integer()) :: map()
   def call(raw, idx) do
-    args = unwrap(decode(raw.args))
+    args = Harness.ToolArgs.arguments(raw.args)
     body = ResultShape.body(raw.result) || %{}
     failed? = body["ok"] == false
     tool = raw.tool
@@ -153,21 +153,6 @@ defmodule Harness.Bench.CallLevel do
   rescue
     _ -> String.split(command)
   end
-
-  # The journal's args are the dispatched map, bare or wrapped in `input`.
-  defp unwrap(%{"input" => %{} = inner}), do: inner
-  defp unwrap(%{} = args), do: args
-  defp unwrap(_), do: %{}
-
-  defp decode(text) when is_binary(text) do
-    case Jason.decode(text) do
-      {:ok, value} -> value
-      _ -> %{}
-    end
-  end
-
-  defp decode(%{} = map), do: map
-  defp decode(_), do: %{}
 
   # --- per-run counts (the clusters) -------------------------------------------
 
