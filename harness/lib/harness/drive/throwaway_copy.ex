@@ -8,10 +8,14 @@ defmodule Harness.Drive.ThrowawayCopy do
   when the caller is done, and never changes the original workspace.
 
   A git workspace gets its own git directory (a local clone, never a pointer to
-  the original, and with no hooks), the original index and `info/exclude`, and
-  detached HEAD at the workspace's HEAD. Working-tree files are copied with
-  `cp -a --reflink=auto`, so their timestamps are kept and Mix does not
-  recompile a warm `_build` on every copy. The parent directory is mode 0700.
+  the original, with no hooks and no remote), the original index and
+  `info/exclude`, and detached HEAD at the workspace's HEAD. Every git call on
+  the workspace and on the copy goes through `Harness.Execution.WorkspaceGit`,
+  so repository config (fsmonitor, filters, hooks) cannot run on the host and
+  the original is resolved through its recorded git directory. Working-tree
+  files are copied with `cp -a --reflink=auto`, so their timestamps are kept and
+  Mix does not recompile a warm `_build` on every copy. The parent directory is
+  mode 0700.
 
   Known limit: in the open view a check can still write through an absolute
   path or an absolute symlink. That is what the closed view is for.
@@ -64,7 +68,6 @@ defmodule Harness.Drive.ThrowawayCopy do
         with :ok <- copy_tree(source, dest),
              :ok <- copy_git(source, dest),
              :ok <- same_status(source, dest) do
-          _ = WorkspaceGit.remember(dest)
           {:ok, dest}
         else
           {:error, reason} ->
@@ -113,24 +116,30 @@ defmodule Harness.Drive.ThrowawayCopy do
     error -> {:error, "the workspace tree could not be copied: #{Exception.message(error)}"}
   end
 
-  # Give the copy its own git directory and the workspace's state.
+  # Give the copy its own git directory and the workspace's state. The original
+  # is read only through its recorded git directory, never through a `.git`
+  # file the agent could have replaced.
   defp copy_git(source, dest) do
     if not File.exists?(Path.join(source, ".git")) do
       :ok
     else
-      clone = Path.join(Path.dirname(dest), "clone-" <> Path.basename(dest))
-
       with {:ok, head} <- git(source, ["rev-parse", "HEAD"]),
            {:ok, index_path} <- git(source, ["rev-parse", "--git-path", "index"]),
            {:ok, exclude_path} <-
-             git(source, ["rev-parse", "--git-path", "info/exclude"]) do
+             git(source, ["rev-parse", "--git-path", "info/exclude"]),
+           {:ok, %{common_git_dir: common}} <- WorkspaceGit.common_record(source) do
+        clone = Path.join(Path.dirname(dest), "clone-" <> Path.basename(dest))
+
         try do
-          case System.cmd(
-                 "git",
-                 ["clone", "--local", "--no-hardlinks", "--no-checkout", source, clone],
-                 stderr_to_stdout: true
-               ) do
-            {_out, 0} ->
+          case WorkspaceGit.run_common(source, [
+                 "clone",
+                 "--local",
+                 "--no-hardlinks",
+                 "--no-checkout",
+                 common,
+                 clone
+               ]) do
+            {:ok, _out} ->
               git_dir = Path.join(dest, ".git")
               File.rename!(Path.join(clone, ".git"), git_dir)
               File.rm_rf(clone)
@@ -151,15 +160,37 @@ defmodule Harness.Drive.ThrowawayCopy do
                 copy_if_exists(exclude, Path.join(git_dir, "info/exclude"))
               end
 
-              :ok
+              with :ok <- remember(dest),
+                   {:ok, _out} <- remove_remote(dest) do
+                :ok
+              end
 
-            {out, code} ->
-              {:error, "git clone failed (exit #{code}): #{tail(out)}"}
+            {:error, reason} ->
+              {:error, "git clone failed: #{tail(reason)}"}
           end
         after
           File.rm_rf(clone)
         end
       end
+    end
+  end
+
+  defp remember(dest) do
+    case WorkspaceGit.remember(dest) do
+      :ok -> :ok
+      {:error, reason} -> {:error, "the copied git directory could not be recorded: #{reason}"}
+    end
+  end
+
+  # The clone carries `origin` pointing at the real repository; remove it (and
+  # its remote-tracking refs) so a check cannot push into the real repository.
+  defp remove_remote(dest) do
+    case WorkspaceGit.run(dest, ["remote", "remove", "origin"]) do
+      {:ok, out} ->
+        {:ok, out}
+
+      {:error, reason} ->
+        {:error, "the copied repository remote could not be removed: #{tail(reason)}"}
     end
   end
 
@@ -173,12 +204,14 @@ defmodule Harness.Drive.ThrowawayCopy do
   end
 
   # The copy must present the same working-tree status before any check runs.
+  # Skipped for a non-git workspace; a git workspace that cannot be resolved is
+  # an error, so the check never runs in place.
   defp same_status(source, dest) do
     if not File.exists?(Path.join(source, ".git")) do
       :ok
     else
-      with {:ok, source_status} <- git(source, ["status", "--porcelain=v1", "-uall"]),
-           {:ok, copy_status} <- git(dest, ["status", "--porcelain=v1", "-uall"]) do
+      with {:ok, source_status} <- status(source),
+           {:ok, copy_status} <- status(dest) do
         if source_status == copy_status do
           :ok
         else
@@ -188,17 +221,59 @@ defmodule Harness.Drive.ThrowawayCopy do
     end
   end
 
-  defp git(dir, args) do
-    case System.cmd(
-           "git",
-           ["-C", dir, "--no-pager"] ++ args,
-           stderr_to_stdout: true
-         ) do
-      {out, 0} -> {:ok, String.trim(out)}
-      {out, code} -> {:error, "git #{Enum.join(args, " ")} failed (exit #{code}): #{tail(out)}"}
+  # `git status` can refresh the index through a configured clean filter. The
+  # filter list comes from the repository config read through the helper, and
+  # every configured filter is neutralised for this read so no planted command
+  # runs on the host.
+  defp status(dir) do
+    filter_names =
+      case WorkspaceGit.run_cmd(dir, ["config", "--get-regexp", "^filter\\."]) do
+        {out, 0} -> filter_names(out)
+        {_out, 1} -> []
+        {:error, reason} -> throw({:status_config_error, reason})
+      end
+
+    overrides =
+      Enum.flat_map(filter_names, fn name ->
+        [
+          "-c",
+          "filter.#{name}.clean=",
+          "-c",
+          "filter.#{name}.smudge=",
+          "-c",
+          "filter.#{name}.process=",
+          "-c",
+          "filter.#{name}.required=false"
+        ]
+      end)
+
+    args = overrides ++ ["status", "--ignore-submodules=dirty", "--porcelain=v1", "-uall"]
+
+    case WorkspaceGit.run(dir, args) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, "git status failed: #{tail(reason)}"}
     end
-  rescue
-    error -> {:error, "git could not run: #{Exception.message(error)}"}
+  catch
+    {:status_config_error, reason} -> {:error, "git config could not be read: #{tail(reason)}"}
+  end
+
+  defp filter_names(out) do
+    out
+    |> String.split("\n", trim: true)
+    |> Enum.flat_map(fn line ->
+      case Regex.run(~r/^filter\.(.+)\.(?:clean|smudge|process|required)\s/, line) do
+        [_, name] -> [name]
+        _ -> []
+      end
+    end)
+    |> Enum.uniq()
+  end
+
+  defp git(dir, args) do
+    case WorkspaceGit.run(dir, args) do
+      {:ok, out} -> {:ok, String.trim(out)}
+      {:error, reason} -> {:error, "git #{Enum.join(args, " ")} failed: #{tail(reason)}"}
+    end
   end
 
   defp tail(out) do

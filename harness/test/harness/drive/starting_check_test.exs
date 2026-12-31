@@ -199,6 +199,7 @@ defmodule Harness.Drive.StartingCheckTest do
     git!(repo, ["add", "."])
     git!(repo, ["commit", "-qm", "base"])
     git!(repo, ["worktree", "add", "-q", "-b", "side", wt, "main"])
+    :ok = Harness.Execution.WorkspaceGit.remember(wt)
     {root, repo, wt}
   end
 
@@ -286,6 +287,7 @@ defmodule Harness.Drive.StartingCheckTest do
     git!(repo, ["add", "."])
     git!(repo, ["commit", "-qm", "base"])
     git!(repo, ["worktree", "add", "-q", "-b", "side", wt, "main"])
+    :ok = Harness.Execution.WorkspaceGit.remember(wt)
     base = git!(wt, ["rev-parse", "HEAD"])
     before = linked_snapshot(wt)
 
