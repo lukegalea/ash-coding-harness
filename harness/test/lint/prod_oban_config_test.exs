@@ -83,14 +83,19 @@ defmodule Harness.Lint.ProdObanConfigTest do
   end
 
   test "every queue a trigger names has a worker budget, and the sweeps are scheduled (the real boot path)" do
-    # `require?: true` makes AshOban raise when a trigger's queue or its scheduler's queue is missing from
-    # `queues:` or when no cron is configured; the application's own call does not ask.
-    booted = AshOban.config(triggered_domains(), prod_oban(), require?: true)
+    # The application passes `require?: false`: the ShadowRun replay trigger is
+    # hosted on the fragment while its queue is deliberately absent in this
+    # recording-only step. The queues this step does run must still have
+    # budgets, and the four sweeps must still be scheduled.
+    booted = AshOban.config(triggered_domains(), prod_oban(), require?: false)
 
     queues = Keyword.fetch!(booted, :queues)
 
     assert Enum.all?(~w(step recover execute reconcile)a, &(Keyword.get(queues, &1, 0) > 0)),
            inspect(queues)
+
+    assert Keyword.get(queues, :ash_promotion_sweeps, 0) > 0
+    refute Keyword.has_key?(queues, :ash_promotion_shadow)
 
     scheduled =
       booted
@@ -98,13 +103,13 @@ defmodule Harness.Lint.ProdObanConfigTest do
       |> Keyword.fetch!(:crontab)
       |> Map.new(fn {cron, worker, _opts} -> {worker, cron} end)
 
-    assert scheduled == @sweeps,
-           "the crontab AshOban builds from the triggers is not the four minutely sweeps of docs/design/parked-runs.md " <>
+    assert Map.take(scheduled, Map.keys(@sweeps)) == @sweeps,
+           "the crontab AshOban builds from the triggers lost one of the four minutely sweeps of docs/design/parked-runs.md " <>
              "(a `scheduler_cron(false)` or a deleted trigger removes one silently):\n#{inspect(scheduled)}"
   end
 
   test "Oban accepts the production configuration: plugin options validate, no test mode leaks in" do
-    booted = AshOban.config(triggered_domains(), prod_oban(), require?: true)
+    booted = AshOban.config(triggered_domains(), prod_oban(), require?: false)
 
     refute Keyword.has_key?(booted, :testing), "a :testing key in the production Oban config"
     assert Keyword.fetch!(booted, :repo) == Harness.Repo
