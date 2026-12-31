@@ -5,7 +5,9 @@
 -- except for the bookkeeping the host itself performs after a run stops:
 --   * modified_on;
 --   * variables, and only its _harness_formatting key;
---   * the acceptance fields, written together once from NULL, then immutable.
+--   * the acceptance fields: accepted_digest/by/at together once from NULL,
+--     then accepted_commit and accepted_tree together once from NULL in a later
+--     write (when accepted_at is set). Everything already set stays fixed.
 -- Evidence, signed acceptances and landing receipts are append-only.
 
 CREATE OR REPLACE FUNCTION ash_harness_finished_run_guard()
@@ -25,6 +27,10 @@ DECLARE
     'accepted_commit',
     'accepted_tree'
   ];
+  old_recorded boolean;
+  new_recorded boolean;
+  old_committed boolean;
+  new_committed boolean;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     IF OLD.status IN ('completed', 'failed', 'cancelled') THEN
@@ -53,25 +59,47 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
 
-    -- Acceptance fields are written together once, and never changed after.
-    IF (old_row -> 'accepted_digest') IS DISTINCT FROM (new_row -> 'accepted_digest')
-       OR (old_row -> 'accepted_by') IS DISTINCT FROM (new_row -> 'accepted_by')
-       OR (old_row -> 'accepted_at') IS DISTINCT FROM (new_row -> 'accepted_at')
-       OR (old_row -> 'accepted_commit') IS DISTINCT FROM (new_row -> 'accepted_commit')
-       OR (old_row -> 'accepted_tree') IS DISTINCT FROM (new_row -> 'accepted_tree') THEN
-      IF old_row ->> 'accepted_at' IS NOT NULL
-         OR old_row ->> 'accepted_digest' IS NOT NULL
-         OR (old_row -> 'accepted_by') IS DISTINCT FROM 'null'::jsonb
-         OR old_row ->> 'accepted_commit' IS NOT NULL
-         OR old_row ->> 'accepted_tree' IS NOT NULL THEN
+    old_recorded := old_row ->> 'accepted_at' IS NOT NULL
+      OR old_row ->> 'accepted_digest' IS NOT NULL
+      OR (old_row -> 'accepted_by') IS DISTINCT FROM 'null'::jsonb;
+    new_recorded := new_row ->> 'accepted_at' IS NOT NULL
+      OR new_row ->> 'accepted_digest' IS NOT NULL
+      OR (new_row -> 'accepted_by') IS DISTINCT FROM 'null'::jsonb;
+
+    IF old_recorded OR new_recorded THEN
+      IF old_recorded AND new_recorded
+         AND (old_row -> 'accepted_digest') IS NOT DISTINCT FROM (new_row -> 'accepted_digest')
+         AND (old_row -> 'accepted_by') IS NOT DISTINCT FROM (new_row -> 'accepted_by')
+         AND (old_row -> 'accepted_at') IS NOT DISTINCT FROM (new_row -> 'accepted_at') THEN
+        NULL;
+      ELSIF NOT old_recorded AND new_recorded
+            AND new_row ->> 'accepted_at' IS NOT NULL
+            AND new_row ->> 'accepted_digest' IS NOT NULL
+            AND (new_row -> 'accepted_by') IS DISTINCT FROM 'null'::jsonb THEN
+        NULL;
+      ELSE
         RAISE EXCEPTION 'a recorded acceptance cannot be changed'
           USING ERRCODE = '42501';
       END IF;
+    END IF;
 
-      IF new_row ->> 'accepted_at' IS NULL
-         OR new_row ->> 'accepted_digest' IS NULL
-         OR (new_row -> 'accepted_by') IS NOT DISTINCT FROM 'null'::jsonb THEN
-        RAISE EXCEPTION 'acceptance fields must be written together'
+    old_committed := old_row ->> 'accepted_commit' IS NOT NULL
+      OR old_row ->> 'accepted_tree' IS NOT NULL;
+    new_committed := new_row ->> 'accepted_commit' IS NOT NULL
+      OR new_row ->> 'accepted_tree' IS NOT NULL;
+
+    IF old_committed OR new_committed THEN
+      IF old_committed AND new_committed
+         AND (old_row -> 'accepted_commit') IS NOT DISTINCT FROM (new_row -> 'accepted_commit')
+         AND (old_row -> 'accepted_tree') IS NOT DISTINCT FROM (new_row -> 'accepted_tree') THEN
+        NULL;
+      ELSIF NOT old_committed AND new_committed
+            AND new_row ->> 'accepted_commit' IS NOT NULL
+            AND new_row ->> 'accepted_tree' IS NOT NULL
+            AND new_row ->> 'accepted_at' IS NOT NULL THEN
+        NULL;
+      ELSE
+        RAISE EXCEPTION 'accepted_commit and accepted_tree must be recorded together once after acceptance'
           USING ERRCODE = '42501';
       END IF;
     END IF;

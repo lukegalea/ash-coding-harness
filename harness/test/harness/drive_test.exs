@@ -1137,6 +1137,27 @@ defmodule Harness.DriveTest do
       assert {:error, [message]} = Drive.submit(db_task, workspace: workspace.id, agent: key)
       assert message =~ "closed child view provides no database"
 
+      Application.put_env(:harness, :closed_child_view, "required")
+
+      assert {:error, [message]} =
+               Drive.submit(@task,
+                 workspace: workspace.id,
+                 agent: key,
+                 variables: %{"_harness_child_view" => "open"}
+               )
+
+      assert message =~ "closed child view is required"
+
+      ScriptedModel.script!(["SYNTHETIC: done."])
+
+      assert {:ok, %{run_id: required_id}} =
+               Drive.submit(@task, workspace: workspace.id, agent: key)
+
+      assert Ash.get!(Run, required_id, actor: @owner).variables["_harness_child_view"] ==
+               "closed"
+
+      Application.put_env(:harness, :closed_child_view, true)
+
       Application.put_env(:harness, :closed_child_view_probe, %{
         available: false,
         mechanism: nil,
@@ -2225,8 +2246,7 @@ defmodule Harness.DriveTest do
     } do
       id = accepted_run!(repo, wts, key, @task)
 
-      Ecto.Adapters.SQL.query!(
-        Repo,
+      tamper_acceptance_row!(
         "UPDATE drive_acceptances SET signature = 'garbage ' || signature WHERE run_id::text = $1",
         [id]
       )
@@ -2569,8 +2589,7 @@ defmodule Harness.DriveTest do
          %{repo: repo, key: key, worktrees: wts} do
       id = accepted_run!(repo, wts, key, @task)
 
-      Ecto.Adapters.SQL.query!(
-        Repo,
+      tamper_acceptance_row!(
         "UPDATE drive_acceptances SET digest = 'deadbeef' WHERE run_id::text = $1",
         [id]
       )
@@ -4247,6 +4266,40 @@ defmodule Harness.DriveTest do
     |> Ash.Query.filter(run_id == ^run_id and status == :ready)
     |> Ash.read!(actor: @owner)
     |> Enum.each(&AshAgent.Invocation.Executor.execute(Invocation, &1.id, actor: @owner))
+  end
+
+  # Simulates a database owner tampering with a signed acceptance: when the
+  # deployment guard is installed in the test database, the owner disables it
+  # for this setup update and re-enables it afterwards. Landing must still
+  # refuse the tampered row.
+  defp tamper_acceptance_row!(sql, params) do
+    trigger? =
+      Ecto.Adapters.SQL.query!(
+        Repo,
+        "SELECT 1 FROM pg_trigger WHERE tgname = 'ash_harness_append_only_guard' " <>
+          "AND tgrelid = 'drive_acceptances'::regclass",
+        []
+      ).rows != []
+
+    if trigger? do
+      Ecto.Adapters.SQL.query!(
+        Repo,
+        "ALTER TABLE drive_acceptances DISABLE TRIGGER ash_harness_append_only_guard",
+        []
+      )
+    end
+
+    try do
+      Ecto.Adapters.SQL.query!(Repo, sql, params)
+    after
+      if trigger? do
+        Ecto.Adapters.SQL.query!(
+          Repo,
+          "ALTER TABLE drive_acceptances ENABLE TRIGGER ash_harness_append_only_guard",
+          []
+        )
+      end
+    end
   end
 
   defp git_repo! do

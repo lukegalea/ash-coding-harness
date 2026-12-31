@@ -6,15 +6,20 @@
 # acceptance or landing receipt.
 set -euo pipefail
 
-OWNER_ENV="${ASH_HARNESS_OWNER_ENV:-$HOME/.config/ash-coding-harness/owner-db.env}"
 OWNER_USER="${OWNER_USER:-ash_harness_owner}"
 RUNTIME_USER="${RUNTIME_USER:-ash_harness_runtime}"
 
-# The owner credential is used only for fixture setup and cleanup; all the
-# assertions that matter connect as the runtime login (peer auth, no password).
+# The owner credential is used only for fixture setup and cleanup, given on
+# standard input from the owner's own file; all the assertions that matter
+# connect as the runtime login (peer auth, no password).
+if [ -t 0 ]; then
+  echo "database_test.sh: give the owner credential file on standard input" >&2
+  exit 2
+fi
+
 set -a
 # shellcheck disable=SC1090
-. "$OWNER_ENV"
+. /dev/stdin
 set +a
 
 : "${PGDATABASE:?PGDATABASE must be set in the owner credential file}"
@@ -73,7 +78,7 @@ expect_refused() {
     fail "$label: command unexpectedly succeeded: $out"
   fi
   case "$out" in
-    *"finished run rows cannot be"*|*"append-only"*|*"must be owner"*|*"permission denied"*|*"must be member"*|*"cannot be changed"*)
+    *"finished run rows cannot be"*|*"append-only"*|*"must be owner"*|*"permission denied"*|*"must be member"*|*"cannot be changed"*|*"recorded together"*)
       echo "  ok: $label"
       ;;
     *)
@@ -114,6 +119,8 @@ echo "  ok: runtime login is not a member of $OWNER_USER"
 
 expect_refused "runtime cannot become owner" runtime_psql -c "SET ROLE $OWNER_USER;"
 expect_refused "runtime cannot disable triggers" runtime_psql -c "ALTER TABLE runs DISABLE TRIGGER ALL;"
+expect_refused "runtime cannot write schema_migrations" \
+  runtime_psql -c "INSERT INTO schema_migrations (version) VALUES (99999999999999);"
 
 expect_refused "finished run cannot change input" \
   runtime_psql -c "UPDATE runs SET input = 'tampered' WHERE id = '$run_id';"
@@ -133,6 +140,15 @@ expect_refused "landing cannot be changed" \
   runtime_psql -c "UPDATE drive_landings SET landed_commit = 'tampered' WHERE id = '$landing_id';"
 expect_refused "landing cannot be deleted" \
   runtime_psql -c "DELETE FROM drive_landings WHERE id = '$landing_id';"
+
+runtime_psql -q -c "UPDATE runs SET accepted_digest = 'digest', accepted_by = '{\"id\":\"owner\"}'::jsonb, accepted_at = now() WHERE id = '$run_id';"
+runtime_psql -q -c "UPDATE runs SET accepted_commit = 'commit-1', accepted_tree = 'tree-1' WHERE id = '$run_id';"
+echo "  ok: two-step acceptance write succeeds once"
+
+expect_refused "recorded accepted_commit cannot be changed" \
+  runtime_psql -c "UPDATE runs SET accepted_commit = 'commit-2' WHERE id = '$run_id';"
+expect_refused "recorded accepted_digest cannot be changed" \
+  runtime_psql -c "UPDATE runs SET accepted_digest = 'other' WHERE id = '$run_id';"
 
 runtime_psql -q -c "UPDATE runs SET variables = variables || '{\"_harness_formatting\":{\"result\":\"formatted\"}}'::jsonb WHERE id = '$run_id';"
 echo "  ok: runtime may still store _harness_formatting on a finished run"

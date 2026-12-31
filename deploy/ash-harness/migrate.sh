@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# Run database migrations as the owner role, using the owner credential file.
-# The credential file is separate from the runtime service environment and is
-# sourced only by this command.
+# Run database migrations as the owner role. The owner credential file stays
+# with the owner and is given on standard input:
+#   sudo -n -u ash-harness .../migrate.sh < owner-db.env
+# Nothing is left at rest in the service account.
 set -euo pipefail
 
 ROOT="${ASH_HARNESS_ROOT:-$HOME/ash-coding-harness}"
-OWNER_ENV="${ASH_HARNESS_OWNER_ENV:-$HOME/.config/ash-coding-harness/owner-db.env}"
 DEVENV="${DEVENV_BIN:-devenv}"
+
+if [ -t 0 ]; then
+  echo "migrate.sh: give the owner credential file on standard input" >&2
+  exit 2
+fi
 
 set -a
 # shellcheck disable=SC1090
-. "$OWNER_ENV"
+. /dev/stdin
 set +a
 
 : "${DB_USER:=ash_harness_owner}"
@@ -27,7 +32,16 @@ PSQL="${PSQL:-psql}"
 URL_ARGS=(-h "$HARNESS_DB_SOCKET_DIR" -p "$PGPORT" -U "$DB_USER" -d "$PGDATABASE" -v ON_ERROR_STOP=1)
 
 cd "$ROOT"
-"$DEVENV" shell -- bash -c 'cd harness && mix ecto.migrate'
+# devenv's own shell exports its Postgres variables; put the owner's back on
+# top for this migration process.
+"$DEVENV" shell -- env \
+  DB_USER="$DB_USER" \
+  DB_PASSWORD="$DB_PASSWORD" \
+  PGDATABASE="$PGDATABASE" \
+  PGPORT="$PGPORT" \
+  HARNESS_DB_SOCKET_DIR="$HARNESS_DB_SOCKET_DIR" \
+  MIX_ENV="$MIX_ENV" \
+  bash -c 'cd harness && mix ecto.migrate'
 
 PGPASSWORD="$DB_PASSWORD" "$PSQL" "${URL_ARGS[@]}" -f "$ROOT/deploy/ash-harness/roles.sql"
 PGPASSWORD="$DB_PASSWORD" "$PSQL" "${URL_ARGS[@]}" -f "$ROOT/deploy/ash-harness/finished_records.sql"

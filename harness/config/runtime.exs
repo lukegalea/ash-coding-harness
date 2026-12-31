@@ -251,24 +251,10 @@ daemon_boot =
   end
 
 daemon_range =
-  case System.get_env("HARNESS_DAEMON_PORT_RANGE") do
-    value when is_binary(value) ->
-      case String.split(value, "-", parts: 2) do
-        [first, last] ->
-          with {a, ""} <- Integer.parse(first),
-               {b, ""} <- Integer.parse(last),
-               true <- a > 0 and b >= a do
-            {a, b}
-          else
-            _ -> {4100, 4119}
-          end
-
-        _ ->
-          {4100, 4119}
-      end
-
-    _ ->
-      {4100, 4119}
+  if Code.ensure_loaded?(Harness.Execution.DaemonPortRange) do
+    Harness.Execution.DaemonPortRange.parse!(System.get_env("HARNESS_DAEMON_PORT_RANGE"))
+  else
+    {4100, 4119}
   end
 
 config :harness, :daemon_pool,
@@ -552,9 +538,16 @@ config :harness,
        :strict_profile,
        config_env() != :test and System.get_env("HARNESS_STRICT_PROFILE") in ~w(1 true)
 
+closed_child_view_setting =
+  case System.get_env("HARNESS_CLOSED_CHILD_VIEW") do
+    "required" -> "required"
+    value when value in ~w(1 true) -> true
+    _ -> false
+  end
+
 config :harness,
        :closed_child_view,
-       config_env() != :test and System.get_env("HARNESS_CLOSED_CHILD_VIEW") in ~w(1 true)
+       config_env() != :test and closed_child_view_setting
 
 config :harness,
        :closed_child_view_caches,
