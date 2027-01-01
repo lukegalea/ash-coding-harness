@@ -116,6 +116,80 @@ defmodule Harness.Chaos.Fixture do
     run.id
   end
 
+  @mission_criterion %{
+    "id" => "SYNTHETIC-1/AC-answer",
+    "version" => 1,
+    "wording" => "The answer says SYNTHETIC and done.",
+    "observe" => [%{"type" => "locator", "expected" => ["SYNTHETIC", "done"]}]
+  }
+
+  @doc """
+  Publishes an agent, approves a mission with one locator criterion and starts a run under it
+  (a mission run: the done-condition is evaluated at the final answer). Returns the run id.
+  """
+  def start_mission_run!(root) do
+    key = "chaos-mission-#{System.unique_integer([:positive])}"
+    version = publish!(key, "Harness.ToolCall.kit_glob")
+    workspace_id = Ecto.UUID.generate()
+
+    Ecto.Adapters.SQL.query!(
+      Harness.Repo,
+      "INSERT INTO workspaces (id, path, status) VALUES ($1,$2,$3)",
+      [Ecto.UUID.dump!(workspace_id), root, "ready"]
+    )
+
+    mission = mission!(key, version)
+
+    {:ok, run} =
+      Ash.create(
+        Run,
+        %{
+          agent: key,
+          input: "SYNTHETIC: which files are there?",
+          mission_id: mission.id,
+          subject_type: "Harness.Mission.Workspace",
+          subject_id: workspace_id
+        },
+        action: :start,
+        actor: @owner
+      )
+
+    run.id
+  end
+
+  defp mission!(key, version) do
+    criteria = [@mission_criterion]
+
+    attrs = %{
+      goal_item: "SYNTHETIC-1",
+      goal_version: 1,
+      criteria: criteria,
+      criteria_lock: Harness.Mission.Catalogue.criteria_lock(criteria),
+      agent_key: key,
+      agent_version_id: version.id
+    }
+
+    {:ok, mission} =
+      Harness.Execution.Mission
+      |> Ash.Changeset.for_create(:define, attrs, actor: @owner)
+      |> Ash.create()
+
+    {:ok, approved} =
+      mission
+      |> Ash.Changeset.for_update(:approve, %{digest: AshAgent.Mission.Approval.digest(mission)},
+        actor: @owner
+      )
+      |> Ash.update()
+
+    approved
+  end
+
+  @doc "The run's status and verdict, as the row holds them."
+  def verdict(run_id) do
+    run = Ash.get!(Run, run_id, actor: @owner)
+    %{status: run.status, verdict: run.verdict}
+  end
+
   @doc """
   Waits until the run is `completed` or `failed`: re-reads it whenever a step or a job
   finishes on this BEAM (telemetry), never on a timer. `{:ok, status}`, or `{:timeout, status}`

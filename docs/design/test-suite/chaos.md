@@ -13,6 +13,7 @@ A child BEAM (`:peer`) boots the real application with the production Oban confi
 | `FaultsTest` | 6 (no database, no child) | each kill point fires at its own location, once, on the `nth` arrival, and nowhere else |
 | `KillMidSchedulerTest` | 2 | a BEAM killed inside a cron-started scheduler job leaves rows the next BEAM cancels within the rescue bound, and every orphaned sweep runs again |
 | `KillAtCommitTest` | 5, one per kill point of a 3-call tool turn | the run completes, the killed model call is journaled once, three invocations succeeded, the invariants hold, in bounded time |
+| `KillMidMissionTest` | 1 | a mission run killed after its done-condition decided the verdict and before the terminal write relaunches and lands the verdict (`completed`, `met`, invariants intact) |
 | `SlowToolTest` | 2 (no kill) | what `Oban.Lifeline` does to a tool call that is still running: a window above the tool leaves it alone, a window below it reruns the job and the second run is a no-op |
 
 ## The kill points (`Harness.Faults`)
@@ -26,6 +27,7 @@ A kill point is a code location, not a timer. `arm/2` attaches a telemetry handl
 | `:mid_execute` | three invocations `executing`, their `:execute` jobs `executing`, run `waiting` | lease expiry, `:reconcile` requeues the invocations, `Oban.Lifeline` frees the orphaned jobs |
 | `:after_invocation_commit_before_wake` | every invocation final, run `waiting`, no `:step` job | the minutely `:step` sweep |
 | `:inside_scheduler_job` | the trigger's scheduler job `executing`, no `:step` job | `SchedulerRescue` cancels the orphan, the next tick's sweep wakes the run |
+| `:after_mission_verdict` | the done-condition decided the mission's verdict; the run is `running` on its lease and the terminal write is not committed | lease expiry, the `:step` sweep, the step re-evaluates the done-condition and writes the verdict |
 
 Child timings are shortened (peer lease 3 s, `SchedulerRescue` 2 s, `Oban.Lifeline` 5 s, step lease 8 s); none changes what is tested. `KillMidSchedulerTest` gives its successors a Lifeline window of an hour instead: the orphans are already older than both windows when the successor leads, so a window inside the bound would race `SchedulerRescue` and `discard` the rows instead of cancelling them (the first run of this port saw exactly that, 2 of 2). In production the windows are minutes against an hour.
 

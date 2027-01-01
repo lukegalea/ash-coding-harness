@@ -67,7 +67,11 @@ defmodule Harness.Mission.DoneCondition do
         do: Exemplar.enrich(verdict, run, mission),
         else: verdict
 
-    {:ok, submodule_guard(verdict, run)}
+    verdict = submodule_guard(verdict, run)
+    # The verdict is decided and the stepper has not written the run's terminal state: a
+    # kill point here is the mission mid-flight (Harness.Faults).
+    Harness.Faults.point(:after_mission_verdict, %{verdict: verdict["verdict"]})
+    {:ok, verdict}
   end
 
   defp submodule_guard(verdict, run) do
