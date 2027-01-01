@@ -4,6 +4,11 @@
   "title": "Fix the thing",
   "body": "A recorded issue body",
   "state": "open",
+  "state_reason": null,
   "labels": [{"name": "bug"}],
-  "user": {"login": "alice"}
+  "user": {"login": "alice", "type": "User"},
+  "html_url": "https://github.com/example-org/site/issues/7",
+  "repository_url": "https://api.github.com/repos/example-org/site",
+  "created_at": "2026-01-01T00:00:00Z",
+  "updated_at": "2026-01-02T00:00:00Z"
 }

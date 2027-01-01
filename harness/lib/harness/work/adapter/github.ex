@@ -29,17 +29,49 @@ defmodule Harness.Work.Adapter.GitHub do
 
   Titles, bodies and comments are returned as GitHub's decoded JSON and are
   untrusted data. They are not instructions and are never passed to a shell.
+
+  Known limit: GitHub's `updated_at` has whole-second resolution, so two
+  changes within one second can leave the earlier folded value standing until
+  the next change.
   """
 
+  alias Harness.Work.Adapter
   alias Harness.Work.Adapter.GitHub.Api
+
+  @behaviour Harness.Work.Adapter
 
   @header "x-hub-signature-256"
   @default_per_page 100
   @max_pages 20
 
+  # The `issues` webhook actions that can change a work item. comment events
+  # carry an `issue` too and are not issues actions; deleted/transferred and
+  # other actions are ignored with a reason.
+  @issue_actions ~w(opened edited closed reopened labeled unlabeled assigned unassigned
+                   milestoned demilestoned typed untyped)
+
   @doc "The header GitHub signs a webhook delivery with."
   @spec signature_header() :: String.t()
   def signature_header, do: @header
+
+  @doc "GitHub's issue states and close reasons as this adapter decodes them."
+  def groups do
+    %{
+      "open" => :open,
+      "completed" => :done,
+      "not_planned" => :cancelled,
+      "duplicate" => :cancelled,
+      "closed_unknown" => :cancelled
+    }
+  end
+
+  @doc "GitHub is read-only in the work sync: no attribute is writable."
+  @impl true
+  def writable, do: []
+
+  @doc "GitHub's read-only work adapter refuses every write."
+  @impl true
+  def write(_ref, _change, _config), do: {:error, :read_only}
 
   @doc """
   Verifies a GitHub webhook signature over `raw_body` in constant time.
@@ -47,6 +79,7 @@ defmodule Harness.Work.Adapter.GitHub do
   `sha256=<64 hex>`, or the digest does not match.
   """
   @spec verify(binary(), map(), binary() | nil) :: :ok | {:error, :bad_signature}
+  @impl true
   def verify(raw_body, headers, secret)
       when is_binary(raw_body) and is_map(headers) and is_binary(secret) and
              byte_size(secret) > 0 do
@@ -64,6 +97,78 @@ defmodule Harness.Work.Adapter.GitHub do
   end
 
   def verify(_raw_body, _headers, _secret), do: {:error, :bad_signature}
+
+  @doc """
+  Turns a GitHub issue into the fields `Harness.Work.Land.land/1` takes.
+
+  It accepts an issue read through GitHub's API (the map `get_issue/2`
+  returns) and the `issues` webhook envelope (`action`, `issue`,
+  `repository`, `sender`). A pull request is ignored, never landed as an
+  issue; a deleted issue is ignored.
+
+  State is `open` or `closed` with a close reason: `completed` (and an empty
+  reason, which GitHub shows as completed) is `done`; `not_planned`,
+  `duplicate` and any unknown close reason are `cancelled`. Nothing closed is
+  left in the default open backlog unless a project's own label table
+  (`config[:overrides]`) overrides it by label name; no default label names
+  are hard-coded. A human sender (`type: "User"`) is `origin: :human`, with
+  its login in `actor` for a webhook; a `Bot` or `App` is `origin: :import`.
+  An API issue read credits its author for the origin but leaves `actor` nil,
+  because only a webhook says who acted.
+
+  Only the named `issues` actions are landed; a comment event (which also
+  carries an `issue`) is ignored, as are deleted and transferred issues and
+  other actions, with a reason.
+
+  `config[:project]` is the repository (`owner/repo`) for an API issue; a
+  webhook payload supplies it in `repository.full_name`. A configured
+  `self_actor_id`/`self_login` makes the echo of a harness write
+  `echo: true`, as for the other adapters.
+  """
+  @impl true
+  def decode(%{"issue" => issue} = payload, config) when is_map(issue) and is_map(config) do
+    cond do
+      Map.has_key?(payload, "comment") ->
+        {:ignore, :comment}
+
+      pull_request?(issue) ->
+        {:ignore, :pull_request}
+
+      payload["action"] == "deleted" ->
+        {:ignore, :deleted}
+
+      payload["action"] == "transferred" ->
+        {:ignore, :transferred}
+
+      payload["action"] not in @issue_actions ->
+        {:ignore, {:action, payload["action"]}}
+
+      true ->
+        with {:ok, project} <- project_of(payload, issue, config) do
+          {:ok, landing(issue, payload["sender"] || issue["user"], project, config)}
+        end
+    end
+  end
+
+  def decode(%{"comment" => _}, _config), do: {:ignore, :comment}
+  def decode(%{"pull_request" => _}, _config), do: {:ignore, :pull_request}
+
+  def decode(issue, config) when is_map(issue) and is_map(config) do
+    cond do
+      pull_request?(issue) ->
+        {:ignore, :pull_request}
+
+      is_binary(issue["id"]) or is_integer(issue["id"]) ->
+        with {:ok, project} <- project_of(%{}, issue, config) do
+          {:ok, landing(issue, issue["user"], project, config, actor?: false)}
+        end
+
+      true ->
+        {:error, {:payload, :not_an_issue}}
+    end
+  end
+
+  def decode(_payload, _config), do: {:error, {:payload, :not_a_map}}
 
   @doc "The default page size: GitHub's maximum of 100."
   def default_per_page, do: @default_per_page
@@ -243,6 +348,160 @@ defmodule Harness.Work.Adapter.GitHub do
   end
 
   defp pull_request?(entry), do: is_map(entry) and Map.has_key?(entry, "pull_request")
+
+  defp landing(issue, actor, project, config, opts \\ []) do
+    state = issue_state(issue, config)
+    updated_at = Adapter.time(issue["updated_at"]) || Adapter.time(issue["created_at"])
+    {origin, who, echo} = spoke(actor, config, Keyword.get(opts, :actor?, true))
+
+    attributes =
+      %{"title" => text(issue["title"]), "description" => text(issue["body"])}
+      |> maybe("state", state && Atom.to_string(state))
+
+    [
+      system: "github",
+      project: project,
+      external_id: text_id(issue["id"]),
+      external_key: external_key(issue, project),
+      url: text(issue["html_url"]),
+      version: text(issue["updated_at"]),
+      observed_at: updated_at,
+      origin: origin,
+      actor: who,
+      echo: echo,
+      attributes: Enum.reject(attributes, fn {_k, v} -> is_nil(v) end) |> Map.new()
+    ]
+  end
+
+  defp issue_state(issue, config) do
+    overrides = config[:overrides] || %{}
+
+    group =
+      case issue["state"] do
+        "open" ->
+          "open"
+
+        "closed" ->
+          case issue["state_reason"] do
+            reason when reason in [nil, "", "completed"] -> "completed"
+            "not_planned" -> "not_planned"
+            "duplicate" -> "duplicate"
+            _unknown -> "closed_unknown"
+          end
+
+        _ ->
+          nil
+      end
+
+    label = label_override_name(issue["labels"], overrides)
+    Adapter.state(group, label, groups(), overrides)
+  end
+
+  defp label_override_name(labels, overrides) when is_map(overrides) do
+    Enum.find_value(List.wrap(labels), fn
+      %{"name" => name} when is_binary(name) ->
+        if Map.has_key?(overrides, name), do: name
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp label_override_name(_labels, _overrides), do: nil
+
+  defp spoke(actor, config, keep_actor?) when is_map(actor) do
+    login = text(actor["login"])
+    type = actor["type"]
+    self = config[:self_actor_id] || config[:self_login] || config[:self_actor]
+    actor_value = if keep_actor?, do: login, else: nil
+
+    cond do
+      keep_actor? and is_binary(self) and is_binary(login) and login == self ->
+        {:import, nil, true}
+
+      type in ["Bot", "App"] ->
+        {:import, nil, nil}
+
+      type == "User" ->
+        {:human, actor_value, nil}
+
+      type == nil and is_binary(login) ->
+        {:human, actor_value, nil}
+
+      is_binary(login) ->
+        {:import, nil, nil}
+
+      true ->
+        {:import, nil, nil}
+    end
+  end
+
+  defp spoke(_actor, _config, _keep_actor?), do: {:import, nil, nil}
+
+  defp project_of(payload, issue, config) do
+    candidates = [
+      get_in(payload, ["repository", "full_name"]),
+      get_in(issue, ["repository", "full_name"]),
+      config[:project],
+      config[:repository],
+      config[:repo],
+      repo_from_url(issue["repository_url"]),
+      repo_from_html_url(issue["html_url"])
+    ]
+
+    case Enum.find(candidates, &(is_binary(&1) and String.trim(&1) != "")) do
+      nil -> {:error, {:project, :missing}}
+      project -> {:ok, project}
+    end
+  end
+
+  defp repo_from_url(url) when is_binary(url) do
+    case Regex.run(~r{/repos/([^/]+/[^/]+)/?$}, url) do
+      [_, project] -> project
+      _ -> nil
+    end
+  end
+
+  defp repo_from_url(_url), do: nil
+
+  defp repo_from_html_url(url) when is_binary(url) do
+    case Regex.run(~r{github\.com/([^/]+/[^/]+)/issues/\d+}, url) do
+      [_, project] -> project
+      _ -> nil
+    end
+  end
+
+  defp repo_from_html_url(_url), do: nil
+
+  defp external_key(issue, project) do
+    number = issue["number"]
+
+    cond do
+      is_binary(project) and (is_integer(number) or is_binary(number)) ->
+        text("#{project}##{number}")
+
+      is_integer(number) or is_binary(number) ->
+        text(to_string(number))
+
+      true ->
+        nil
+    end
+  end
+
+  defp text_id(id) when is_binary(id) or is_integer(id), do: text(to_string(id))
+  defp text_id(_id), do: nil
+
+  defp text(nil), do: nil
+  defp text(""), do: nil
+
+  defp text(value) when is_binary(value) do
+    if String.trim(value) == "", do: nil, else: value
+  end
+
+  defp text(_), do: nil
+
+  defp maybe(map, _key, nil), do: map
+  defp maybe(map, key, value), do: Map.put(map, key, value)
 
   defp header(headers, name) do
     Enum.find_value(headers, fn
