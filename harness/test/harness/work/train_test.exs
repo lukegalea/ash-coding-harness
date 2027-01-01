@@ -10,6 +10,8 @@ defmodule Harness.Work.TrainTest do
   use ExUnit.Case, async: false
 
   alias Harness.Drive.CLI
+  alias Harness.Work.Adapter.GitHub.RulesApi
+  alias Harness.Work.GitHubAccess
 
   @allowed "example/repo"
   @marker "github-token-MARKER-train-7c2e"
@@ -625,6 +627,8 @@ defmodule Harness.Work.TrainTest do
     assert by[3]["reason"] =~ "could not read branch missing"
     assert by[4]["next_step"] == "needs a person"
     assert by[4]["reason"] =~ "could not read required checks for branch rules-broken"
+    refute by[4]["reason"] =~ "%{"
+    refute by[4]["reason"] =~ "AshOperations"
     assert by[5]["next_step"] == "needs a person"
     assert by[5]["reason"] =~ "changed files list"
     assert by[6]["next_step"] == "needs a person"
@@ -664,6 +668,326 @@ defmodule Harness.Work.TrainTest do
     assert report["branches"]["main"]["known"] == true
     assert pr["required_checks"] == ["rules-check"]
     assert pr["checks"]["passed"] == ["rules-check"]
+  end
+
+  test "oldest id, app match, head sha and running checks are enforced" do
+    configure!()
+
+    branch = %{
+      "main" =>
+        main_branch(
+          contexts: ["ci"],
+          checks: [%{"context" => "unit", "app_id" => 15_368}]
+        )
+    }
+
+    details = %{
+      1 => pr(1, "sha-1"),
+      2 => pr(2, "sha-2"),
+      3 => pr(3, "sha-3"),
+      4 => pr(4, "sha-4"),
+      5 => pr(5, "sha-5")
+    }
+
+    files = Map.new(1..5, fn n -> {n, [%{"filename" => "lib/#{n}.ex"}]} end)
+
+    check_runs = %{
+      "sha-1" => [
+        run("ci", "sha-1", "completed", "failure", nil, %{
+          "id" => 1,
+          "check_suite" => %{"id" => 1}
+        }),
+        run("ci", "sha-1", "completed", "success", nil, %{
+          "id" => 2,
+          "check_suite" => %{"id" => 1}
+        }),
+        run("unit", "sha-1", "completed", "success", 15_368)
+      ],
+      "sha-2" => [
+        run("ci", "sha-2", "completed", "success", nil, %{
+          "id" => 1,
+          "check_suite" => %{"id" => 1}
+        }),
+        run("unit", "sha-2", "completed", "success", 999)
+      ],
+      "sha-3" => [
+        run("ci", "other-sha", "completed", "success", nil, %{
+          "id" => 1,
+          "check_suite" => %{"id" => 1}
+        }),
+        run("unit", "sha-3", "completed", "success", 15_368)
+      ],
+      "sha-4" => [
+        run("ci", "sha-4", "in_progress", nil, %{"id" => 1, "check_suite" => %{"id" => 1}}),
+        run("unit", "sha-4", "completed", "success", 15_368)
+      ],
+      "sha-5" => [
+        run("build", "sha-5", "in_progress", nil, %{"id" => 1, "check_suite" => %{"id" => 1}})
+      ]
+    }
+
+    stub_github(%{
+      pull_requests: Map.values(details),
+      details: details,
+      files: files,
+      branches: branch,
+      rules: %{"main" => []},
+      check_runs: check_runs,
+      statuses: Map.new(1..5, fn n -> {"sha-#{n}", []} end)
+    })
+
+    by = by_number(cli!(["train", @allowed]))
+    assert by[1]["checks"]["failed"] == []
+    assert by[1]["checks"]["passed"] == ["ci", "unit"]
+    assert by[2]["checks"]["missing"] == ["unit"]
+    assert by[2]["next_step"] == "wait for checks"
+    assert by[3]["checks"]["missing"] == ["ci"]
+    assert by[3]["next_step"] == "wait for checks"
+    assert by[4]["checks"]["running"] == ["ci"]
+    assert by[4]["next_step"] == "wait for checks"
+    assert by[5]["checks"]["running"] == ["build"]
+    assert by[5]["next_step"] == "wait for checks"
+  end
+
+  test "rules page cap fails instead of returning a short list" do
+    configure!()
+    detail = pr(1, "sha-1")
+
+    pages =
+      Map.new(1..20, fn page ->
+        {Integer.to_string(page),
+         List.duplicate(%{"type" => "deletion", "parameters" => %{}}, 100)}
+      end)
+
+    stub_github(
+      one_fixture(detail,
+        branches: %{"main" => main_branch(contexts: ["ci"], checks: [])},
+        rules: %{"main" => pages}
+      )
+    )
+
+    report = cli!(["train", @allowed])
+    pr = by_number(report)[1]
+    assert pr["required_checks_known"] == false
+    assert pr["reason"] =~ "page cap reached for list_branch_rules"
+    assert Enum.any?(report["warnings"], &(&1 =~ "page cap reached for list_branch_rules"))
+  end
+
+  test "the branch rules operation refuses a non-owner actor" do
+    configure!()
+
+    result =
+      RulesApi.list_branch_rules_page(
+        %{owner: "example", repo: "repo", branch: "main", per_page: 10, page: 1},
+        actor: %{id: "not-the-owner", type: :person, roles: []},
+        context: %{execution_context: :live}
+      )
+
+    assert {:error, _} = result
+    refute_received {:request, _, _}
+  end
+
+  test "malformed list entries, check runs, rules and files become unknown" do
+    configure!()
+
+    bad_detail = pr(4, "sha-4")
+
+    details = %{
+      1 => pr(1, "sha-1"),
+      4 => bad_detail,
+      5 => pr(5, "sha-5"),
+      6 => pr(6, "sha-6", base: "rules-bad")
+    }
+
+    files = %{
+      1 => [%{"filename" => "lib/1.ex"}],
+      4 => [%{"filename" => "lib/4.ex"}, "junk"],
+      5 => [%{"filename" => "lib/5.ex"}],
+      6 => [%{"filename" => "lib/6.ex"}]
+    }
+
+    check_runs = %{
+      "sha-1" => [
+        %{
+          "name" => nil,
+          "head_sha" => "sha-1",
+          "status" => "completed",
+          "conclusion" => "failure",
+          "id" => 1
+        }
+      ],
+      "sha-4" => [run("build", "sha-4", "completed", "success")],
+      "sha-5" => [
+        run("ci", "sha-5", "completed", "success", nil, %{
+          "id" => nil,
+          "started_at" => "2027-01-01T00:00:00Z",
+          "check_suite" => %{"id" => 1}
+        }),
+        run("ci", "sha-5", "completed", "failure", nil, %{
+          "id" => nil,
+          "started_at" => "2027-01-01T00:00:00Z",
+          "check_suite" => %{"id" => 1}
+        })
+      ],
+      "sha-6" => [run("build", "sha-6", "completed", "success")]
+    }
+
+    branches = %{
+      "main" => %{
+        "name" => "main",
+        "protected" => false,
+        "commit" => %{"sha" => "base-main"}
+      },
+      "rules-bad" => unprotected_branch("rules-bad", "base-rules")
+    }
+
+    stub_github(%{
+      pull_requests: Map.values(details) ++ [%{"title" => "missing number"}],
+      details: details,
+      files: files,
+      branches: branches,
+      rules: %{
+        "main" => [],
+        "rules-bad" => [
+          %{"type" => "required_status_checks", "parameters" => "not-a-map"}
+        ]
+      },
+      check_runs: check_runs,
+      statuses: %{},
+      status_sha: %{}
+    })
+
+    report = cli!(["train", @allowed])
+    by = by_number(report)
+
+    assert Enum.any?(report["warnings"], &(&1 =~ "had no number"))
+
+    assert Enum.any?(
+             report["pull_requests"],
+             &(&1["number"] == nil and &1["next_step"] == "needs a person")
+           )
+
+    assert by[1]["checks"]["unknown"] == ["(unnamed check run)"]
+    assert by[1]["next_step"] == "needs a person"
+
+    assert by[4]["next_step"] == "needs a person"
+    assert by[4]["reason"] =~ "changed files list"
+
+    assert by[5]["next_step"] == "needs a person"
+    assert by[5]["checks"]["unknown"] == ["ci"]
+
+    assert by[6]["next_step"] == "needs a person"
+    assert by[6]["reason"] =~ "unreadable parameters"
+  end
+
+  test "a pending non-required commit status still waits" do
+    configure!()
+    detail = pr(1, "sha-1")
+
+    stub_github(
+      one_fixture(detail,
+        check_runs: %{"sha-1" => [run("build", "sha-1", "completed", "success")]},
+        statuses: %{"sha-1" => [status("extra", "pending")]}
+      )
+    )
+
+    pr = by_number(cli!(["train", @allowed]))[1]
+    assert pr["checks"]["passed"] == []
+    assert pr["checks"]["running"] == ["extra"]
+    assert pr["next_step"] == "wait for checks"
+    assert pr["reason"] =~ "checks still running"
+  end
+
+  test "wrapped live read errors unwrap to rate limited and forbidden" do
+    assert GitHubAccess.error_reason(%{
+             errors: [%AshOperations.Error{reason: :rate_limited}]
+           }) == "GitHub rate limited"
+
+    assert GitHubAccess.error_reason(%{
+             errors: [%AshOperations.Error{reason: :forbidden}]
+           }) == "GitHub forbidden"
+
+    assert GitHubAccess.error_reason(%{
+             errors: [%AshOperations.Error{reason: :server_error}]
+           }) == "GitHub read failed: server_error"
+  end
+
+  test "malformed check runs, statuses, rules and classic protection are unknown" do
+    configure!()
+
+    details = %{
+      1 => pr(1, "sha-1"),
+      2 => pr(2, "sha-2"),
+      3 => pr(3, "sha-3", base: "rules-bad"),
+      4 => pr(4, "sha-4", base: "classic-bad"),
+      5 => pr(5, "sha-5")
+    }
+
+    files = Map.new(1..5, fn n -> {n, [%{"filename" => "lib/#{n}.ex"}]} end)
+
+    check_runs = %{
+      "sha-1" => ["junk", %{"name" => "build"}],
+      "sha-2" => [run("build", "sha-2", "completed", "success")],
+      "sha-3" => [run("build", "sha-3", "completed", "success")],
+      "sha-4" => [run("build", "sha-4", "completed", "success")],
+      "sha-5" => [
+        run("build", "sha-5", "completed", "success", nil, %{
+          "id" => 77,
+          "check_suite" => %{"id" => 1}
+        }),
+        run("build", "sha-5", "completed", "success", nil, %{
+          "id" => 77,
+          "check_suite" => %{"id" => 1}
+        })
+      ]
+    }
+
+    branches = %{
+      "main" => unprotected_branch("main", "base-main"),
+      "rules-bad" => unprotected_branch("rules-bad", "base-rules"),
+      "classic-bad" => %{
+        "name" => "classic-bad",
+        "protected" => false,
+        "commit" => %{"sha" => "base-classic"},
+        "protection" => %{"required_status_checks" => "junk"}
+      }
+    }
+
+    stub_github(%{
+      pull_requests: Map.values(details),
+      details: details,
+      files: files,
+      branches: branches,
+      rules: %{"main" => [], "rules-bad" => ["not-an-object"], "classic-bad" => []},
+      check_runs: check_runs,
+      statuses: %{
+        "sha-1" => [],
+        "sha-2" => [%{"context" => nil, "state" => "failure"}],
+        "sha-3" => [],
+        "sha-4" => [],
+        "sha-5" => []
+      }
+    })
+
+    by = by_number(cli!(["train", @allowed]))
+
+    assert "(malformed check run)" in by[1]["checks"]["unknown"]
+    assert "(check run without head sha)" in by[1]["checks"]["unknown"]
+    assert by[1]["next_step"] == "needs a person"
+
+    assert by[2]["checks"]["unknown"] == ["(unnamed commit status)"]
+    assert by[2]["next_step"] == "needs a person"
+
+    assert by[3]["reason"] =~ "a rule entry was not an object"
+    assert by[3]["next_step"] == "needs a person"
+
+    assert by[4]["reason"] =~ "classic required_status_checks was unreadable"
+    assert by[4]["next_step"] == "needs a person"
+
+    assert by[5]["checks"]["unknown"] == []
+    assert by[5]["checks"]["all_check_runs_passed"] == true
+    assert by[5]["next_step"] == "needs a person"
+    assert by[5]["reason"] =~ "not recorded here"
   end
 
   test "a protected base with no named checks and unconfigured access are refused" do

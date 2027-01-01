@@ -143,6 +143,23 @@ scan_stream() { # $1 label for "kind"; reads CONTENT/WHERE
   done
 }
 
+whole_name_allow() { # $1 line, $2 allowed hostname; strips whole host-name tokens only
+  local rest="$1" allow="$2" before after prev next out=""
+  while [[ "$rest" == *"$allow"* ]]; do
+    before="${rest%%"$allow"*}"
+    after="${rest#*"$allow"}"
+    prev="${before: -1}"
+    next="${after:0:1}"
+    if [[ "$prev" != [A-Za-z0-9.-] && "$next" != [A-Za-z0-9.-] ]]; then
+      out+="$before"
+    else
+      out+="$before$allow"
+    fi
+    rest="$after"
+  done
+  printf '%s' "$out$rest"
+}
+
 report() { # $1 rule name, $2 pcre
   local name="$1" rx="$2" idx line rest allow
   # grep -n gives line numbers only (-o is never used): no matched text is ever printed.
@@ -151,7 +168,7 @@ report() { # $1 rule name, $2 pcre
       line=$(sed -n "${idx}p" "$CONTENT")
       rest="$line"
       for allow in "${ALLOW_HOSTS[@]}"; do
-        rest="${rest//$allow/}"
+        rest=$(whole_name_allow "$rest" "$allow")
       done
       if ! grep -q -i -P -e "$rx" <<<"$rest"; then
         continue
@@ -275,6 +292,7 @@ self_test() {
   one "private local"      "host ${private_hosts[3]}" private-hostname
   one "private local sentence end" "see ${private_hosts[3]}." private-hostname
   one "local code member"  "state${dot}local = 1" -
+  one "allowed member is not a substring" "e${dot}state${dot}local" private-hostname
   one "local word is fine" "a local variable" -
   one "local suffix lookalike" "a foo${dot}localish name" -
   one "home directory"     "cd $home" home-directory
