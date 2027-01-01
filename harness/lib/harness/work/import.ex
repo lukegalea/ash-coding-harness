@@ -186,7 +186,7 @@ defmodule Harness.Work.Import do
     wanted =
       merged
       |> Map.take(Fold.attributes())
-      |> Map.new(fn {name, value} -> {String.to_existing_atom(name), cast(name, value)} end)
+      |> Map.new(fn {name, value} -> {String.to_existing_atom(name), Fold.cast(name, value)} end)
 
     Enum.any?(Fold.attributes(), fn name ->
       key = String.to_existing_atom(name)
@@ -226,10 +226,6 @@ defmodule Harness.Work.Import do
       }
     end
   end
-
-  defp cast("state", value) when is_binary(value), do: String.to_existing_atom(value)
-  defp cast("kind", value) when is_binary(value), do: String.to_existing_atom(value)
-  defp cast(_name, value), do: value
 
   defp maybe_apply(classified, false), do: {:ok, classified}
 

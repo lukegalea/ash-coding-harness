@@ -162,6 +162,27 @@ defmodule Harness.Work.GitHubImportTest do
     assert changed["left_alone"] == 1
   end
 
+  test "a trailing newline in a body settles after one landing" do
+    configure!()
+    stub_pages(%{"1" => [issue(1, title: "Trailing newline", body: "Line one\n")]})
+
+    applied = cli!(["work", "import", "github", @allowed, "--apply"])
+    assert applied["opened"] == 1
+    assert [%{title: "Trailing newline", description: "Line one"}] = Work.backlog_next()
+    first_assertions = count("work_assertions")
+
+    preview = cli!(["work", "import", "github", @allowed])
+    assert preview["opened"] == 0
+    assert preview["changed"] == 0
+    assert preview["left_alone"] == 1
+
+    applied_again = cli!(["work", "import", "github", @allowed, "--apply"])
+    assert applied_again["opened"] == 0
+    assert applied_again["changed"] == 0
+    assert applied_again["left_alone"] == 1
+    assert count("work_assertions") == first_assertions
+  end
+
   test "closed issues are read with state=all; closing one is a change and leaves the open backlog" do
     configure!()
     stub_pages(%{"1" => [issue(1, title: "Stays open"), issue(2, title: "Will close")]})
