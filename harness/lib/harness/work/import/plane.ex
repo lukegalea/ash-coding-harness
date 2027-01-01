@@ -178,16 +178,22 @@ defmodule Harness.Work.Import.Plane do
       {:ok, %Req.Response{status: 200, body: %{"results" => results} = body}} ->
         acc = acc ++ results
 
-        if body["next_page_results"] == true and is_binary(body["next_cursor"]) do
-          next =
-            url
-            |> URI.parse()
-            |> Map.put(:query, "per_page=100&cursor=#{body["next_cursor"]}")
-            |> URI.to_string()
+        cond do
+          body["next_page_results"] == true and is_binary(body["next_cursor"]) and
+              body["next_cursor"] != "" ->
+            next =
+              url
+              |> URI.parse()
+              |> Map.put(:query, "per_page=100&cursor=#{body["next_cursor"]}")
+              |> URI.to_string()
 
-          get_page(next, token, acc, page + 1)
-        else
-          {:ok, acc}
+            get_page(next, token, acc, page + 1)
+
+          body["next_page_results"] == true ->
+            {:error, "next page without a cursor"}
+
+          true ->
+            {:ok, acc}
         end
 
       {:ok, %Req.Response{status: 200, body: results}} when is_list(results) ->

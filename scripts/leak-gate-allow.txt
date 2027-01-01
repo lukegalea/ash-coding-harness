@@ -1,0 +1,2 @@
+# Exact hostname-shaped code members that are not host names.
+state.local

@@ -33,6 +33,7 @@ BASE=origin/main
 HEAD_REF=HEAD
 PR_BODY=""
 TERMS_FILE=""
+ALLOW_FILE=""
 SELF_TEST=0
 
 while [ $# -gt 0 ]; do
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
     --head) HEAD_REF="$2"; shift 2 ;;
     --pr-body) PR_BODY="$2"; shift 2 ;;
     --terms) TERMS_FILE="$2"; shift 2 ;;
+    --allow) ALLOW_FILE="$2"; shift 2 ;;
     --self-test) SELF_TEST=1; shift ;;
     -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
     *) echo "leak-gate: unknown argument $1" >&2; exit 2 ;;
@@ -51,7 +53,7 @@ done
 ADDR_NUM='(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})'
 # a home directory of a named person; common placeholders and shell variables are fine
  HOME_DIR_RX='/(?:home|Users)/(?!(?:runner|vscode|user|you|name|app|node|elixir|nobody)/)(?![$<{*])[a-z][a-z0-9_-]+/'
-PRIVATE_NAME_RX='(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:home\.arpa|internal|lan|local)(?![A-Za-z0-9.-])'
+PRIVATE_NAME_RX='(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:home\.arpa|internal|lan|local)(?![A-Za-z0-9-]|\.[A-Za-z0-9])'
 COMMITTED_RULES=(
   "private-address|(?<![0-9.])(?<!kernel )(?<!stdlib )(?<!erts )(?:10\.${ADDR_NUM}|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.${ADDR_NUM}\.${ADDR_NUM}(?![0-9])"
   "private-hostname|${PRIVATE_NAME_RX}"
@@ -73,6 +75,23 @@ ALNUM_BOUNDARY='(?:(?<![A-Za-z0-9])(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])(?![A-Za-z0-9
 
 TMPDIRS=()
 trap 'for d in "${TMPDIRS[@]+"${TMPDIRS[@]}"}"; do rm -rf "$d"; done' EXIT
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+ALLOW_HOSTS=()
+load_allow() {
+  local file="$ALLOW_FILE" line
+  if [ -z "$file" ] && [ -r "$SCRIPT_DIR/leak-gate-allow.txt" ]; then
+    file="$SCRIPT_DIR/leak-gate-allow.txt"
+  fi
+  [ -n "$file" ] || return 0
+  [ -r "$file" ] || { echo "leak-gate: cannot read --allow $file" >&2; return 2; }
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "$line" in ''|'#'*) continue ;; esac
+    ALLOW_HOSTS+=("$line")
+  done <"$file"
+  return 0
+}
 
 TERMS=()
 load_terms() {
@@ -125,9 +144,19 @@ scan_stream() { # $1 label for "kind"; reads CONTENT/WHERE
 }
 
 report() { # $1 rule name, $2 pcre
-  local name="$1" rx="$2" idx
+  local name="$1" rx="$2" idx line rest allow
   # grep -n gives line numbers only (-o is never used): no matched text is ever printed.
   while IFS= read -r idx; do
+    if [ "$name" = "private-hostname" ] && [ "${#ALLOW_HOSTS[@]}" -gt 0 ]; then
+      line=$(sed -n "${idx}p" "$CONTENT")
+      rest="$line"
+      for allow in "${ALLOW_HOSTS[@]}"; do
+        rest="${rest//$allow/}"
+      done
+      if ! grep -q -i -P -e "$rx" <<<"$rest"; then
+        continue
+      fi
+    fi
     printf 'LEAK %s %s\n' "$name" "$(sed -n "${idx}p" "$WHERE")"
     HITS=$((HITS + 1))
   done < <(grep -n -i -P -e "$rx" "$CONTENT" 2>/dev/null | cut -d: -f1)
@@ -188,6 +217,7 @@ run_scan() {
 
 gate() {
   load_terms || return 2
+  load_allow || return 2
   HITS=0
   run_scan || return 2
   if [ "$HITS" -gt 0 ]; then
@@ -243,6 +273,8 @@ self_test() {
   one "private internal"   "host ${private_hosts[1]}" private-hostname
   one "private lan"        "host ${private_hosts[2]}" private-hostname
   one "private local"      "host ${private_hosts[3]}" private-hostname
+  one "private local sentence end" "see ${private_hosts[3]}." private-hostname
+  one "local code member"  "state${dot}local = 1" -
   one "local word is fine" "a local variable" -
   one "local suffix lookalike" "a foo${dot}localish name" -
   one "home directory"     "cd $home" home-directory

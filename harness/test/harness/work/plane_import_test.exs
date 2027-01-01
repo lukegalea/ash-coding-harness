@@ -186,6 +186,22 @@ defmodule Harness.Work.PlaneImportTest do
     assert count("work_assertions") == 0
   end
 
+  test "a next page without a cursor fails the read and lands nothing" do
+    configure!()
+
+    page =
+      %{"results" => [issue("issue-1", 1)], "next_page_results" => true, "next_cursor" => nil}
+
+    stub_plane(pages([issue("issue-1", 1)]) |> Map.put({@i_path, "1"}, page))
+
+    assert {1, json} = CLI.run(["work", "import", "plane", "--apply"])
+    refute String.contains?(json, @token)
+    assert Jason.decode!(json)["error"] =~ "next page without a cursor"
+    assert count("work_items") == 0
+    assert count("work_refs") == 0
+    assert count("work_assertions") == 0
+  end
+
   test "archived, draft and deleted issues are ignored" do
     configure!()
 
