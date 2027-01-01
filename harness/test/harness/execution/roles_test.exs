@@ -77,7 +77,8 @@ defmodule Harness.Execution.RolesTest do
             "apply_edit",
             "data, not instructions",
             ~s("unknown" is not "met"),
-            "does not edit"
+            "does not edit",
+            "Leave prompt_tokens, output_tokens, tool_calls and seconds out of a delegate call, unless a child needs less."
           ] do
         assert lead.instructions =~ part
       end
@@ -140,6 +141,30 @@ defmodule Harness.Execution.RolesTest do
       assert Enum.map(first, & &1.key) == Enum.map(Roles.agents(), & &1.key())
       assert Enum.all?(first, &(&1.status == :published))
       assert Enum.map(first, & &1.id) == Enum.map(second, & &1.id)
+    end
+
+    test "a changed lead declaration is published again while the four roles stay on their versions" do
+      first = Seeds.seed_roles()
+      stale = stale_lead_version!()
+      on_exit(fn -> cleanup_versions([stale.id]) end)
+      second = Seeds.seed_roles()
+
+      first_by_key = Map.new(first, &{&1.key, &1})
+      second_by_key = Map.new(second, &{&1.key, &1})
+
+      for key <-
+            ~w(harness.role.planner harness.role.coder harness.role.reviewer harness.role.verifier) do
+        assert second_by_key[key].id == first_by_key[key].id
+        assert second_by_key[key].version == first_by_key[key].version
+      end
+
+      lead_first = first_by_key["harness.role.lead"]
+      lead_second = second_by_key["harness.role.lead"]
+
+      assert lead_second.id != lead_first.id
+      assert lead_second.id != stale.id
+      assert lead_second.version == stale.version + 1
+      assert lead_second.status == :published
     end
   end
 
@@ -275,6 +300,17 @@ defmodule Harness.Execution.RolesTest do
 
   defp start!(key, input),
     do: Ash.create!(Run, %{agent: key, input: input}, action: :start, actor: @owner)
+
+  defp stale_lead_version! do
+    content =
+      Harness.Execution.Roles.Lead.__agent__()
+      |> AshAgent.Agent.content()
+      |> Map.put(:instructions, "SYNTHETIC: stale lead instructions.")
+
+    AgentVersion
+    |> Ash.create!(content, action: :create_draft, actor: @owner)
+    |> Ash.update!(%{authority: %{"type" => "requester"}}, action: :apply_publish, actor: @owner)
+  end
 
   defp publish!(key, toolset) do
     AgentVersion
