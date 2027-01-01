@@ -108,11 +108,12 @@ defmodule Harness.Work.Adapter.GitHub do
 
   State is `open` or `closed` with a close reason: `completed` (and an empty
   reason, which GitHub shows as completed) is `done`; `not_planned`,
-  `duplicate` and any unknown close reason are `cancelled`. Nothing closed is
-  left in the default open backlog unless a project's own label table
-  (`config[:overrides]`) overrides it by label name; no default label names
-  are hard-coded. A human sender (`type: "User"`) is `origin: :human`, with
-  its login in `actor` for a webhook; a `Bot` or `App` is `origin: :import`.
+  `duplicate` and any unknown close reason are `cancelled`. A project's own
+  label table (`config[:overrides]`) may override an open issue's state by
+  label name; no default label names are hard-coded, and labels never turn
+  closed work back into open work. A human sender (`type: "User"`) is
+  `origin: :human`, with its login in `actor` for a webhook; a `Bot` or `App`
+  is `origin: :import`.
   An API issue read credits its author for the origin but leaves `actor` nil,
   because only a webhook says who acted.
 
@@ -176,11 +177,45 @@ defmodule Harness.Work.Adapter.GitHub do
   @doc "The default page cap for a list read."
   def max_pages, do: @max_pages
 
-  @doc "Lists a repository's issues, dropping entries that are pull requests."
+  @doc """
+  GitHub's remaining rate limit when the transport exposes one.
+
+  The pinned transport does not expose rate-limit headers today; this returns
+  `nil` rather than adding an upstream hook. A transport that adds
+  `rate_limit/0` or `rate_limit/1` is printed by the import command.
+  """
+  def rate_limit do
+    transport = AshOperationsGithub.Transport
+
+    cond do
+      Code.ensure_loaded?(transport) and function_exported?(transport, :rate_limit, 0) ->
+        apply(transport, :rate_limit, [])
+
+      Code.ensure_loaded?(transport) and function_exported?(transport, :rate_limit, 1) ->
+        apply(transport, :rate_limit, [Application.get_env(:ash_operations_github, transport, [])])
+
+      true ->
+        nil
+    end
+  rescue
+    _ -> nil
+  catch
+    _kind, _reason -> nil
+  end
+
+  @doc """
+  Lists a repository's issues.
+
+  By default entries that are pull requests are dropped. Pass
+  `include_pull_requests: true` to keep them so a caller can report why it
+  ignored them.
+  """
   @spec list_issues(map(), keyword()) :: {:ok, [map()]} | {:error, term()}
   def list_issues(params, opts \\ []) when is_map(params) do
     with {:ok, entries} <- paged_list(:list_issues, params, opts) do
-      {:ok, Enum.reject(entries, &pull_request?/1)}
+      if Keyword.get(opts, :include_pull_requests, false),
+        do: {:ok, entries},
+        else: {:ok, Enum.reject(entries, &pull_request?/1)}
     end
   end
 
@@ -376,12 +411,15 @@ defmodule Harness.Work.Adapter.GitHub do
   defp issue_state(issue, config) do
     overrides = config[:overrides] || %{}
 
-    group =
-      case issue["state"] do
-        "open" ->
-          "open"
+    case issue["state"] do
+      "open" ->
+        label = label_override_name(issue["labels"], overrides)
+        Adapter.state("open", label, groups(), overrides)
 
-        "closed" ->
+      "closed" ->
+        # Labels stay after closing; they can override an open issue's state
+        # only, never turn closed work back into active work.
+        group =
           case issue["state_reason"] do
             reason when reason in [nil, "", "completed"] -> "completed"
             "not_planned" -> "not_planned"
@@ -389,12 +427,11 @@ defmodule Harness.Work.Adapter.GitHub do
             _unknown -> "closed_unknown"
           end
 
-        _ ->
-          nil
-      end
+        Adapter.state(group, nil, groups(), %{})
 
-    label = label_override_name(issue["labels"], overrides)
-    Adapter.state(group, label, groups(), overrides)
+      _ ->
+        nil
+    end
   end
 
   defp label_override_name(labels, overrides) when is_map(overrides) do

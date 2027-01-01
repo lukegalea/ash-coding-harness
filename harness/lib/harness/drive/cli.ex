@@ -13,6 +13,7 @@ defmodule Harness.Drive.CLI do
       harness work claim <item> [--run <run>]
       harness work update <item> [--state <s>] [--owner <o>] [--title <t>] [--description <d>]
       harness work link <item> --system <s> --project <p> --id <x> [--key <k>] [--url <u>]
+      harness work import github <owner/repo> [--apply]
       harness events <run> [--since <cursor>]
       harness diff <run>
       harness verdict <run>
@@ -44,6 +45,7 @@ defmodule Harness.Drive.CLI do
     work claim <item> [--run <run>]
     work update <item> [--state <s>] [--owner <o>] [--title <t>] [--description <d>]
     work link <item> --system <s> --project <p> --id <x> [--key <k>] [--url <u>]
+    work import github <owner/repo> [--apply]
     routines
     routine add <title> --template <t> [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
     routine edit <title> [--template <t>] [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
@@ -150,6 +152,13 @@ defmodule Harness.Drive.CLI do
         external_key: flags["key"],
         url: flags["url"]
       )
+    end
+  end
+
+  defp dispatch(["work", "import", "github", repo | rest], _opts) do
+    case import_flags(rest) do
+      {:ok, apply?} -> Harness.Work.Import.github(repo, apply: apply?)
+      :error -> :usage
     end
   end
 
@@ -567,6 +576,17 @@ defmodule Harness.Drive.CLI do
       :error -> :usage
     end
   end
+
+  defp import_flags([]), do: {:ok, false}
+  defp import_flags(["--apply"]), do: {:ok, true}
+
+  defp import_flags(["--apply", value]) when value in ["true", "false"],
+    do: {:ok, value == "true"}
+
+  defp import_flags(["--apply=" <> value]) when value in ["true", "false"],
+    do: {:ok, value == "true"}
+
+  defp import_flags(_), do: :error
 
   defp since(nil), do: {:ok, 0}
 

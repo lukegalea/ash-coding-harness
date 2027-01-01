@@ -607,3 +607,28 @@ if System.get_env("HARNESS_SANDBOX_SSH_HOST") not in [nil, ""] do
 
   config :harness, :sandbox_transport, Harness.Mission.Sandbox.Ssh
 end
+
+# GitHub work reads/import: the host's allow-list of repositories and the
+# read-only token, read here from the environment and unset by default. An
+# empty repository list permits none. The token is never a CLI argument, never
+# printed and never included in an error; unset means the import command says
+# "not configured". The pinned transport does not expose a rate-limit header
+# today, so the command prints one only if a future transport adds it.
+github_work_token = System.get_env("HARNESS_GITHUB_WORK_TOKEN")
+
+github_work_repos =
+  System.get_env("HARNESS_GITHUB_WORK_REPOS", "")
+  |> String.split(",", trim: true)
+  |> Enum.map(&String.trim/1)
+  |> Enum.reject(&(&1 == ""))
+
+config :harness, :github_work,
+  repos: github_work_repos,
+  token:
+    if(is_binary(github_work_token) and github_work_token != "", do: github_work_token, else: nil)
+
+if is_binary(github_work_token) and github_work_token != "" do
+  config :ash_operations_github, AshOperationsGithub.Transport,
+    token: github_work_token,
+    api: System.get_env("HARNESS_GITHUB_API") || "https://api.github.com"
+end
