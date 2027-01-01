@@ -23,7 +23,7 @@ defmodule Harness.Work.Import do
   """
 
   alias Harness.Execution.Identity
-  alias Harness.Work.{Item, Land, Ref}
+  alias Harness.Work.{Assertion, Fold, Item, Land, Policy, Ref}
   alias Harness.Work.Adapter.GitHub
 
   @repo_pattern ~r/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -48,7 +48,10 @@ defmodule Harness.Work.Import do
         include_pull_requests: true
       ]
 
-      case GitHub.list_issues(%{owner: owner(repo), repo: name(repo)}, read_opts) do
+      case GitHub.list_issues(
+             %{owner: owner(repo), repo: name(repo), state: "all"},
+             read_opts
+           ) do
         {:ok, issues} ->
           plan_and_maybe_apply(issues, repo, config, Keyword.get(opts, :apply, false))
 
@@ -114,24 +117,22 @@ defmodule Harness.Work.Import do
   defp name(repo), do: repo |> String.split("/", parts: 2) |> Enum.at(1)
 
   defp plan_and_maybe_apply(issues, repo, config, apply?) do
-    with {:ok, decoded} <- decode_all(issues, config) do
-      classified = Enum.map(decoded, &classify/1)
+    with {:ok, decoded} <- decode_all(issues, config),
+         classified = Enum.map(decoded, &classify/1),
+         {:ok, report} <- maybe_apply(classified, apply?) do
+      counts = counts(report)
 
-      with :ok <- maybe_apply(classified, apply?) do
-        counts = counts(classified)
-
-        {:ok,
-         %{
-           mode: if(apply?, do: "apply", else: "preview"),
-           repository: repo,
-           opened: counts.opened,
-           changed: counts.changed,
-           left_alone: counts.left_alone,
-           ignored: counts.ignored,
-           ignored_reasons: reasons_list(counts.ignored_reasons)
-         }
-         |> put_rate_limit()}
-      end
+      {:ok,
+       %{
+         mode: if(apply?, do: "apply", else: "preview"),
+         repository: repo,
+         opened: counts.opened,
+         changed: counts.changed,
+         left_alone: counts.left_alone,
+         ignored: counts.ignored,
+         ignored_reasons: reasons_list(counts.ignored_reasons)
+       }
+       |> put_rate_limit()}
     end
   end
 
@@ -165,7 +166,7 @@ defmodule Harness.Work.Import do
       %Ref{item_id: item_id} ->
         case Ash.get(Item, item_id, domain: Harness.Domain, authorize?: false) do
           {:ok, item} ->
-            if changed?(item, fields[:attributes]),
+            if fold_would_change?(item, fields),
               do: {:changed, fields},
               else: {:left_alone, fields}
 
@@ -175,27 +176,91 @@ defmodule Harness.Work.Import do
     end
   end
 
-  defp changed?(%Item{} = item, attributes) when is_map(attributes) do
-    Enum.any?(attributes, fn {name, value} ->
-      current = Map.get(item, String.to_existing_atom(name))
-      current = if is_atom(current), do: Atom.to_string(current), else: current
-      current != value
+  # Preview must ask what the fold would hold after the landing's statements,
+  # not compare the source's value with held columns: the harness owns state,
+  # so a claimed item is active while its GitHub issue is open.
+  defp fold_would_change?(%Item{} = item, fields) do
+    rows = assertions(item) ++ synthetic_assertions(item, fields)
+    %{merged: merged} = AshMdm.Assertions.fold(Policy.new([]), rows)
+
+    wanted =
+      merged
+      |> Map.take(Fold.attributes())
+      |> Map.new(fn {name, value} -> {String.to_existing_atom(name), cast(name, value)} end)
+
+    Enum.any?(Fold.attributes(), fn name ->
+      key = String.to_existing_atom(name)
+      Map.has_key?(wanted, key) and wanted[key] != Map.get(item, key)
     end)
   end
 
-  defp maybe_apply(_classified, false), do: :ok
+  defp assertions(%Item{} = item) do
+    Assertion
+    |> Ash.Query.new()
+    |> Ash.Query.set_argument(:item_id, item.id)
+    |> Ash.Query.for_read(:for_item)
+    |> Ash.read!(authorize?: false)
+  end
 
-  defp maybe_apply(classified, true) do
-    Enum.reduce_while(classified, :ok, fn
-      {kind, fields}, :ok when kind in [:opened, :changed] ->
-        case Land.land(fields) do
-          {:ok, _landed} -> {:cont, :ok}
-          {:error, reason} -> {:halt, {:error, "GitHub landing failed: #{reason_text(reason)}"}}
-        end
+  defp synthetic_assertions(%Item{} = item, fields) do
+    observed_at = fields[:observed_at] || DateTime.utc_now()
 
-      _, :ok ->
-        {:cont, :ok}
-    end)
+    for {name, value} <- fields[:attributes] || %{}, not is_nil(value) do
+      %{
+        id: nil,
+        golden_id: item.id,
+        attribute: name,
+        value: AshMdm.Assertions.wrap_value(value),
+        origin_kind: fields[:origin],
+        origin_ref: %{
+          "system" => fields[:system],
+          "project" => fields[:project],
+          "external_id" => fields[:external_id],
+          "version" => fields[:version],
+          "actor" => fields[:actor]
+        },
+        source: fields[:system],
+        band: nil,
+        observed_at: observed_at,
+        inserted_at: DateTime.utc_now()
+      }
+    end
+  end
+
+  defp cast("state", value) when is_binary(value), do: String.to_existing_atom(value)
+  defp cast("kind", value) when is_binary(value), do: String.to_existing_atom(value)
+  defp cast(_name, value), do: value
+
+  defp maybe_apply(classified, false), do: {:ok, classified}
+
+  defp maybe_apply(classified, true), do: apply_all(classified, [])
+
+  defp apply_all([], acc), do: {:ok, Enum.reverse(acc)}
+
+  defp apply_all([{:ignored, reason} | rest], acc),
+    do: apply_all(rest, [{:ignored, reason} | acc])
+
+  defp apply_all([{:left_alone, fields} | rest], acc),
+    do: apply_all(rest, [{:left_alone, fields} | acc])
+
+  defp apply_all([{kind, fields} | rest], acc) when kind in [:opened, :changed] do
+    landed_count = Enum.count(acc, &match?({outcome, _} when outcome in [:opened, :changed], &1))
+
+    case Land.land(fields) do
+      {:ok, landed} ->
+        outcome =
+          cond do
+            landed.opened -> :opened
+            landed.changed != [] -> :changed
+            true -> :left_alone
+          end
+
+        apply_all(rest, [{outcome, fields} | acc])
+
+      {:error, reason} ->
+        {:error,
+         "GitHub landing failed after #{landed_count} issues landed: #{reason_text(reason)}"}
+    end
   end
 
   defp counts(classified) do

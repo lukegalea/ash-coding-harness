@@ -72,7 +72,7 @@ defmodule Harness.Work.GitHubImportTest do
       "created_at" => "2026-01-01T00:00:00Z",
       "updated_at" => "2026-01-02T00:00:00Z"
     }
-    |> Map.merge(Map.new(opts))
+    |> Map.merge(Map.new(opts, fn {key, value} -> {to_string(key), value} end))
   end
 
   defp stub_pages(pages) do
@@ -86,6 +86,8 @@ defmodule Harness.Work.GitHubImportTest do
           conn |> Plug.Conn.put_status(status) |> Req.Test.json(%{"message" => "page failed"})
 
         body when is_list(body) ->
+          state = query["state"] || "open"
+          body = if state == "all", do: body, else: Enum.filter(body, &(&1["state"] == state))
           Req.Test.json(conn, body)
       end
     end)
@@ -126,7 +128,7 @@ defmodule Harness.Work.GitHubImportTest do
     assert count("work_items") == 0
     assert count("work_refs") == 0
     assert count("work_assertions") == 0
-    assert_received {:request, "/repos/example/repo/issues", %{"page" => "1"}}
+    assert_received {:request, "/repos/example/repo/issues", %{"page" => "1", "state" => "all"}}
   end
 
   test "apply lands, a second preview leaves them alone, and a second apply changes nothing" do
@@ -158,6 +160,71 @@ defmodule Harness.Work.GitHubImportTest do
     changed = cli!(["work", "import", "github", @allowed])
     assert changed["changed"] == 1
     assert changed["left_alone"] == 1
+  end
+
+  test "closed issues are read with state=all; closing one is a change and leaves the open backlog" do
+    configure!()
+    stub_pages(%{"1" => [issue(1, title: "Stays open"), issue(2, title: "Will close")]})
+    assert cli!(["work", "import", "github", @allowed, "--apply"])["opened"] == 2
+
+    stub_pages(%{
+      "1" => [
+        issue(1, title: "Stays open"),
+        issue(2,
+          title: "Will close",
+          state: "closed",
+          state_reason: "completed",
+          updated_at: "2026-01-03T00:00:00Z"
+        )
+      ]
+    })
+
+    preview = cli!(["work", "import", "github", @allowed])
+    assert preview["opened"] == 0
+    assert preview["changed"] == 1
+    assert preview["left_alone"] == 1
+    assert_received {:request, "/repos/example/repo/issues", %{"state" => "all"}}
+
+    applied = cli!(["work", "import", "github", @allowed, "--apply"])
+    assert applied["changed"] == 1
+    assert applied["left_alone"] == 1
+    assert [%{title: "Stays open", state: :open}] = Work.backlog_next()
+    assert [%{title: "Will close", state: :done}] = Work.backlog_next(states: [:done])
+  end
+
+  test "a claimed item is left alone by preview and apply twice" do
+    configure!()
+    stub_pages(%{"1" => [issue(1, title: "Claimed")]})
+    assert cli!(["work", "import", "github", @allowed, "--apply"])["opened"] == 1
+
+    [item] = Work.backlog_next()
+    assert {:ok, %{state: :active}} = Work.claim(item.id, nil)
+    after_claim = count("work_assertions")
+
+    preview = cli!(["work", "import", "github", @allowed])
+    assert preview["changed"] == 0
+    assert preview["left_alone"] == 1
+
+    first_apply = cli!(["work", "import", "github", @allowed, "--apply"])
+    assert first_apply["changed"] == 0
+    assert first_apply["left_alone"] == 1
+
+    second_apply = cli!(["work", "import", "github", @allowed, "--apply"])
+    assert second_apply["changed"] == 0
+    assert second_apply["left_alone"] == 1
+    assert count("work_assertions") == after_claim
+    assert [%{title: "Claimed", state: :active}] = Work.backlog_next(states: [:active])
+  end
+
+  test "a landing failure says how many issues already landed" do
+    configure!()
+    bad = Map.put(issue(2, title: "Broken"), "title", nil)
+    stub_pages(%{"1" => [issue(1, title: "Good"), bad]})
+
+    assert {1, json} = CLI.run(["work", "import", "github", @allowed, "--apply"])
+    assert Jason.decode!(json)["error"] =~ "after 1 issues landed"
+    assert count("work_items") == 1
+    assert count("work_refs") == 1
   end
 
   test "only allow-listed repositories may be read; an empty list allows none" do
@@ -205,8 +272,8 @@ defmodule Harness.Work.GitHubImportTest do
     result = cli!(["work", "import", "github", @allowed, "--apply"])
     assert result["opened"] == 101
     assert count("work_items") == 101
-    assert_received {:request, "/repos/example/repo/issues", %{"page" => "1"}}
-    assert_received {:request, "/repos/example/repo/issues", %{"page" => "2"}}
+    assert_received {:request, "/repos/example/repo/issues", %{"page" => "1", "state" => "all"}}
+    assert_received {:request, "/repos/example/repo/issues", %{"page" => "2", "state" => "all"}}
   end
 
   test "the GitHub work label override comes from config and applies to open issues only" do

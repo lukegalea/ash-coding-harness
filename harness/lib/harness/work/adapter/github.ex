@@ -189,10 +189,10 @@ defmodule Harness.Work.Adapter.GitHub do
 
     cond do
       Code.ensure_loaded?(transport) and function_exported?(transport, :rate_limit, 0) ->
-        transport.rate_limit()
+        apply(transport, :rate_limit, [])
 
       Code.ensure_loaded?(transport) and function_exported?(transport, :rate_limit, 1) ->
-        transport.rate_limit(Application.get_env(:ash_operations_github, transport, []))
+        apply(transport, :rate_limit, [Application.get_env(:ash_operations_github, transport, [])])
 
       true ->
         nil
