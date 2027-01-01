@@ -9,7 +9,7 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `87abaf6` | `main` (merge of #129, 2026-12-31: :fs is legal on a read_only? action — only :tasks refused; ADR 0101 accepted with this narrowing. Carries #125/#126/#128) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `c8f363b` | `main` (merge of #134, 2026-12-31: delegate amounts say leaving one out gives the most and refusals say how to ask again; the provide seam (#130/#131), usage-rules check (#132) and docs (#133) are included) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `6f7bbc6c30166ad34058c5ae92310fb98bafbdf7` | `main` (head after #61, 2026-12-31: an ExUnit observation on agent runs decides one test by `file::test name` or `ac` tag through `AshAcceptance.Checks`; the formatter records a passing test as passed) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
@@ -24,6 +24,15 @@ the upstream issue it closes and shows the harness gate (`mix test`, the lint te
 checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
 
 ## Pin log
+
+2027-01-01: `ash_agent` `87abaf6` → `c8f363b` — `#134`: delegate's amount descriptions say
+that leaving a meter out gives the most and a refusal says how to ask again; the lead
+instructions tell it to leave prompt_tokens, output_tokens, tool_calls and seconds out unless a
+child needs less, and the lead is republished (its delegate target digest changed; the other
+role agents keep their versions). Also in the pin: `#130` the provide seam (`AshAgent.Provide`,
+clock provider, not-provided refusal), `#131` a not-provided refusal can be saved, `#132` the
+usage-rules check and updated rules, `#133` provide docs. Upstream: lukegalea/ash_agent#134
+and the preceding merges, CI green.
 
 2026-12-31: `ash_agent` `3632f8c` → `69071ff` — program fixes: the return waits for a map nothing
 else reads (#122/#128); a park is announced only after it is recorded (#126); a step that started
