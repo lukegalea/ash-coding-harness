@@ -426,6 +426,12 @@ arm_prepare() {
 
   # The arm's worktree as created: every ticket resets to this commit, then gets its
   # fixture and the bench-hide baseline (scripts/bench-lib.sh).
+  # A previous arm may have been killed mid-run (a wall cap, a driver abort), which
+  # leaves the worktree hidden (the gitfile stashed) or dirty, and this arm's
+  # pre-fixture commit must be one the shared repository can resolve later. Attach
+  # first — bench_attach is idempotent and repairs a dangling link — so the commit
+  # captured here lives in the shared repository.
+  bench_attach "$wt"
   PRE_SHA=$(git -C "$wt" rev-parse HEAD)
   S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA
 }
