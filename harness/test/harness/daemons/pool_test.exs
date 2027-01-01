@@ -116,6 +116,7 @@ defmodule Harness.Daemons.PoolTest do
       Application.put_env(:harness, :daemon_pool, %{
         port_range: {free_port, free_port},
         boot_timeout_ms: 50,
+        unready_timeout_ms: 600_000,
         heartbeat_seconds: 3600,
         idle_ttl_seconds: 3600
       })
@@ -124,6 +125,10 @@ defmodule Harness.Daemons.PoolTest do
 
       try do
         assert {:ok, port} = Pool.ensure_running(worktree, 10_000)
+        # A tick from the old heartbeat interval must not reap a daemon that
+        # is merely unready during its short boot probe.
+        send(Process.whereis(Pool), :tick)
+        Process.sleep(100)
         assert wait_for(fn -> File.exists?(seen_file) and File.exists?(proc_file) end, 5_000)
 
         seen =

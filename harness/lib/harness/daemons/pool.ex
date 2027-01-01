@@ -586,15 +586,18 @@ defmodule Harness.Daemons.Pool do
     %{state | entries: Map.new(keep)}
   end
 
-  # A dead daemon that has outlived its boot window: the entry's probe
+  # A dead daemon that has outlived its unready window: the entry's probe
   # went dark (`last_seen` nil) and the daemon is no longer expected to
   # come up. Adopted entries can only be watched this way (they live in
   # another VM and cannot be monitored); freshly spawned daemons inside
-  # their boot window are left alone.
+  # their boot window are left alone. `unready_timeout_ms` defaults to
+  # `boot_timeout_ms`; a caller that wants a short readiness wait while
+  # keeping an unready daemon alive can set it separately.
   defp stale_dead?(entry, now) do
+    timeout = pool_cfg(:unready_timeout_ms, pool_cfg(:boot_timeout_ms, 300_000))
+
     entry.last_seen == nil and
-      DateTime.diff(now, entry.started_at, :second) >
-        div(pool_cfg(:boot_timeout_ms, 300_000), 1000)
+      DateTime.diff(now, entry.started_at, :second) > div(timeout, 1000)
   end
 
   defp close_entry(entry) do
