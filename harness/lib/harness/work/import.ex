@@ -312,7 +312,6 @@ defmodule Harness.Work.Import do
       %{reason: :not_configured} -> "not configured"
       %{reason: :rate_limited} -> "GitHub rate limited"
       %{reason: reason} -> "GitHub read failed: #{inspect(reason)}"
-      _ -> "GitHub read failed"
     end
   end
 

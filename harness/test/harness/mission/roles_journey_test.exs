@@ -1,9 +1,9 @@
 defmodule Harness.Mission.RolesJourneyTest do
   @moduledoc """
   The four-role journey under one mission, end to end: a mission whose agent is the seeded
-  `planner` role, admitted to the `coder`, `reviewer` and `verifier` roles at the versions
+  `lead` agent, admitted to the `coder`, `reviewer` and `verifier` roles at the versions
   published at define time (`:delegate_to` on `Harness.Mission.Missions.define_and_approve_item/2`,
-  stored as the mission's `admitted_agents` with a version pin per role). The scripted planner
+  stored as the mission's `admitted_agents` with a version pin per role). The scripted lead
   delegates each role in order, folds their answers into its own, and the mission's
   done-condition grades the parent run `met`.
 
@@ -83,17 +83,17 @@ defmodule Harness.Mission.RolesJourneyTest do
 
     on_exit(fn -> Application.put_env(:harness, Harness.AgentRuntime, runtime) end)
 
-    # The four roles as the seeds publish them: the planner's version is the mission's
+    # The four roles as the seeds publish them: the lead's version is the mission's
     # agent, the others its admitted agents.
     Harness.Dev.Seeds.seed_roles()
 
     :ok
   end
 
-  test "the planner delegates coder, reviewer and verifier, and the mission grades its fold met" do
+  test "the lead delegates coder, reviewer and verifier, and the mission grades its fold met" do
     assert {:ok, mission} =
              Missions.define_and_approve_item(@item,
-               agent: "harness.role.planner",
+               agent: "harness.role.lead",
                delegate_to: [@coder_key, @reviewer_key, @verifier_key]
              )
 
@@ -116,7 +116,7 @@ defmodule Harness.Mission.RolesJourneyTest do
 
     on_exit(fn -> cleanup(parent.id) end)
 
-    # Each run has its own script (`ScriptedModel.script_for!/2`): the planner's three
+    # Each run has its own script (`ScriptedModel.script_for!/2`): the lead's three
     # delegate calls and its fold; each child's one answer.
     ScriptedModel.script_for!(parent.id, [
       {:tools,
@@ -205,7 +205,7 @@ defmodule Harness.Mission.RolesJourneyTest do
       assert List.last(statuses) == :completed
     end
 
-    # The planner's fold completes the mission; the done-condition grades it. The step that
+    # The lead's fold completes the mission; the done-condition grades it. The step that
     # consumes the fold may be preceded by engine ticks (`:queued`), as a child's are.
     parent_statuses =
       Enum.reduce_while(1..10, [], fn _, seen ->
@@ -237,7 +237,8 @@ defmodule Harness.Mission.RolesJourneyTest do
     parent = Ash.get!(Run, parent.id, actor: @owner, load: [:agent_role])
 
     assert parent.status == :completed
-    assert parent.agent_role == :planner
+    assert parent.agent_key == "harness.role.lead"
+    assert parent.agent_role == nil
     assert AshAgent.Mission.Verdict.passing?(parent.verdict["verdict"])
     assert Enum.map(parent.verdict["criteria"], & &1["id"]) == [@c1["id"], @c2["id"]]
 
@@ -262,7 +263,7 @@ defmodule Harness.Mission.RolesJourneyTest do
 
     assert {:ok, mission} =
              Missions.define_and_approve_item(@item,
-               agent: "harness.role.planner",
+               agent: "harness.role.lead",
                delegate_to: [@coder_key]
              )
 
@@ -294,7 +295,7 @@ defmodule Harness.Mission.RolesJourneyTest do
 
     assert {:ok, mission} =
              Missions.define_and_approve_item(@item,
-               agent: "harness.role.planner",
+               agent: "harness.role.lead",
                delegate_to: [@coder_key]
              )
 

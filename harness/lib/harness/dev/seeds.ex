@@ -32,9 +32,9 @@ defmodule Harness.Dev.Seeds do
   end
 
   @doc """
-  Publish the four role agents (`Harness.Execution.Roles`). Idempotent: an agent whose declared
-  content is already the key's latest version writes nothing; a changed declaration writes a new
-  draft, which is published.
+  Publish the four role agents and the lead agent (`Harness.Execution.Roles`). Idempotent:
+  an agent whose declared content is already the key's latest version writes nothing; a
+  changed declaration writes a new draft, which is published.
   """
   def seed_roles(owner \\ owner()) do
     for agent <- Harness.Execution.Roles.agents() do

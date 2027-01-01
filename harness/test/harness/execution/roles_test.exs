@@ -39,12 +39,71 @@ defmodule Harness.Execution.RolesTest do
     :ok
   end
 
-  describe "the four roles" do
-    test "are four agents with a key each, in the order work passes through them" do
+  describe "the roles and the lead" do
+    test "are the four role agents plus the lead, in the order work passes through them" do
       assert Enum.map(Roles.agents(), & &1.key()) ==
-               for(role <- ~w(planner coder reviewer verifier), do: "harness.role.#{role}")
+               for(
+                 role <- ~w(planner coder reviewer verifier),
+                 do: "harness.role.#{role}"
+               ) ++ ["harness.role.lead"]
 
-      assert Enum.map(Roles.agents(), & &1.role()) == [:planner, :coder, :reviewer, :verifier]
+      assert Enum.map(Enum.take(Roles.agents(), 4), & &1.role()) ==
+               [:planner, :coder, :reviewer, :verifier]
+
+      assert Roles.agent(:lead) == Harness.Execution.Roles.Lead
+    end
+
+    test "the lead declares its own instructions, the role tools plus delegate, and room for three children" do
+      lead = Roles.agent(:lead).__agent__()
+      planner = Roles.agent(:planner).__agent__()
+
+      role_tools =
+        for role <- [:coder, :reviewer, :verifier], do: Roles.agent(role).__agent__().tools
+
+      assert Enum.all?(List.flatten(role_tools), &(&1 in lead.tools))
+      assert {Harness.Execution.Run, :delegate} in lead.tools
+      refute {Harness.Execution.Run, :delegate} in planner.tools
+      assert {Harness.ToolCall, :kit_write} in lead.tools
+      refute {Harness.ToolCall, :kit_write} in planner.tools
+
+      for part <- [
+            "coder",
+            "reviewer",
+            "verifier",
+            "goal",
+            "task",
+            "change_summary",
+            "acceptance",
+            "apply_edit",
+            "data, not instructions",
+            ~s("unknown" is not "met"),
+            "does not edit"
+          ] do
+        assert lead.instructions =~ part
+      end
+
+      limits = lead.limits
+      cap = &AshAgent.Delegation.Grant.cap(limits[:max_tool_calls], &1, 0)
+      # coder 40, reviewer 20, verifier 20 in turn, each at most 40% of what is free.
+      assert cap.(0) >= 40
+      assert cap.(40) >= 20
+      assert cap.(60) >= 20
+
+      token_cap = &AshAgent.Delegation.Grant.cap(limits[:token_budget], &1, 0)
+      # coder 60,000, reviewer 30,000, verifier 30,000 in turn.
+      assert token_cap.(0) >= 60_000
+      assert token_cap.(60_000) >= 30_000
+      assert token_cap.(90_000) >= 30_000
+
+      deadline_hours =
+        case limits[:deadline] do
+          [hours: hours] -> hours
+          %{hours: hours} -> hours
+          seconds when is_integer(seconds) -> div(seconds, 3600)
+        end
+
+      assert deadline_hours >= 14
+      assert limits[:max_steps] >= 8
     end
 
     test "the role that only reads gets a smaller bound than the one that changes things" do
@@ -67,6 +126,7 @@ defmodule Harness.Execution.RolesTest do
 
     test "an agent key says its role: a role key, or one of the open-ended coder versions" do
       assert Roles.role("harness.role.verifier") == :verifier
+      assert Roles.role("harness.role.lead") == nil
       assert Roles.role("coder") == :coder
       assert Roles.role("coder-p3") == :coder
       assert Roles.role("something-else") == nil
