@@ -39,17 +39,23 @@ defmodule Harness.Promotion do
     def describe(_opts), do: "the promotion trim sweep worker"
 
     @impl true
-    def match?(_actor, context, _opts) do
+    def match?(actor, context, _opts) do
       ctx = Map.get(context.subject, :context) || %{}
 
-      case ctx do
-        %{ash_oban: %{job: %Oban.Job{worker: worker}}} ->
-          worker == "AshPromotion.Slot.AshOban.Worker.SweepTrim"
-
-        _ ->
-          false
-      end
+      worker_job?(ctx) or scheduler_read?(actor, ctx)
     end
+
+    defp worker_job?(%{ash_oban: %{job: %Oban.Job{worker: worker}}}) do
+      worker == "AshPromotion.Slot.AshOban.Worker.SweepTrim"
+    end
+
+    defp worker_job?(_ctx), do: false
+
+    # The scheduler's own stream of slots runs inside the AshOban scheduler
+    # job with no actor and only the private AshOban marker, before it enqueues
+    # the SweepTrim worker jobs.
+    defp scheduler_read?(nil, %{private: %{ash_oban?: true}}), do: true
+    defp scheduler_read?(_actor, _ctx), do: false
   end
 
   defmodule Validations.SeedOnly do

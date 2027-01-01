@@ -990,6 +990,33 @@ defmodule Harness.Work.TrainTest do
     assert by[5]["reason"] =~ "not recorded here"
   end
 
+  test "two different results under one check run id are unknown" do
+    configure!()
+    detail = pr(1, "sha-1")
+
+    runs = [
+      run("build", "sha-1", "completed", "success", nil, %{
+        "id" => 5,
+        "check_suite" => %{"id" => 1}
+      }),
+      run("build", "sha-1", "completed", "failure", nil, %{
+        "id" => 5,
+        "check_suite" => %{"id" => 1}
+      })
+    ]
+
+    stub_github(
+      one_fixture(detail,
+        check_runs: %{"sha-1" => runs}
+      )
+    )
+
+    pr = by_number(cli!(["train", @allowed]))[1]
+    assert pr["checks"]["unknown"] == ["build"]
+    assert pr["next_step"] == "needs a person"
+    assert pr["reason"] =~ "unknown state"
+  end
+
   test "a protected base with no named checks and unconfigured access are refused" do
     configure!()
     detail = pr(1, "sha-1")
