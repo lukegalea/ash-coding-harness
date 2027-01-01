@@ -11,6 +11,7 @@ defmodule Harness.Work.TrainTest do
 
   alias Harness.Drive.CLI
   alias Harness.Work.Adapter.GitHub.RulesApi
+  alias Harness.Work.GitHubAccess
 
   @allowed "example/repo"
   @marker "github-token-MARKER-train-7c2e"
@@ -877,6 +878,116 @@ defmodule Harness.Work.TrainTest do
 
     assert by[6]["next_step"] == "needs a person"
     assert by[6]["reason"] =~ "unreadable parameters"
+  end
+
+  test "a pending non-required commit status still waits" do
+    configure!()
+    detail = pr(1, "sha-1")
+
+    stub_github(
+      one_fixture(detail,
+        check_runs: %{"sha-1" => [run("build", "sha-1", "completed", "success")]},
+        statuses: %{"sha-1" => [status("extra", "pending")]}
+      )
+    )
+
+    pr = by_number(cli!(["train", @allowed]))[1]
+    assert pr["checks"]["passed"] == []
+    assert pr["checks"]["running"] == ["extra"]
+    assert pr["next_step"] == "wait for checks"
+    assert pr["reason"] =~ "checks still running"
+  end
+
+  test "wrapped live read errors unwrap to rate limited and forbidden" do
+    assert GitHubAccess.error_reason(%{
+             errors: [%AshOperations.Error{reason: :rate_limited}]
+           }) == "GitHub rate limited"
+
+    assert GitHubAccess.error_reason(%{
+             errors: [%AshOperations.Error{reason: :forbidden}]
+           }) == "GitHub forbidden"
+
+    assert GitHubAccess.error_reason(%{
+             errors: [%AshOperations.Error{reason: :server_error}]
+           }) == "GitHub read failed: server_error"
+  end
+
+  test "malformed check runs, statuses, rules and classic protection are unknown" do
+    configure!()
+
+    details = %{
+      1 => pr(1, "sha-1"),
+      2 => pr(2, "sha-2"),
+      3 => pr(3, "sha-3", base: "rules-bad"),
+      4 => pr(4, "sha-4", base: "classic-bad"),
+      5 => pr(5, "sha-5")
+    }
+
+    files = Map.new(1..5, fn n -> {n, [%{"filename" => "lib/#{n}.ex"}]} end)
+
+    check_runs = %{
+      "sha-1" => ["junk", %{"name" => "build"}],
+      "sha-2" => [run("build", "sha-2", "completed", "success")],
+      "sha-3" => [run("build", "sha-3", "completed", "success")],
+      "sha-4" => [run("build", "sha-4", "completed", "success")],
+      "sha-5" => [
+        run("build", "sha-5", "completed", "success", nil, %{
+          "id" => 77,
+          "check_suite" => %{"id" => 1}
+        }),
+        run("build", "sha-5", "completed", "success", nil, %{
+          "id" => 77,
+          "check_suite" => %{"id" => 1}
+        })
+      ]
+    }
+
+    branches = %{
+      "main" => unprotected_branch("main", "base-main"),
+      "rules-bad" => unprotected_branch("rules-bad", "base-rules"),
+      "classic-bad" => %{
+        "name" => "classic-bad",
+        "protected" => false,
+        "commit" => %{"sha" => "base-classic"},
+        "protection" => %{"required_status_checks" => "junk"}
+      }
+    }
+
+    stub_github(%{
+      pull_requests: Map.values(details),
+      details: details,
+      files: files,
+      branches: branches,
+      rules: %{"main" => [], "rules-bad" => ["not-an-object"], "classic-bad" => []},
+      check_runs: check_runs,
+      statuses: %{
+        "sha-1" => [],
+        "sha-2" => [%{"context" => nil, "state" => "failure"}],
+        "sha-3" => [],
+        "sha-4" => [],
+        "sha-5" => []
+      }
+    })
+
+    by = by_number(cli!(["train", @allowed]))
+
+    assert "(malformed check run)" in by[1]["checks"]["unknown"]
+    assert "(check run without head sha)" in by[1]["checks"]["unknown"]
+    assert by[1]["next_step"] == "needs a person"
+
+    assert by[2]["checks"]["unknown"] == ["(unnamed commit status)"]
+    assert by[2]["next_step"] == "needs a person"
+
+    assert by[3]["reason"] =~ "a rule entry was not an object"
+    assert by[3]["next_step"] == "needs a person"
+
+    assert by[4]["reason"] =~ "classic required_status_checks was unreadable"
+    assert by[4]["next_step"] == "needs a person"
+
+    assert by[5]["checks"]["unknown"] == []
+    assert by[5]["checks"]["all_check_runs_passed"] == true
+    assert by[5]["next_step"] == "needs a person"
+    assert by[5]["reason"] =~ "not recorded here"
   end
 
   test "a protected base with no named checks and unconfigured access are refused" do

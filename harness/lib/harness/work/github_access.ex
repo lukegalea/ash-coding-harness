@@ -52,16 +52,18 @@ defmodule Harness.Work.GitHubAccess do
   def error_reason({:page_cap, operation, cap}),
     do: "GitHub read stopped: page cap reached for #{operation} after #{cap} pages"
 
-  def error_reason(%AshOperations.Error{} = error) do
+  def error_reason(:not_configured), do: "not configured"
+
+  def error_reason(error) do
     case AshOperations.Error.unwrap(error) do
       %{reason: :not_configured} -> "not configured"
       %{reason: :rate_limited} -> "GitHub rate limited"
+      %{reason: :forbidden} -> "GitHub forbidden"
+      %{reason: :unauthorized} -> "GitHub unauthorized"
       %{reason: reason} -> "GitHub read failed: #{short_reason(reason)}"
+      nil -> "GitHub read failed: #{short_reason(error)}"
     end
   end
-
-  def error_reason(:not_configured), do: "not configured"
-  def error_reason(reason), do: "GitHub read failed: #{short_reason(reason)}"
 
   defp short_reason(:not_configured), do: "not configured"
   defp short_reason(:rate_limited), do: "rate limited"
