@@ -56,12 +56,21 @@ defmodule Harness.Work.GitHubAccess do
     case AshOperations.Error.unwrap(error) do
       %{reason: :not_configured} -> "not configured"
       %{reason: :rate_limited} -> "GitHub rate limited"
-      %{reason: reason} -> "GitHub read failed: #{inspect(reason)}"
+      %{reason: reason} -> "GitHub read failed: #{short_reason(reason)}"
     end
   end
 
   def error_reason(:not_configured), do: "not configured"
-  def error_reason(reason), do: "GitHub read failed: #{inspect(reason)}"
+  def error_reason(reason), do: "GitHub read failed: #{short_reason(reason)}"
+
+  defp short_reason(:not_configured), do: "not configured"
+  defp short_reason(:rate_limited), do: "rate limited"
+  defp short_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp short_reason(%{reason: reason}), do: short_reason(reason)
+  defp short_reason(%{status: status}) when is_integer(status), do: "HTTP #{status}"
+  defp short_reason({status, _body}) when is_integer(status), do: "HTTP #{status}"
+  defp short_reason(reason) when is_binary(reason), do: String.slice(reason, 0, 80)
+  defp short_reason(_reason), do: "request failed"
 
   @doc "A plain text form of a reason."
   @spec reason_text(term()) :: String.t()

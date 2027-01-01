@@ -17,6 +17,9 @@ defmodule Harness.Work.Train do
   head sha. Until a trusted review source exists, the plan shows the review as
   "not recorded here" and never reports `ready`.
 
+  A failed check run in a new check suite is still judged: a later success in another suite
+  does not erase a failed suite for the same head sha.
+
   Missing, unknown, or unreadable information never becomes `ready`.
   """
 
@@ -58,10 +61,18 @@ defmodule Harness.Work.Train do
   defp build_report(repo, owner, name, entries, opts) do
     repo_info = repository_info(owner, name, opts)
 
-    details =
+    {details, list_warnings} =
       entries
-      |> Enum.filter(fn entry -> is_map(entry) and is_integer(entry["number"]) end)
-      |> Enum.map(&load_detail(&1, owner, name, opts))
+      |> Enum.reduce({[], []}, fn entry, {details, warnings} ->
+        if is_map(entry) and is_integer(entry["number"]) do
+          {[load_detail(entry, owner, name, opts) | details], warnings}
+        else
+          {[detail_error(entry, "pull request list entry had no number") | details],
+           ["a pull request list entry had no number" | warnings]}
+        end
+      end)
+
+    details = Enum.reverse(details)
 
     branches =
       details
@@ -109,7 +120,8 @@ defmodule Harness.Work.Train do
         repo_info.warning,
         branch_warnings(branches),
         file_warnings(files),
-        check_warnings(details, checks)
+        check_warnings(details, checks),
+        list_warnings
       ]
       |> List.flatten()
       |> Enum.reject(&is_nil/1)
@@ -220,27 +232,40 @@ defmodule Harness.Work.Train do
         case GitHub.list_branch_rules(%{owner: owner, repo: name, branch: branch}, repo_opts) do
           {:ok, rules} when is_list(rules) ->
             protected = body["protected"] == true
-            required = unique_required(classic_required(body) ++ rules_required(rules))
             base_sha = nested(body, ["commit", "sha"])
 
-            cond do
-              protected and required == [] ->
-                %{
-                  protected: true,
-                  base_sha: base_sha,
-                  required: [],
-                  known: false,
-                  warning:
-                    "branch #{branch} is protected but neither branch protection nor rulesets name any required checks"
-                }
+            case rules_required(rules) do
+              {:ok, rule_required} ->
+                required = unique_required(classic_required(body) ++ rule_required)
 
-              true ->
+                cond do
+                  protected and required == [] ->
+                    %{
+                      protected: true,
+                      base_sha: base_sha,
+                      required: [],
+                      known: false,
+                      warning:
+                        "branch #{branch} is protected but neither branch protection nor rulesets name any required checks"
+                    }
+
+                  true ->
+                    %{
+                      protected: protected,
+                      base_sha: base_sha,
+                      required: required,
+                      known: true,
+                      warning: nil
+                    }
+                end
+
+              {:error, reason} ->
                 %{
                   protected: protected,
                   base_sha: base_sha,
-                  required: required,
-                  known: true,
-                  warning: nil
+                  required: [],
+                  known: false,
+                  warning: "could not read required checks for branch #{branch}: #{reason}"
                 }
             end
 
@@ -315,23 +340,47 @@ defmodule Harness.Work.Train do
   end
 
   defp rules_required(rules) when is_list(rules) do
-    Enum.flat_map(rules, fn
-      %{"type" => "required_status_checks", "parameters" => parameters} when is_map(parameters) ->
-        parameters
-        |> Map.get("required_status_checks", [])
-        |> List.wrap()
-        |> Enum.flat_map(fn
-          %{"context" => context} = check when is_binary(context) ->
-            app = check["integration_id"] || check["app_id"]
-            [%{name: context, app_id: app}]
-
+    Enum.reduce_while(rules, {:ok, []}, fn
+      %{"type" => "required_status_checks"} = rule, {:ok, acc} ->
+        with %{} = parameters <- rule["parameters"],
+             checks when is_list(checks) <- parameters["required_status_checks"],
+             {:ok, entries} <- parse_rule_checks(checks) do
+          {:cont, {:ok, acc ++ entries}}
+        else
           _ ->
-            []
-        end)
+            {:halt, {:error, "a required-checks rule had unreadable parameters"}}
+        end
 
-      _ ->
-        []
+      _other, {:ok, acc} ->
+        {:cont, {:ok, acc}}
     end)
+  end
+
+  defp rules_required(_rules), do: {:error, "rules response was not a list"}
+
+  defp parse_rule_checks(checks) do
+    checks
+    |> Enum.reduce_while({:ok, []}, fn
+      %{"context" => context} = check, {:ok, acc}
+      when is_binary(context) and context != "" ->
+        case check["integration_id"] || check["app_id"] do
+          nil ->
+            {:cont, {:ok, [%{name: context, app_id: nil} | acc]}}
+
+          app when is_integer(app) or is_binary(app) ->
+            {:cont, {:ok, [%{name: context, app_id: app} | acc]}}
+
+          _other ->
+            {:halt, {:error, "a required-checks rule had an unreadable app id"}}
+        end
+
+      _other, _acc ->
+        {:halt, {:error, "a required-checks rule had an unreadable check"}}
+    end)
+    |> case do
+      {:ok, entries} -> {:ok, Enum.reverse(entries)}
+      error -> error
+    end
   end
 
   defp unique_required(entries) do
@@ -347,27 +396,43 @@ defmodule Harness.Work.Train do
            Keyword.put(opts, :max_pages, 31)
          ) do
       {:ok, files} when is_list(files) ->
-        paths =
-          files
-          |> Enum.flat_map(fn
-            file when is_map(file) -> [file["filename"], file["previous_filename"]]
-            _other -> []
-          end)
-          |> Enum.filter(&is_binary/1)
-          |> Enum.uniq()
-          |> Enum.sort()
-
         count = length(files)
-        known = is_integer(changed_files) and count >= changed_files
 
-        reason =
-          cond do
-            known -> nil
-            is_integer(changed_files) -> "returned #{count} of #{changed_files} changed files"
-            true -> "GitHub did not report changed_files"
-          end
+        if Enum.all?(files, &valid_file_entry?/1) do
+          paths =
+            files
+            |> Enum.flat_map(fn file ->
+              [file["filename"], file["previous_filename"]]
+            end)
+            |> Enum.filter(&is_binary/1)
+            |> Enum.uniq()
+            |> Enum.sort()
 
-        %{paths: paths, known: known, count: count, changed_files: changed_files, reason: reason}
+          known = is_integer(changed_files) and count >= changed_files
+
+          reason =
+            cond do
+              known -> nil
+              is_integer(changed_files) -> "returned #{count} of #{changed_files} changed files"
+              true -> "GitHub did not report changed_files"
+            end
+
+          %{
+            paths: paths,
+            known: known,
+            count: count,
+            changed_files: changed_files,
+            reason: reason
+          }
+        else
+          %{
+            paths: nil,
+            known: false,
+            count: count,
+            changed_files: changed_files,
+            reason: "a changed-file entry was malformed"
+          }
+        end
 
       {:ok, _other} ->
         %{
@@ -387,6 +452,12 @@ defmodule Harness.Work.Train do
           reason: GitHubAccess.error_reason(reason)
         }
     end
+  end
+
+  defp valid_file_entry?(file) do
+    is_map(file) and is_binary(file["filename"]) and file["filename"] != "" and
+      (is_nil(file["previous_filename"]) or
+         (is_binary(file["previous_filename"]) and file["previous_filename"] != ""))
   end
 
   defp load_checks(detail, owner, name, opts) do
@@ -634,18 +705,22 @@ defmodule Harness.Work.Train do
 
   defp latest_check_groups(runs, head_sha) do
     runs
-    |> Enum.filter(fn run ->
-      is_map(run) and check_name(run) != nil and run["head_sha"] == head_sha
-    end)
+    |> Enum.filter(fn run -> is_map(run) and run["head_sha"] == head_sha end)
     |> Enum.group_by(fn run -> {check_name(run), app_id(run), suite_key(run)} end)
-    |> Enum.map(fn {{name, app_id, suite}, group} ->
-      case newest(group, &run_time/1) do
-        {:ok, run} ->
-          %{name: name, app_id: app_id, suite: suite, outcome: check_run_outcome(run)}
+    |> Enum.map(fn {{raw_name, app_id, suite}, group} ->
+      name = raw_name || "(unnamed check run)"
 
-        :unknown ->
-          %{name: name, app_id: app_id, suite: suite, outcome: :unknown}
-      end
+      outcome =
+        if is_nil(raw_name) do
+          :unknown
+        else
+          case newest(group, &run_time/1) do
+            {:ok, run} -> check_run_outcome(run)
+            :unknown -> :unknown
+          end
+        end
+
+      %{name: name, app_id: app_id, suite: suite, outcome: outcome}
     end)
   end
 
@@ -672,18 +747,25 @@ defmodule Harness.Work.Train do
 
   defp newest(group, time_fun) do
     ids = Enum.map(group, & &1["id"])
-    times = Enum.map(group, time_fun)
 
     cond do
       Enum.all?(ids, &is_integer/1) ->
-        {:ok, Enum.max_by(group, & &1["id"])}
+        if length(Enum.uniq(ids)) == length(ids) do
+          {:ok, Enum.max_by(group, & &1["id"])}
+        else
+          :unknown
+        end
 
       Enum.all?(group, fn item -> is_binary(time_fun.(item)) end) ->
-        {:ok,
-         group
-         |> Enum.zip(times)
-         |> Enum.max_by(fn {item, time} -> {time, integer_or_zero(item["id"])} end)
-         |> elem(0)}
+        pairs = Enum.map(group, fn item -> {item, time_fun.(item)} end)
+        max_time = pairs |> Enum.map(&elem(&1, 1)) |> Enum.max()
+        top = Enum.filter(pairs, fn {_item, time} -> time == max_time end)
+
+        if length(top) == 1 do
+          {:ok, top |> hd() |> elem(0)}
+        else
+          :unknown
+        end
 
       true ->
         :unknown
