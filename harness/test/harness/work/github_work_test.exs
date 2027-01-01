@@ -87,7 +87,7 @@ defmodule Harness.Work.GitHubWorkTest do
       assert {:version, "2026-01-02T00:00:00Z"} in fields
       assert {:observed_at, ~U[2026-01-02 00:00:00Z]} in fields
       assert {:origin, :human} in fields
-      assert {:actor, "alice"} in fields
+      assert {:actor, nil} in fields
       assert {:echo, nil} in fields
 
       assert fields[:attributes] == %{
@@ -101,6 +101,61 @@ defmodule Harness.Work.GitHubWorkTest do
       assert %{title: "Fix the thing", state: :open} = landed.item
     end
 
+    test "an API read keeps the author's origin but leaves actor nil" do
+      payload = fixture(@api_issue)
+      assert {:ok, fields} = GitHub.decode(payload, %{overrides: %{}})
+      assert {:origin, :human} in fields
+      assert {:actor, nil} in fields
+
+      bot = put(payload, ["user"], %{"login" => "automation[bot]", "type" => "Bot"})
+      assert {:ok, fields} = GitHub.decode(bot, %{overrides: %{}})
+      assert {:origin, :import} in fields
+      assert {:actor, nil} in fields
+    end
+
+    test "nothing closed appears in the default open backlog unless the label table says so" do
+      base = fixture(@api_issue)
+
+      closed =
+        base
+        |> put(["id"], 2001)
+        |> put(["number"], 8)
+        |> put(["title"], "Closed without a reason")
+        |> put(["state"], "closed")
+        |> put(["state_reason"], nil)
+
+      assert {:ok, closed_fields} = GitHub.decode(closed, %{overrides: %{}})
+      assert {:ok, closed_landed} = Land.land(closed_fields)
+      assert closed_landed.item.state == :done
+      refute Enum.any?(Work.backlog_next(), &(&1.id == closed_landed.item.id))
+
+      unknown =
+        base
+        |> put(["id"], 2002)
+        |> put(["number"], 9)
+        |> put(["title"], "Closed for an unknown reason")
+        |> put(["state"], "closed")
+        |> put(["state_reason"], "mystery")
+
+      assert {:ok, unknown_fields} = GitHub.decode(unknown, %{overrides: %{}})
+      assert {:ok, unknown_landed} = Land.land(unknown_fields)
+      assert unknown_landed.item.state == :cancelled
+      refute Enum.any?(Work.backlog_next(), &(&1.id == unknown_landed.item.id))
+
+      overridden =
+        unknown
+        |> put(["id"], 2003)
+        |> put(["number"], 10)
+        |> put(["labels"], [%{"name" => "reopen"}])
+
+      assert {:ok, overridden_fields} =
+               GitHub.decode(overridden, %{overrides: %{"reopen" => :open}})
+
+      assert {:ok, overridden_landed} = Land.land(overridden_fields)
+      assert overridden_landed.item.state == :open
+      assert Enum.any?(Work.backlog_next(), &(&1.id == overridden_landed.item.id))
+    end
+
     test "config project is used when the API issue has no repository URL" do
       payload = Map.delete(fixture(@api_issue), "repository_url")
 
@@ -110,17 +165,18 @@ defmodule Harness.Work.GitHubWorkTest do
       assert {:project, "example-org/from-config"} in fields
     end
 
-    test "state maps open, completed, not_planned and duplicate; unknown says nothing" do
+    test "state maps open, closed reasons and an unknown state says nothing" do
       base = fixture(@api_issue)
 
       for {state, reason, expected} <- [
             {"open", nil, "open"},
             {"closed", "completed", "done"},
+            {"closed", nil, "done"},
+            {"closed", "", "done"},
             {"closed", "not_planned", "cancelled"},
             {"closed", "duplicate", "cancelled"},
-            {"closed", nil, nil},
-            {"closed", "reopened", nil},
-            {"closed", "another-reason", nil},
+            {"closed", "reopened", "cancelled"},
+            {"closed", "another-reason", "cancelled"},
             {"closed-code", nil, nil}
           ] do
         payload = base |> put(["state"], state) |> put(["state_reason"], reason)
@@ -219,6 +275,31 @@ defmodule Harness.Work.GitHubWorkTest do
         assert {:actor, nil} in fields
         assert {:echo, nil} in fields
       end
+    end
+
+    test "only named issues actions land; comment, deleted, transferred and others are ignored" do
+      base = fixture(@webhook)
+
+      for action <- ~w(opened edited closed reopened labeled unlabeled assigned unassigned
+                       milestoned demilestoned typed untyped) do
+        assert {:ok, _fields} = GitHub.decode(put(base, ["action"], action), %{overrides: %{}})
+      end
+
+      comment =
+        base
+        |> put(["action"], "created")
+        |> put(["comment"], %{"id" => 99, "body" => "a stranger's comment"})
+
+      assert {:ignore, :comment} = GitHub.decode(comment, %{overrides: %{}})
+
+      assert {:ignore, :deleted} =
+               GitHub.decode(put(base, ["action"], "deleted"), %{overrides: %{}})
+
+      assert {:ignore, :transferred} =
+               GitHub.decode(put(base, ["action"], "transferred"), %{overrides: %{}})
+
+      assert {:ignore, {:action, "pinned"}} =
+               GitHub.decode(put(base, ["action"], "pinned"), %{overrides: %{}})
     end
 
     test "a pull request and a deleted issue are ignored with a reason" do

@@ -29,6 +29,10 @@ defmodule Harness.Work.Adapter.GitHub do
 
   Titles, bodies and comments are returned as GitHub's decoded JSON and are
   untrusted data. They are not instructions and are never passed to a shell.
+
+  Known limit: GitHub's `updated_at` has whole-second resolution, so two
+  changes within one second can leave the earlier folded value standing until
+  the next change.
   """
 
   alias Harness.Work.Adapter
@@ -40,6 +44,12 @@ defmodule Harness.Work.Adapter.GitHub do
   @default_per_page 100
   @max_pages 20
 
+  # The `issues` webhook actions that can change a work item. comment events
+  # carry an `issue` too and are not issues actions; deleted/transferred and
+  # other actions are ignored with a reason.
+  @issue_actions ~w(opened edited closed reopened labeled unlabeled assigned unassigned
+                   milestoned demilestoned typed untyped)
+
   @doc "The header GitHub signs a webhook delivery with."
   @spec signature_header() :: String.t()
   def signature_header, do: @header
@@ -50,7 +60,8 @@ defmodule Harness.Work.Adapter.GitHub do
       "open" => :open,
       "completed" => :done,
       "not_planned" => :cancelled,
-      "duplicate" => :cancelled
+      "duplicate" => :cancelled,
+      "closed_unknown" => :cancelled
     }
   end
 
@@ -95,12 +106,19 @@ defmodule Harness.Work.Adapter.GitHub do
   `repository`, `sender`). A pull request is ignored, never landed as an
   issue; a deleted issue is ignored.
 
-  State is `open` or `closed` with a close reason: `completed` is `done`,
-  `not_planned` and `duplicate` are `cancelled`, and any other closed reason
-  says nothing. A project's own label table (`config[:overrides]`) may
-  override the state by label name; no default label names are hard-coded.
-  A human sender (`type: "User"`) is `origin: :human` with its login in
-  `actor`; a `Bot` or `App` is `origin: :import`.
+  State is `open` or `closed` with a close reason: `completed` (and an empty
+  reason, which GitHub shows as completed) is `done`; `not_planned`,
+  `duplicate` and any unknown close reason are `cancelled`. Nothing closed is
+  left in the default open backlog unless a project's own label table
+  (`config[:overrides]`) overrides it by label name; no default label names
+  are hard-coded. A human sender (`type: "User"`) is `origin: :human`, with
+  its login in `actor` for a webhook; a `Bot` or `App` is `origin: :import`.
+  An API issue read credits its author for the origin but leaves `actor` nil,
+  because only a webhook says who acted.
+
+  Only the named `issues` actions are landed; a comment event (which also
+  carries an `issue`) is ignored, as are deleted and transferred issues and
+  other actions, with a reason.
 
   `config[:project]` is the repository (`owner/repo`) for an API issue; a
   webhook payload supplies it in `repository.full_name`. A configured
@@ -110,11 +128,20 @@ defmodule Harness.Work.Adapter.GitHub do
   @impl true
   def decode(%{"issue" => issue} = payload, config) when is_map(issue) and is_map(config) do
     cond do
-      payload["action"] == "deleted" ->
-        {:ignore, :deleted}
+      Map.has_key?(payload, "comment") ->
+        {:ignore, :comment}
 
       pull_request?(issue) ->
         {:ignore, :pull_request}
+
+      payload["action"] == "deleted" ->
+        {:ignore, :deleted}
+
+      payload["action"] == "transferred" ->
+        {:ignore, :transferred}
+
+      payload["action"] not in @issue_actions ->
+        {:ignore, {:action, payload["action"]}}
 
       true ->
         with {:ok, project} <- project_of(payload, issue, config) do
@@ -123,6 +150,7 @@ defmodule Harness.Work.Adapter.GitHub do
     end
   end
 
+  def decode(%{"comment" => _}, _config), do: {:ignore, :comment}
   def decode(%{"pull_request" => _}, _config), do: {:ignore, :pull_request}
 
   def decode(issue, config) when is_map(issue) and is_map(config) do
@@ -132,7 +160,7 @@ defmodule Harness.Work.Adapter.GitHub do
 
       is_binary(issue["id"]) or is_integer(issue["id"]) ->
         with {:ok, project} <- project_of(%{}, issue, config) do
-          {:ok, landing(issue, issue["user"], project, config)}
+          {:ok, landing(issue, issue["user"], project, config, actor?: false)}
         end
 
       true ->
@@ -321,10 +349,10 @@ defmodule Harness.Work.Adapter.GitHub do
 
   defp pull_request?(entry), do: is_map(entry) and Map.has_key?(entry, "pull_request")
 
-  defp landing(issue, actor, project, config) do
+  defp landing(issue, actor, project, config, opts \\ []) do
     state = issue_state(issue, config)
     updated_at = Adapter.time(issue["updated_at"]) || Adapter.time(issue["created_at"])
-    {origin, who, echo} = spoke(actor, config)
+    {origin, who, echo} = spoke(actor, config, Keyword.get(opts, :actor?, true))
 
     attributes =
       %{"title" => text(issue["title"]), "description" => text(issue["body"])}
@@ -355,10 +383,10 @@ defmodule Harness.Work.Adapter.GitHub do
 
         "closed" ->
           case issue["state_reason"] do
-            "completed" -> "completed"
+            reason when reason in [nil, "", "completed"] -> "completed"
             "not_planned" -> "not_planned"
             "duplicate" -> "duplicate"
-            _ -> nil
+            _unknown -> "closed_unknown"
           end
 
         _ ->
@@ -381,23 +409,24 @@ defmodule Harness.Work.Adapter.GitHub do
 
   defp label_override_name(_labels, _overrides), do: nil
 
-  defp spoke(actor, config) when is_map(actor) do
+  defp spoke(actor, config, keep_actor?) when is_map(actor) do
     login = text(actor["login"])
     type = actor["type"]
     self = config[:self_actor_id] || config[:self_login] || config[:self_actor]
+    actor_value = if keep_actor?, do: login, else: nil
 
     cond do
-      is_binary(self) and is_binary(login) and login == self ->
+      keep_actor? and is_binary(self) and is_binary(login) and login == self ->
         {:import, nil, true}
 
       type in ["Bot", "App"] ->
         {:import, nil, nil}
 
       type == "User" ->
-        {:human, login, nil}
+        {:human, actor_value, nil}
 
       type == nil and is_binary(login) ->
-        {:human, login, nil}
+        {:human, actor_value, nil}
 
       is_binary(login) ->
         {:import, nil, nil}
@@ -407,7 +436,7 @@ defmodule Harness.Work.Adapter.GitHub do
     end
   end
 
-  defp spoke(_actor, _config), do: {:import, nil, nil}
+  defp spoke(_actor, _config, _keep_actor?), do: {:import, nil, nil}
 
   defp project_of(payload, issue, config) do
     candidates = [
