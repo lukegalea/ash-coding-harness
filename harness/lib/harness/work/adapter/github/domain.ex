@@ -13,5 +13,6 @@ defmodule Harness.Work.Adapter.GitHub.Domain do
 
   resources do
     resource(Harness.Work.Adapter.GitHub.Api)
+    resource(Harness.Work.Adapter.GitHub.RulesApi)
   end
 end
