@@ -77,7 +77,9 @@ defmodule Harness.Drive do
 
   Options: `:agent` (default `"coder"`), `:envelope` (overrides of the task's envelope),
   `:key` (the task's name; default unique), `:data` (the directory a task's `data:` is staged
-  from, into a new checkout).
+  from, into a new checkout), `:delegate_to` (a list of agent keys a role mission may delegate
+  to; each is admitted at its latest published version, and an unknown key refuses before an
+  approval exists — a planner run names the coder, the reviewer and the verifier here).
 
   A task's `base` is the checkout's base unless `:base` names another, which is refused. A task
   with `data` is refused unless its data is staged, ignored by git, outside the scope and has the
@@ -104,7 +106,8 @@ defmodule Harness.Drive do
           agent: Keyword.get(opts, :agent, "coder"),
           subject_type: "Harness.Mission.Workspace",
           subject_id: workspace.id
-        ] ++ Keyword.get(opts, :envelope, [])
+        ] ++
+          Keyword.take(opts, [:delegate_to]) ++ Keyword.get(opts, :envelope, [])
 
       with :ok <- prepare(task, workspace, opts),
            variables =
