@@ -52,7 +52,10 @@ defmodule Harness.Work.Fold do
     %{merged: merged} = view(item, opts)
 
     # Only the attributes the item governs; a statement about anything else
-    # folds but has no column to land in.
+    # folds but has no column to land in. Cast through the Item's attribute
+    # types before comparing, as the Item casts on write (Ash strings trim):
+    # a source's raw assertion value may be untrimmed, and comparing it raw
+    # would report a change on every fold for a value the Item already holds.
     wanted =
       merged
       |> Map.take(attributes())
@@ -82,7 +85,29 @@ defmodule Harness.Work.Fold do
     end
   end
 
-  defp cast("state", value) when is_binary(value), do: String.to_existing_atom(value)
-  defp cast("kind", value) when is_binary(value), do: String.to_existing_atom(value)
-  defp cast(_other, value), do: value
+  @doc """
+  Casts `value` through the `Item` attribute `name`, the same type cast the
+  held column uses. Used by materialize and the import preview so both see
+  the value the Item would hold.
+  """
+  @spec cast(String.t(), term()) :: term()
+  def cast("state", value) when is_binary(value), do: String.to_existing_atom(value)
+  def cast("kind", value) when is_binary(value), do: String.to_existing_atom(value)
+
+  def cast(name, value) do
+    key = String.to_existing_atom(name)
+
+    case Ash.Resource.Info.attribute(Item, key) do
+      %{type: type, constraints: constraints} when not is_nil(type) ->
+        with {:ok, casted} <- Ash.Type.cast_input(type, value, constraints),
+             {:ok, constrained} <- Ash.Type.apply_constraints(type, casted, constraints) do
+          constrained
+        else
+          _ -> value
+        end
+
+      _ ->
+        value
+    end
+  end
 end
