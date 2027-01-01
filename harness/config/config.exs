@@ -134,12 +134,6 @@ config :harness, :oban,
     reconcile: 4
   ]
 
-# The actor machinery actions run as: the owner (a one-person shop; every
-# policy in this harness allows the owner role). Triggers enqueue without
-# an actor of their own, so the generated workers fall back to this.
-config :ash_oban,
-  default_actor: %{id: "owner", type: :person, roles: ["owner"]}
-
 # The promotion lifecycle (the promotion-slots design note, PR #288): the four
 # host resources and the host behaviours the package reads — the package never
 # reads a table or a host module itself (`AshPromotion.Info`). The modules are

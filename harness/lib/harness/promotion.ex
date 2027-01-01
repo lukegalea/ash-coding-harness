@@ -29,9 +29,9 @@ defmodule Harness.Promotion do
   # in source order, and the slot's DSL names this validation.
   defmodule Validations.TrimWorker do
     @moduledoc """
-    Allows the fragment's trim sweep worker (and only that worker) through the
-    read and sweep_trim policies. The job context carries the Oban job as a
-    struct, so this check reads its fields directly rather than through Access.
+    Allows the fragment's trim sweep worker, and only that worker, through the
+    sweep_trim policy. The job context carries the Oban job as a struct, so
+    this check reads its fields directly rather than through Access.
     """
     use Ash.Policy.SimpleCheck
 
@@ -39,21 +39,47 @@ defmodule Harness.Promotion do
     def describe(_opts), do: "the promotion trim sweep worker"
 
     @impl true
+    def match?(_actor, context, _opts) do
+      ctx = Map.get(context.subject, :context) || %{}
+
+      case ctx do
+        %{ash_oban: %{job: %Oban.Job{worker: "AshPromotion.Slot.AshOban.Worker.SweepTrim"}}} ->
+          true
+
+        _ ->
+          false
+      end
+    end
+  end
+
+  defmodule Validations.TrimRead do
+    @moduledoc """
+    Allows reads of slots by the fragment's trim sweep worker and by the
+    AshOban scheduler's own no-actor stream of slots (private ash_oban? marker),
+    which runs before it enqueues the trim worker jobs.
+    """
+    use Ash.Policy.SimpleCheck
+
+    @impl true
+    def describe(_opts), do: "the promotion trim sweep read"
+
+    @impl true
     def match?(actor, context, _opts) do
       ctx = Map.get(context.subject, :context) || %{}
 
-      worker_job?(ctx) or scheduler_read?(actor, ctx)
+      operation?("AshPromotion.Slot.AshOban.Worker.SweepTrim", context) or
+        scheduler_read?(actor, ctx)
     end
 
-    defp worker_job?(%{ash_oban: %{job: %Oban.Job{worker: worker}}}) do
-      worker == "AshPromotion.Slot.AshOban.Worker.SweepTrim"
+    defp operation?(worker, context) do
+      ctx = Map.get(context.subject, :context) || %{}
+
+      case ctx do
+        %{ash_oban: %{job: %Oban.Job{worker: actual}}} -> actual == worker
+        _ -> false
+      end
     end
 
-    defp worker_job?(_ctx), do: false
-
-    # The scheduler's own stream of slots runs inside the AshOban scheduler
-    # job with no actor and only the private AshOban marker, before it enqueues
-    # the SweepTrim worker jobs.
     defp scheduler_read?(nil, %{private: %{ash_oban?: true}}), do: true
     defp scheduler_read?(_actor, _ctx), do: false
   end
@@ -128,7 +154,7 @@ defmodule Harness.Promotion do
         description("owners read promotion slots; writes are seed-only")
         authorize_if(actor_attribute_equals(:roles, ["owner"]))
 
-        authorize_if({Validations.TrimWorker, []})
+        authorize_if({Validations.TrimRead, []})
       end
 
       # The fragment's trim sweep worker runs with no actor; trimming the seam
