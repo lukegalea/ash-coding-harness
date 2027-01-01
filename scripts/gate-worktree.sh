@@ -9,6 +9,8 @@
 #   gate-worktree.sh <ref> [codegen]      (GATE_STATE_DIR: where the lock and the step logs live, default /tmp/gate-state)
 set -uo pipefail
 REF="$1"; CODEGEN="${2:-}"
+# The deps+_build seed below only covers lock-identical trees: a lock-touching PR compiles every dep from source, NIFs included (bcrypt_elixir via elixir_make), so the image must carry make/gcc (build-essential, .devcontainer/Dockerfile) — drift fails here, loudly, before any step runs.
+command -v make >/dev/null && command -v gcc >/dev/null || { echo "gate: the container image lacks make/gcc — lock-touching PRs cannot compile NIF deps; rebuild the image with build-essential (see .devcontainer/Dockerfile)"; exit 3; }
 # One gate at a time per host (memory): later gates queue here.
 GATE_STATE="${GATE_STATE_DIR:-/tmp/gate-state}"   # the lock and the step logs; hosts that run other heavy jobs share it
 mkdir -p "$GATE_STATE"; exec 9>"$GATE_STATE/gate.lock"; flock 9; date -u +"GATE_LOCK_ACQUIRED %FT%TZ"
