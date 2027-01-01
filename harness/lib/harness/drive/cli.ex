@@ -15,6 +15,7 @@ defmodule Harness.Drive.CLI do
       harness work link <item> --system <s> --project <p> --id <x> [--key <k>] [--url <u>]
       harness work import github <owner/repo> [--apply]
       harness work import plane [--apply]
+      harness train <owner/repo>
       harness events <run> [--since <cursor>]
       harness diff <run>
       harness verdict <run>
@@ -48,6 +49,7 @@ defmodule Harness.Drive.CLI do
     work link <item> --system <s> --project <p> --id <x> [--key <k>] [--url <u>]
     work import github <owner/repo> [--apply]
     work import plane [--apply]
+    train <owner/repo>
     routines
     routine add <title> --template <t> [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
     routine edit <title> [--template <t>] [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]
@@ -170,6 +172,8 @@ defmodule Harness.Drive.CLI do
       :error -> :usage
     end
   end
+
+  defp dispatch(["train", repo], _opts), do: Harness.Work.Train.plan(repo)
 
   defp dispatch(["routines"], _opts) do
     rows = Harness.Mission.Routine |> Ash.read!(authorize?: false)

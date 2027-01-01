@@ -36,7 +36,7 @@ defmodule Harness.Work.Adapter.GitHub do
   """
 
   alias Harness.Work.Adapter
-  alias Harness.Work.Adapter.GitHub.Api
+  alias Harness.Work.Adapter.GitHub.{Api, RulesApi}
 
   @behaviour Harness.Work.Adapter
 
@@ -244,6 +244,25 @@ defmodule Harness.Work.Adapter.GitHub do
   def get_pull_request(params, opts \\ []) when is_map(params),
     do: call(:get_pull_request, params, opts)
 
+  @doc "Lists the files a pull request changes, paged; GitHub stops at 3,000 files."
+  def list_pull_request_files(params, opts \\ []) when is_map(params),
+    do: paged_list(:list_pull_request_files, params, opts)
+
+  @doc "Reads one repository, including its default branch."
+  def get_repository(params, opts \\ []) when is_map(params),
+    do: call(:get_repository, params, opts)
+
+  @doc "Reads one branch, including the checks classic protection requires."
+  def get_branch(params, opts \\ []) when is_map(params),
+    do: call(:get_branch, params, opts)
+
+  @doc "Reads every page of the rules every ruleset applies to one branch."
+  def list_branch_rules(params, opts \\ []) when is_map(params) do
+    with {:ok, per_page} <- per_page(params, opts) do
+      collect_rules(params, opts, per_page, max_pages(opts), 1, [])
+    end
+  end
+
   @doc "Lists the reviews of a pull request."
   def list_pull_request_reviews(params, opts \\ []) when is_map(params),
     do: paged_list(:list_pull_request_reviews, params, opts)
@@ -367,6 +386,32 @@ defmodule Harness.Work.Adapter.GitHub do
     case Keyword.get(opts, :max_pages, @max_pages) do
       cap when is_integer(cap) and cap > 0 -> cap
       _ -> @max_pages
+    end
+  end
+
+  defp collect_rules(params, opts, per_page, cap, page, acc) do
+    call_opts = Keyword.take(opts, [:actor, :context, :tenant])
+
+    case RulesApi.list_branch_rules_page(page_params(params, per_page, page), call_opts) do
+      {:ok, rules} when is_list(rules) ->
+        acc = acc ++ rules
+
+        cond do
+          length(rules) < per_page ->
+            {:ok, acc}
+
+          page >= cap ->
+            {:error, {:page_cap, :list_branch_rules, cap}}
+
+          true ->
+            collect_rules(params, opts, per_page, cap, page + 1, acc)
+        end
+
+      {:ok, _other} ->
+        {:error, {:bad_response, :list_branch_rules}}
+
+      {:error, _} = error ->
+        error
     end
   end
 

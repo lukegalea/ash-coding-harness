@@ -22,11 +22,9 @@ defmodule Harness.Work.Import do
   configured transport exposes one.
   """
 
-  alias Harness.Execution.Identity
   alias Harness.Work.{Assertion, Fold, Item, Land, Policy, Ref}
   alias Harness.Work.Adapter.GitHub
-
-  @repo_pattern ~r/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+  alias Harness.Work.GitHubAccess
 
   @doc """
   Previews or applies a GitHub repository import.
@@ -35,86 +33,28 @@ defmodule Harness.Work.Import do
   """
   @spec github(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def github(repo, opts \\ []) when is_binary(repo) do
-    with :ok <- validate_repo(repo),
-         :ok <- allowed_repo(repo),
-         :ok <- configured?() do
-      config = adapter_config(repo)
+    with {:ok, owner, name} <- GitHubAccess.prepare(repo) do
+      config = GitHubAccess.adapter_config(repo)
 
-      read_opts = [
-        actor: Identity.owner_actor(),
-        context: %{execution_context: :live},
-        per_page: 100,
-        max_pages: GitHub.max_pages(),
-        include_pull_requests: true
-      ]
+      read_opts =
+        GitHubAccess.read_opts(
+          per_page: 100,
+          max_pages: GitHub.max_pages(),
+          include_pull_requests: true
+        )
 
       case GitHub.list_issues(
-             %{owner: owner(repo), repo: name(repo), state: "all"},
+             %{owner: owner, repo: name, state: "all"},
              read_opts
            ) do
         {:ok, issues} ->
           plan_and_maybe_apply(issues, repo, config, Keyword.get(opts, :apply, false))
 
         {:error, reason} ->
-          {:error, error_reason(reason)}
+          {:error, GitHubAccess.error_reason(reason)}
       end
     end
   end
-
-  defp validate_repo(repo) do
-    if Regex.match?(@repo_pattern, repo),
-      do: :ok,
-      else: {:error, "repository must be OWNER/REPO"}
-  end
-
-  defp allowed_repo(repo) do
-    repos =
-      case config_value(github_work(), :repos) ||
-             config_value(Harness.Work.Intake.config("github"), :repos) do
-        list when is_list(list) -> Enum.map(list, &to_string/1)
-        _ -> []
-      end
-
-    if repo in repos,
-      do: :ok,
-      else: {:error, "repository not allowed: #{repo}"}
-  end
-
-  defp configured? do
-    token = config_value(github_work(), :token) || transport_token()
-    if is_binary(token) and String.trim(token) != "", do: :ok, else: {:error, "not configured"}
-  end
-
-  defp transport_token do
-    case Application.get_env(:ash_operations_github, AshOperationsGithub.Transport) do
-      config when is_list(config) -> Keyword.get(config, :token)
-      config when is_map(config) -> Map.get(config, :token) || Map.get(config, "token")
-      _ -> nil
-    end
-  end
-
-  defp adapter_config(repo) do
-    work_overrides = config_value(github_work(), :overrides)
-    adapter_overrides = config_value(Harness.Work.Intake.config("github"), :overrides)
-    %{project: repo, overrides: work_overrides || adapter_overrides || %{}}
-  end
-
-  defp github_work do
-    case Application.get_env(:harness, :github_work) do
-      map when is_map(map) -> map
-      list when is_list(list) -> Map.new(list)
-      _ -> %{}
-    end
-  end
-
-  defp config_value(map, key) when is_map(map) do
-    Map.get(map, key) || Map.get(map, Atom.to_string(key))
-  end
-
-  defp config_value(_map, _key), do: nil
-
-  defp owner(repo), do: repo |> String.split("/", parts: 2) |> hd()
-  defp name(repo), do: repo |> String.split("/", parts: 2) |> Enum.at(1)
 
   defp plan_and_maybe_apply(issues, repo, config, apply?) do
     with {:ok, decoded} <- decode_all(issues, config),
@@ -147,7 +87,8 @@ defmodule Harness.Work.Import do
           {:cont, {:ok, [{:ignored, reason} | acc]}}
 
         {:error, reason} ->
-          {:halt, {:error, "GitHub issue could not be decoded: #{reason_text(reason)}"}}
+          {:halt,
+           {:error, "GitHub issue could not be decoded: #{GitHubAccess.reason_text(reason)}"}}
       end
     end)
     |> case do
@@ -255,7 +196,7 @@ defmodule Harness.Work.Import do
 
       {:error, reason} ->
         {:error,
-         "GitHub landing failed after #{landed_count} issues landed: #{reason_text(reason)}"}
+         "GitHub landing failed after #{landed_count} issues landed: #{GitHubAccess.reason_text(reason)}"}
     end
   end
 
@@ -299,22 +240,4 @@ defmodule Harness.Work.Import do
       limit -> Map.put(result, :rate_limit, limit)
     end
   end
-
-  defp error_reason({:page_cap, operation, cap}),
-    do: "GitHub read stopped: page cap reached for #{operation} after #{cap} pages"
-
-  defp error_reason(%AshOperations.Error{} = error) do
-    case AshOperations.Error.unwrap(error) do
-      %{reason: :not_configured} -> "not configured"
-      %{reason: :rate_limited} -> "GitHub rate limited"
-      %{reason: reason} -> "GitHub read failed: #{inspect(reason)}"
-    end
-  end
-
-  defp error_reason(:not_configured), do: "not configured"
-  defp error_reason(reason), do: "GitHub read failed: #{inspect(reason)}"
-
-  defp reason_text(reason) when is_binary(reason), do: reason
-  defp reason_text(reason) when is_atom(reason), do: Atom.to_string(reason)
-  defp reason_text(reason), do: inspect(reason)
 end
