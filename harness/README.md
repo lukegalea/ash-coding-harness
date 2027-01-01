@@ -78,14 +78,16 @@ variables are listed above.
 
 ## How well it works
 
-The evidence summary and its caveats are in the top-level
-[README](../README.md#how-well-it-works); the numbers behind each adopted default live in the
-[design notes](../docs/design/README.md) and the [benchmark](../docs/benchmark.md). In short:
-verdicts come from paired, pre-registered bench draws with the contamination detector on and
-call-level instruments — never from a single draw, because the same arm flips cells between
-draws and moves about 2× in wall and tokens. The defaults that earned their place are the
-command catalog and `apply_edit`; steering clauses, observation notes and success patterns
-were measured and stay behind default-off flags.
+| Question | Result |
+|---|---|
+| Governed loop | budgets, write scopes, checks → journeys → judge/person, digest over change + agent version |
+| Earned defaults | command catalog (shell surface), `apply_edit` (edit tool) |
+| Turned down | steering clauses/notes/priors (no tool-choice movement across three draws) |
+| Stream guards | stalled streams retried inside the step lease; the lease is an inactivity limit |
+| Noise | same arm flips 4 of 10 cells between draws; tokens/wall ~2× — verdicts from paired draws |
+
+Full table with evidence links: [the top-level README](../README.md#how-well-it-works). How
+the results were produced: [docs/evidence.md](../docs/evidence.md).
 
 ## Domain map
 
