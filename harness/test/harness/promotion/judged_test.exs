@@ -273,6 +273,23 @@ defmodule Harness.Promotion.JudgedTest do
     assert row.result["judge_digest"] == nil
   end
 
+  test "the trim scheduler runs and enqueues the trim worker", %{slot: _slot} do
+    clean()
+    slot = slot_with_resident!(2)
+
+    for _ <- 1..5, do: assert(:ok = Judged.record(@criterion, @run, [], @entry))
+    assert length(rows()) == 5
+
+    assert :ok =
+             AshPromotion.Slot.AshOban.Scheduler.SweepTrim.perform(%Oban.Job{
+               args: %{},
+               queue: "ash_promotion_sweeps"
+             })
+
+    assert %{success: 1} = Oban.drain_queue(Oban, queue: :ash_promotion_sweeps)
+    assert Enum.map(rows(), & &1.seq) == [4, 5]
+  end
+
   test "the trim worker trims the journal through its real Oban worker", %{slot: _slot} do
     clean()
     slot = slot_with_resident!(2)
