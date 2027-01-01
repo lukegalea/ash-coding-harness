@@ -38,6 +38,41 @@ or the change touches, and only involves a judge or a person when the facts
 cannot decide. Approval digests cover the write scope and agent version, so a
 stale approval fails closed.
 
+## Using it
+
+A **task** is a markdown file: a `prompt:` header says what to do; the `setup:` and `check:`
+lines are what the done-condition evaluates.
+
+```markdown
+prompt: Fix the failing check in test/greeting_test.exs — greeting/1 should return :hello.
+setup: true
+check: mix test test/greeting_test.exs
+```
+
+Submit it against a repository, watch the run, then read it and decide:
+
+```sh
+bin/harness submit task.md --repo /abs/path/to/repo
+bin/harness status <run>          # where the run is
+bin/harness events <run>          # what it did, step by step
+bin/harness diff <run>            # the change it proposes
+bin/harness verdict <run>         # the done-condition's reading
+bin/harness accept <run> --digest <digest>
+```
+
+**Compare it.** `scripts/bench-ab.sh` runs arms over the same tickets under the same wall cap
+with a contamination detector on every row: the harness, its raw-shell baseline, its
+budget-limited and mission-bound variants, and the omp coding-agent workbench.
+
+```sh
+AB_TICKETS=<ticket-id> bash scripts/bench-ab.sh 0 harness,omp-wb
+```
+
+**Check it.** `mix test` is the fast gate; `scripts/gate-worktree.sh <ref>` is the full slice
+gate (a fresh worktree, a compile with zero non-vendor warnings, the domain-map check and the
+whole suite, about 2,000 tests, against its own database). CI runs the same checks on every
+pull request.
+
 ## Installation
 
 This is an application you clone and run, not a library you add to `deps`.
@@ -104,6 +139,35 @@ the environment only.
 A worked example that CI runs: [`harness/test/harness/drive_cli_test.exs`](harness/test/harness/drive_cli_test.exs).
 
 <!-- package-card:journeys:end -->
+
+## How well it works
+
+Every verdict in the design notes comes from a pre-registered paired bench draw with the
+contamination detector on (see [the benchmark](docs/benchmark.md) and the
+[design notes](docs/design/README.md)). The short version:
+
+- **The governed loop holds.** Runs are budgeted in wall, steps, tool calls and tokens;
+  writes stay inside a declared scope; done is decided by hidden deterministic checks, then
+  journeys, then a judge or a person; and every acceptance is a person's recorded act over a
+  digest that covers the change and the agent version. A stale approval fails closed.
+- **Defaults earned by measurement.** The command catalog is the default shell surface: the
+  model emits a listed verb and the harness resolves it without shell, with raw shell kept as
+  the journaled fallback. `apply_edit` is the default edit tool — structured, locked per
+  path, rebased when the file moved under it.
+- **What was measured and turned down.** Steering in any form — prompt clauses, notes,
+  priors — did not move tool choice across three draws; only deterministic routing did.
+  Those mechanisms remain built behind default-off flags, kept for the record.
+- **Streams and stalls are handled.** A stalled model stream is retried inside the step
+  lease; the lease is an inactivity limit, so a hung endpoint cannot hold a run.
+- **The bench is honest about its noise.** The same arm flips 4 of 10 cells between two
+  draws on a 25-ticket set, and a draw's tokens and wall move about 2×; one draw on eleven
+  tickets is one ticket per effect. Verdicts therefore come from paired draws with call-level
+  instruments and intervals, never from a single resolution count. A weak-model tier and
+  repeat-draw pooling exist for exactly that reason.
+- **Known weak spots.** On the hardest tickets the local 27B model can spend the full wall
+  cap without resolving. A tier saturates once the model masters it — the interesting cells
+  are the discriminating ones. A judged criterion ends in a person's review by design until
+  its thresholds are certified.
 
 ## What it does not do
 
