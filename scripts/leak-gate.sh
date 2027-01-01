@@ -50,9 +50,11 @@ done
 # name|extended-PCRE; matched case-insensitively, one hit per line per rule.
 ADDR_NUM='(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})'
 # a home directory of a named person; common placeholders and shell variables are fine
-HOME_DIR_RX='/(?:home|Users)/(?!(?:runner|vscode|user|you|name|app|node|elixir|nobody)/)(?![$<{*])[a-z][a-z0-9_-]+/'
+ HOME_DIR_RX='/(?:home|Users)/(?!(?:runner|vscode|user|you|name|app|node|elixir|nobody)/)(?![$<{*])[a-z][a-z0-9_-]+/'
+PRIVATE_NAME_RX='(?<![A-Za-z0-9.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:home\.arpa|internal|lan|local)(?![A-Za-z0-9.-])'
 COMMITTED_RULES=(
   "private-address|(?<![0-9.])(?<!kernel )(?<!stdlib )(?<!erts )(?:10\.${ADDR_NUM}|192\.168|172\.(?:1[6-9]|2[0-9]|3[01])|100\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.${ADDR_NUM}\.${ADDR_NUM}(?![0-9])"
+  "private-hostname|${PRIVATE_NAME_RX}"
   "home-directory|${HOME_DIR_RX}"
   "key-token|\b(?:sk-(?:or-)?[A-Za-z0-9_-]{24,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[bpa]-[A-Za-z0-9-]{20,})"
   "private-key-block|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"
@@ -206,6 +208,7 @@ self_test() {
   local key="sk-""abcdefghijklmnopqrstuvwxyz0123456789"
   local pem="-----BEGIN ""RSA PRIVATE KEY-----"
   local term="zork""blat"
+  local private_hosts=( "svc${dot}home${dot}arpa" "api${dot}internal" "box${dot}lan" "printer${dot}local" )
 
   mk() { # $1 dir; builds a repo with a clean base commit
     git init -q "$1" && git -C "$1" config user.email t@example.com && git -C "$1" config user.name t
@@ -218,7 +221,7 @@ self_test() {
     if [ "$got" -ne "$want" ]; then echo "SELF-TEST FAIL $label: exit $got, wanted $want"; fails=$((fails + 1)); return; fi
     if [ "$rule" != "-" ] && ! grep -q "LEAK $rule " <<<"$out"; then echo "SELF-TEST FAIL $label: no $rule hit"; fails=$((fails + 1)); return; fi
     # The report must never echo what matched.
-    for secret in "$ip_priv" "$ip_ten" "$home" "$key" "$term"; do
+    for secret in "$ip_priv" "$ip_ten" "$home" "$key" "$term" "${private_hosts[@]}"; do
       if grep -qF -- "$secret" <<<"$out"; then echo "SELF-TEST FAIL $label: output echoed the matched text"; fails=$((fails + 1)); return; fi
     done
   }
@@ -236,6 +239,12 @@ self_test() {
   one "OTP library version" "(kernel 10${dot}6${dot}3${dot}4) inet_tcp.erl:193" -
   one "private 192"        "host $ip_priv" private-address
   one "private 10"         "host $ip_ten" private-address
+  one "private home.arpa"  "host ${private_hosts[0]}" private-hostname
+  one "private internal"   "host ${private_hosts[1]}" private-hostname
+  one "private lan"        "host ${private_hosts[2]}" private-hostname
+  one "private local"      "host ${private_hosts[3]}" private-hostname
+  one "local word is fine" "a local variable" -
+  one "local suffix lookalike" "a foo${dot}localish name" -
   one "home directory"     "cd $home" home-directory
   one "placeholder home"   "cd /ho""me/runner/work" -
   one "section mark"       "see $sect of the plan" section-mark

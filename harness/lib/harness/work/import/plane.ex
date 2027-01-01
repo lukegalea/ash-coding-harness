@@ -10,9 +10,9 @@ defmodule Harness.Work.Import.Plane do
   group), and only then reports or lands them. Archived, deleted and draft
   issues are ignored. If any read fails, nothing is landed.
 
-  Configuration: `HARNESS_PLANE_URL` (default `https://plane.sdlc.home.arpa`)
-  and the token from `HARNESS_PLANE_TOKEN`, else `PLANE_API_TOKEN`. The token
-  is never printed and never included in an error.
+  Configuration: `HARNESS_PLANE_URL` (required; there is no default) and the
+  token from `HARNESS_PLANE_TOKEN`, else `PLANE_API_TOKEN`. The token is
+  never printed and never included in an error.
 
   Host configuration is the same Plane adapter config the webhook intake
   uses (`config :harness, :work_adapters` -> `plane`): `overrides` (a state's
@@ -29,7 +29,7 @@ defmodule Harness.Work.Import.Plane do
   @spec plane(keyword()) :: {:ok, map()} | {:error, term()}
   def plane(opts \\ []) do
     with {:ok, token} <- token(),
-         base <- base_url(),
+         {:ok, base} <- base_url(),
          {:ok, workspaces} <- workspaces(),
          {:ok, projects} <- projects(base, token, workspaces),
          {:ok, states} <- states(base, token, projects),
@@ -63,7 +63,12 @@ defmodule Harness.Work.Import.Plane do
     end
   end
 
-  defp base_url, do: System.get_env("HARNESS_PLANE_URL", "https://plane.sdlc.home.arpa")
+  defp base_url do
+    case System.get_env("HARNESS_PLANE_URL") do
+      url when is_binary(url) and url != "" -> {:ok, String.trim_trailing(String.trim(url), "/")}
+      _ -> {:error, "not configured: no HARNESS_PLANE_URL"}
+    end
+  end
 
   defp workspaces do
     list =
@@ -102,6 +107,7 @@ defmodule Harness.Work.Import.Plane do
             for p <- list do
               %{
                 ws: ws,
+                base: base,
                 id: p["id"],
                 identifier: p["identifier"],
                 name: p["name"]
@@ -269,7 +275,7 @@ defmodule Harness.Work.Import.Plane do
        origin: :import,
        actor: nil,
        echo: nil,
-       url: "#{base_url()}/#{project.ws}/projects/#{project.id}/issues/#{issue["id"]}",
+       url: "#{project.base}/#{project.ws}/projects/#{project.id}/issues/#{issue["id"]}",
        attributes: attributes
      ]}
   end
@@ -361,9 +367,16 @@ defmodule Harness.Work.Import.Plane do
     |> Enum.map(fn {reason, count} -> %{reason: reason, count: count} end)
   end
 
-  defp reason_text(reason) when is_binary(reason), do: reason
-  defp reason_text(reason) when is_atom(reason), do: Atom.to_string(reason)
-  defp reason_text(reason), do: inspect(reason)
+  defp reason_text(reason) when is_binary(reason), do: redact_token(reason)
+  defp reason_text(reason) when is_atom(reason), do: redact_token(Atom.to_string(reason))
+  defp reason_text(reason), do: redact_token(inspect(reason))
+
+  defp redact_token(text) do
+    case System.get_env("HARNESS_PLANE_TOKEN") || System.get_env("PLANE_API_TOKEN") do
+      token when is_binary(token) and token != "" -> String.replace(text, token, "[redacted]")
+      _ -> text
+    end
+  end
 
   # --- fold comparison (the same rule the GitHub import uses) --------------
 
@@ -374,7 +387,7 @@ defmodule Harness.Work.Import.Plane do
     wanted =
       merged
       |> Map.take(Fold.attributes())
-      |> Map.new(fn {name, value} -> {String.to_existing_atom(name), cast(name, value)} end)
+      |> Map.new(fn {name, value} -> {String.to_existing_atom(name), Fold.cast(name, value)} end)
 
     Enum.any?(Fold.attributes(), fn name ->
       key = String.to_existing_atom(name)
@@ -414,8 +427,4 @@ defmodule Harness.Work.Import.Plane do
       }
     end
   end
-
-  defp cast("state", value) when is_binary(value), do: String.to_existing_atom(value)
-  defp cast("kind", value) when is_binary(value), do: String.to_existing_atom(value)
-  defp cast(_name, value), do: value
 end
