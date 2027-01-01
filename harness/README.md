@@ -76,6 +76,17 @@ the step's lease, so a hung endpoint cannot hold a run.
 `HARNESS_REASONING_REPLAY` trades replayed reasoning for context. The
 variables are listed above.
 
+## How well it works
+
+The evidence summary and its caveats are in the top-level
+[README](../README.md#how-well-it-works); the numbers behind each adopted default live in the
+[design notes](../docs/design/README.md) and the [benchmark](../docs/benchmark.md). In short:
+verdicts come from paired, pre-registered bench draws with the contamination detector on and
+call-level instruments — never from a single draw, because the same arm flips cells between
+draws and moves about 2× in wall and tokens. The defaults that earned their place are the
+command catalog and `apply_edit`; steering clauses, observation notes and success patterns
+were measured and stay behind default-off flags.
+
 ## Domain map
 
 [docs/DOMAIN-MAP.md](docs/DOMAIN-MAP.md) lists the bounded contexts and their resources.
