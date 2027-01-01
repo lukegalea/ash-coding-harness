@@ -57,8 +57,15 @@ defmodule Harness.Execution.ClosedChildView do
 
   def record(variables), do: record(variables || %{})
 
-  @doc "The view recorded on a run (`\"closed\"` or `\"open\"`); required means closed even without variables."
+  @doc """
+  The view recorded on a run (`"closed"` or `"open"`); required means closed even without
+  variables. A child run takes its parent's and root run's recorded settings: if any of
+  them is closed, or any of them cannot be read, the answer is closed.
+  """
   @spec view(map() | nil) :: String.t()
+  def view(%{id: id, variables: _} = run) when is_binary(id),
+    do: view_run(run, MapSet.new([id]))
+
   def view(%{variables: variables}), do: view_for_variables(variables)
   def view(_), do: if(required?(), do: "closed", else: "open")
 
@@ -75,22 +82,66 @@ defmodule Harness.Execution.ClosedChildView do
 
   def view_for_variables(_), do: if(required?(), do: "closed", else: "open")
 
-  @doc "The view for a run id; a missing run is refused closed rather than silently open."
+  @doc """
+  The view for a run id; a missing run, or a parent or root that cannot be read, is refused
+  closed rather than silently open.
+  """
   @spec view_for_run_id(String.t() | nil) :: String.t()
   def view_for_run_id(run_id) when is_binary(run_id) do
-    try do
-      case Ash.get(Harness.Execution.Run, run_id, authorize?: false) do
-        {:ok, run} -> view(run)
-        _ -> "closed"
-      end
-    rescue
-      _ -> "closed"
-    catch
-      _, _ -> "closed"
+    case load_run(run_id) do
+      {:ok, run} -> view_run(run, MapSet.new([run_id]))
+      :error -> "closed"
     end
   end
 
   def view_for_run_id(_other), do: "closed"
+
+  defp view_run(run, seen) do
+    case view_for_variables(Map.get(run, :variables)) do
+      "closed" -> "closed"
+      "open" -> view_related(run, seen)
+    end
+  end
+
+  defp view_related(run, seen) do
+    run_id = Map.get(run, :id)
+
+    [Map.get(run, :parent_run_id), Map.get(run, :root_run_id)]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.reject(&(&1 == run_id))
+    |> Enum.uniq()
+    |> Enum.reduce_while("open", fn id, _acc ->
+      cond do
+        MapSet.member?(seen, id) ->
+          {:halt, "closed"}
+
+        true ->
+          case load_run(id) do
+            {:ok, other} ->
+              case view_run(other, MapSet.put(seen, id)) do
+                "closed" -> {:halt, "closed"}
+                _ -> {:cont, "open"}
+              end
+
+            :error ->
+              {:halt, "closed"}
+          end
+      end
+    end)
+  end
+
+  defp load_run(run_id) do
+    try do
+      case Ash.get(Harness.Execution.Run, run_id, authorize?: false) do
+        {:ok, run} -> {:ok, run}
+        _ -> :error
+      end
+    rescue
+      _ -> :error
+    catch
+      _, _ -> :error
+    end
+  end
 
   @doc "Whether a run (or map of variables) is under the closed view."
   def closed?(%{variables: _} = run), do: view(run) == "closed"

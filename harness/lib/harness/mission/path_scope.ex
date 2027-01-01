@@ -24,7 +24,7 @@ defmodule Harness.Mission.PathScope do
   """
 
   alias AshAcceptance.AgentRun.Observe
-  alias Harness.Execution.{Mission, Run}
+  alias Harness.Execution.RunMission
 
   @typedoc "`nil`: the whole workspace. Otherwise the globs of the files that may change."
   @type t :: nil | [String.t()]
@@ -34,8 +34,7 @@ defmodule Harness.Mission.PathScope do
   def for_run(nil), do: {:ok, nil}
 
   def for_run(run_id) do
-    with {:ok, run} <- Ash.get(Run, run_id, authorize?: false),
-         {:ok, mission} <- mission(run.mission_id) do
+    with {:ok, mission} <- RunMission.for_run(run_id) do
       scope = mission && List.wrap((mission.write_scope || %{})["paths"])
       {:ok, scope && scope ++ judged_denials(mission)}
     else
@@ -45,9 +44,6 @@ defmodule Harness.Mission.PathScope do
           "the files this run may change could not be read from its mission, so nothing was changed"}}
     end
   end
-
-  defp mission(nil), do: {:ok, nil}
-  defp mission(id), do: Ash.get(Mission, id, authorize?: false)
 
   # The judging test the run may not change: the test files the mission's
   # AC-check probe names — `mix test test/foo_test.exs` — that already exist in the

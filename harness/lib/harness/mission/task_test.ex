@@ -10,7 +10,7 @@ defmodule Harness.Mission.TaskTest do
   what was approved.
   """
 
-  alias Harness.Execution.{Mission, Run}
+  alias Harness.Execution.{Run, RunMission}
   alias Harness.Mission.DoneCondition
 
   @doc "The declared command of the run `run_id`'s mission, or `nil` when it has none."
@@ -18,11 +18,8 @@ defmodule Harness.Mission.TaskTest do
   def for_run(nil), do: nil
 
   def for_run(run_id) do
-    with {:ok, %{mission_id: mission_id}} when is_binary(mission_id) <-
-           Ash.get(Run, run_id, authorize?: false),
-         {:ok, mission} <- Ash.get(Mission, mission_id, authorize?: false) do
-      command(mission.criteria)
-    else
+    case RunMission.for_run(run_id) do
+      {:ok, %{} = mission} -> command(mission.criteria)
       _no_mission_or_unreadable -> nil
     end
   end
@@ -32,9 +29,8 @@ defmodule Harness.Mission.TaskTest do
   def exunit_for_run(nil), do: nil
 
   def exunit_for_run(run_id) do
-    with {:ok, %{mission_id: mission_id} = run} when is_binary(mission_id) <-
-           Ash.get(Run, run_id, authorize?: false),
-         {:ok, mission} <- Ash.get(Mission, mission_id, authorize?: false),
+    with {:ok, run} <- Ash.get(Run, run_id, authorize?: false),
+         {:ok, %{} = mission} <- RunMission.for_run(run),
          %{} = workspace <- DoneCondition.workspace(run),
          %{} = spec <-
            Enum.find(

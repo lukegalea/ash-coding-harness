@@ -28,7 +28,7 @@ defmodule Harness.Execution.EditSet do
   alias AshAgent.ReviewPacket.EditSet, as: Core
   alias Harness.Action.Catalog
   alias Harness.Edit.Set
-  alias Harness.Execution.DigestKey
+  alias Harness.Execution.{DigestKey, RunMission}
 
   require Ash.Query
 
@@ -134,12 +134,8 @@ defmodule Harness.Execution.EditSet do
   # --- the run's write scope ----------------------------------------------------------
 
   defp scope_paths(run_id) do
-    with {:ok, %{mission_id: mission_id}} when is_binary(mission_id) <-
-           Ash.get(Harness.Execution.Run, run_id, authorize?: false),
-         {:ok, %{write_scope: %{"paths" => paths}}} when is_list(paths) <-
-           Ash.get(Harness.Execution.Mission, mission_id, authorize?: false) do
-      paths
-    else
+    case RunMission.for_run(run_id) do
+      {:ok, %{write_scope: %{"paths" => paths}}} when is_list(paths) -> paths
       _no_scope -> nil
     end
   end

@@ -19,6 +19,7 @@ defmodule Harness.Events.Notifier do
 
   alias Harness.Events
   alias Harness.Events.Event
+  alias Harness.Execution.RunMission
 
   # Only a run's previous status is wanted. Asking for the original data makes an update
   # non-atomic, which the fragments' own update actions are not declared to be.
@@ -79,7 +80,7 @@ defmodule Harness.Events.Notifier do
       kind: :step,
       id: run.id,
       run_id: run.id,
-      mission_id: run.mission_id,
+      mission_id: mission_id(run),
       data: %{
         step_seq: run.step_seq,
         step_count: run.step_count,
@@ -96,7 +97,7 @@ defmodule Harness.Events.Notifier do
         kind: :run,
         id: run.id,
         run_id: run.id,
-        mission_id: run.mission_id,
+        mission_id: mission_id(run),
         data: %{status: run.status, previous: previous, step_count: run.step_count}
       }
     end
@@ -156,4 +157,11 @@ defmodule Harness.Events.Notifier do
   end
 
   defp event(_other), do: nil
+
+  defp mission_id(run) do
+    case RunMission.for_run(run) do
+      {:ok, %{id: id}} when is_binary(id) -> id
+      _ -> nil
+    end
+  end
 end
