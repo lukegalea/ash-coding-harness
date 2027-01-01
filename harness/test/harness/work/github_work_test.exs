@@ -113,7 +113,7 @@ defmodule Harness.Work.GitHubWorkTest do
       assert {:actor, nil} in fields
     end
 
-    test "nothing closed appears in the default open backlog unless the label table says so" do
+    test "nothing closed appears in the default open backlog even with a stale label override" do
       base = fixture(@api_issue)
 
       closed =
@@ -152,8 +152,8 @@ defmodule Harness.Work.GitHubWorkTest do
                GitHub.decode(overridden, %{overrides: %{"reopen" => :open}})
 
       assert {:ok, overridden_landed} = Land.land(overridden_fields)
-      assert overridden_landed.item.state == :open
-      assert Enum.any?(Work.backlog_next(), &(&1.id == overridden_landed.item.id))
+      assert overridden_landed.item.state == :cancelled
+      refute Enum.any?(Work.backlog_next(), &(&1.id == overridden_landed.item.id))
     end
 
     test "config project is used when the API issue has no repository URL" do
@@ -213,7 +213,7 @@ defmodule Harness.Work.GitHubWorkTest do
       assert {:ok, fields} =
                GitHub.decode(closed, %{overrides: %{"blocked" => :review}})
 
-      assert fields[:attributes]["state"] == "review"
+      assert fields[:attributes]["state"] == "done"
     end
 
     test "a title and body are stored as data, not interpreted" do
