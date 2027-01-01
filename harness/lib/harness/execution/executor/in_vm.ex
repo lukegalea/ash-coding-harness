@@ -72,7 +72,12 @@ defmodule Harness.Execution.Executor.InVm do
           {:error,
            {:closed_child_view, "the workspace daemon tools cannot run in a closed child view"}}
         else
-          Daemon.call(path, tool, args)
+          if Application.get_env(:harness, :introspection_tools, true),
+            do: Daemon.call(path, tool, args),
+            else:
+              {:error,
+               {:tool_withheld,
+                "the Ash introspection tools are withheld for this run (legibility arm)"}}
         end
 
       other ->

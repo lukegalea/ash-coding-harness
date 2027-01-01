@@ -550,6 +550,14 @@ config :harness,
        :strict_profile,
        config_env() != :test and System.get_env("HARNESS_STRICT_PROFILE") in ~w(1 true)
 
+# The Ash introspection tools (the daemon-backed ash_* cards): the seed
+# publishes them by default; HARNESS_NO_INTROSPECT=1 (or true) withholds them
+# for a run — the bench's legibility arm. Test ignores the variable and is
+# always ON: the suite exercises the daemon tools.
+config :harness,
+       :introspection_tools,
+       config_env() == :test or System.get_env("HARNESS_NO_INTROSPECT") not in ~w(1 true)
+
 closed_child_view_setting =
   case System.get_env("HARNESS_CLOSED_CHILD_VIEW") do
     "required" -> "required"

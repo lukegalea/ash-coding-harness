@@ -105,7 +105,7 @@ arm_context() {
 }
 ARM_ENV=""; ARM_LABEL=$MODEL_LABEL
 PAIR_ID=""; PAIR_POS=""
-declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_BASE S_PRE   # per-arm workspace state (arm_prepare saves it)
+declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_NOINTRO S_BASE S_PRE   # per-arm workspace state (arm_prepare saves it)
 # The refusal line: one line, exit 2. The fire path prints it on stdout (as it always has);
 # --check-arms prints it on stderr, where a pre-flight's diagnostics belong.
 REFUSE_STDERR=0
@@ -119,14 +119,14 @@ validate_arms() {
     n=$((n + 1))
     kind=$(arm_kind "$tok")
     case "$kind" in
-      harness|harness-shell|harness-budget|harness-mission|omp-wb|omp-plain|omp-wb-fd|omp-plain-fd) ;;
-      *) refuse "unknown arm kind '$kind' in '$tok' (arms: harness, harness-shell, harness-budget, harness-mission, omp-wb, omp-plain, and the -fd forms of the omp arms)" ;;
+      harness|harness-shell|harness-budget|harness-mission|harness-nointrospect|omp-wb|omp-plain|omp-wb-fd|omp-plain-fd) ;;
+      *) refuse "unknown arm kind '$kind' in '$tok' (arms: harness, harness-shell, harness-budget, harness-mission, harness-nointrospect, omp-wb, omp-plain, and the -fd forms of the omp arms)" ;;
     esac
     v=$(arm_variant "$tok")
     [ -n "$v" ] || continue
     [[ "$v" =~ ^[a-z0-9]+$ ]] || refuse "variant '$v' of '$tok' is not [a-z0-9]+"
     case "$kind" in
-      harness|harness-shell|harness-budget|harness-mission) ;;
+      harness|harness-shell|harness-budget|harness-mission|harness-nointrospect) ;;
       *) refuse "arm variants exist for the harness arms only ('$tok')" ;;
     esac
     name="AB_ENV_$v"
@@ -287,7 +287,9 @@ reset_worktree() { # <wt> — per-ticket reset to the arm's pre-fixture commit; 
   bench_attach "$1"
   git -C "$1" reset -q --hard "$PRE_SHA" 2>/dev/null
   git -C "$1" clean -fdq 2>/dev/null
-  [ -z "$(git -C "$1" status --porcelain)" ] || { echo "dirty-after-reset"; return 1; }
+  local porcelain
+  porcelain=$(git -C "$1" status --porcelain 2>&1 | head -4 | tr '\n' '|')
+  [ -z "$porcelain" ] || { echo "dirty-after-reset: $porcelain"; return 1; }
 }
 
 reset_test_db() {
@@ -326,7 +328,7 @@ omp_tools() { # <transcript> -> count of tool-bearing events, or na
 # arm_prepare (workspace + state saved per arm), arm_tickets (the ticket loop, optionally one
 # ticket), arm_finish (teardown). run_arm is the sequential driver: all three, back to back.
 arm_prepare() {
-  local catflag=1 arm=$1 wt="" HKEY="" daemon_pid="" hagent=""
+  local catflag=1 nointrospect=0 arm=$1 wt="" HKEY="" daemon_pid="" hagent=""
   # An `-fd` arm is its base arm with the front-door instruction prepended to the
   # prompt; everything else (tools, worktree setup, teardown) is the base arm's.
   local kind base
@@ -337,7 +339,7 @@ arm_prepare() {
   echo "== ARM $arm rep $REP tickets=${AB_TICKETS:-all}${ARM_ENV:+ env: $ARM_ENV}"
 
   case "$base" in
-    harness|harness-shell|harness-budget|harness-mission)
+    harness|harness-shell|harness-budget|harness-mission|harness-nointrospect)
       local goal
       # Rep 3 (agreed): the two harness arms differ only in their limits,
       # both under the omp arms' 45-min wall cap (deadline 2700 s, seeds.ex):
@@ -345,13 +347,14 @@ arm_prepare() {
       #   harness-budget  coder-bench:      100 calls / 100 steps / 10 M tokens
       #   harness-mission rep 4: the `harness` arm (coder-bench-wall) with each run
       #                   started under an approved mission (done-condition on, judge off)
-      case "$kind" in harness|harness-shell|harness-mission) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
+      case "$kind" in harness|harness-shell|harness-mission|harness-nointrospect) hagent=coder-bench-wall ;; *) hagent=coder-bench ;; esac
       # The command catalog is the default tool, so every arm pins it
       # explicitly, at BOTH the seed step (which publishes the toolset and instructions)
       # and the driver: `harness-shell` is the raw-shell baseline (catalog OFF), all
       # others run it ON. Never leave it to the default, or a shell-vs-catalog comparison
       # can silently compare catalog against catalog.
       catflag=1; [ "$kind" = harness-shell ] && catflag=0
+      nointrospect=0; [ "$kind" = harness-nointrospect ] && nointrospect=1
       if [ "$kind" = harness-mission ] && [ "${HARNESS_MISSION_JUDGE:-0}" != 0 ] && [ -n "${HARNESS_MISSION_JUDGE:-}" ]; then
         echo "REFUSE: harness-mission runs judge-off; HARNESS_MISSION_JUDGE is set"
         append_row "$arm" "-" refused false 0 0 0 na na "HARNESS_MISSION_JUDGE is set: the judge must be off"
@@ -370,6 +373,7 @@ arm_prepare() {
         > "$SCRATCH/preclean-r$REP-$arm.log" 2>&1) || true
       (cd "$HARNESS" && \
        HARNESS_ACTION_CATALOG="$catflag" HARNESS_MISSION_KEY="$HKEY" HARNESS_MISSION_GOAL="$goal" \
+       HARNESS_NO_INTROSPECT="$nointrospect" \
        HARNESS_MISSION_BASE="${AB_MISSION_BASE:-main}" timeout 1800 env $ARM_ENV mix run priv/p3/workspace_setup.exs > "$SCRATCH/setup-r$REP-$arm.log" 2>&1) \
        || { echo "env_blocked: workspace_setup failed"; append_row "$arm" "-" env_blocked false 0 0 0 na na "workspace_setup failed"; return 1; }
       # The worktree workspace_setup actually created (it takes the next
@@ -433,13 +437,13 @@ arm_prepare() {
   # captured here lives in the shared repository.
   bench_attach "$wt"
   PRE_SHA=$(git -C "$wt" rev-parse HEAD)
-  S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA
+  S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_NOINTRO[$arm]=$nointrospect; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA
 }
 
 arm_tickets() { # <arm> [<ticket id>: only that ticket]
   local arm=$1 only=${2:-}
   arm_context "$arm"
-  local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} hagent=${S_HAGENT[$arm]} catflag=${S_CATFLAG[$arm]} base=${S_BASE[$arm]}
+  local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} hagent=${S_HAGENT[$arm]} catflag=${S_CATFLAG[$arm]} nointrospect=${S_NOINTRO[$arm]} base=${S_BASE[$arm]}
   local kind; kind=$(arm_kind "$arm")
   PRE_SHA=${S_PRE[$arm]}; BASE_SHA=$PRE_SHA
 
@@ -484,7 +488,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
     fx_before=$(fixture_tests "$wt")
 
     case "$base" in
-      harness|harness-shell|harness-budget|harness-mission)
+      harness|harness-shell|harness-budget|harness-mission|harness-nointrospect)
         # run_bench.exs names its TSV by the date at write time, which can
         # pass UTC midnight during a long rep: clear and read by glob.
         rm -f "$SCRATCH"/*-"${ARM_LABEL}".tsv
@@ -500,6 +504,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
          HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
          HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
+         HARNESS_NO_INTROSPECT="$nointrospect" \
          timeout 3000 env $ARM_ENV mix run priv/bench/run_bench.exs > "$SCRATCH/run-r$REP-$arm-$id.log" 2>&1)
         bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${ARM_LABEL}".tsv 2>/dev/null | tail -1)
         if [ -z "$bench_row" ]; then
@@ -600,7 +605,7 @@ $prompt"
     contam_note=""
     if [ -x "$ROOT/scripts/bench-contamination.sh" ]; then
       case "$kind" in
-        harness|harness-shell|harness-budget|harness-mission)
+        harness|harness-shell|harness-budget|harness-mission|harness-nointrospect)
           runkey=$(psql -X -At -d "${PGDATABASE:-harness_dev}" \
             -c "select run_key from runs where run_key like 'bench-$id-%' order by deadline_at desc nulls last limit 1" 2>/dev/null | head -1)
           if [ -n "$runkey" ]; then
@@ -629,7 +634,7 @@ arm_finish() { # <arm>
   # the shared repository so `git worktree remove` and the workspace teardown find it)
   bench_attach "$wt"
   case "$base" in
-    harness|harness-shell|harness-budget|harness-mission)
+    harness|harness-shell|harness-budget|harness-mission|harness-nointrospect)
       # From $HARNESS, not the worktree: a worktree whose deps link is gone
       # cannot `mix run`, so its teardown failed and the stale workspace was
       # reused by the next fire (A0b, 12-03).
