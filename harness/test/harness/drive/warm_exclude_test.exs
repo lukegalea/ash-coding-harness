@@ -57,7 +57,10 @@ defmodule Harness.Drive.WarmExcludeTest do
     parent = Harness.TestTmp.setup_dir("reuse-parent")
     name = "same-worktree-name"
     {warmed, base} = init_repo_at!(Path.join(parent, "one/#{name}"))
-    {reused, _} = init_repo_at!(Path.join(parent, "two/#{name}"))
+    # Separate commit seconds so the two root commits differ and the reused
+    # workspace must be compared with its own base, not the first one's.
+    Process.sleep(1_100)
+    {reused, reused_base} = init_repo_at!(Path.join(parent, "two/#{name}"))
 
     # Warmed workspace recorded its lines on its own row.
     File.write!(Path.join(warmed, ".git/info/exclude"), "/_build/\n")
@@ -66,7 +69,7 @@ defmodule Harness.Drive.WarmExcludeTest do
     # A new workspace with the same directory name but no warm lines recorded.
     File.write!(Path.join(reused, ".git/info/exclude"), "/_build/\n")
 
-    changes = Checks.changes(reused, base, warm_exclude: [])
+    changes = Checks.changes(reused, reused_base, warm_exclude: [])
 
     assert Enum.any?(
              changes,

@@ -153,7 +153,8 @@ defmodule Harness.Daemons.PoolTest do
         assert outer > 1
         assert File.exists?("/proc/#{outer}")
         assert File.read_link("/proc/#{outer}/cwd") == {:ok, harness_dir}
-        assert wait_for(fn -> pids_with(marker) != [] end, 5_000)
+        probe_ok = wait_for(fn -> pids_with(marker) != [] end, 5_000)
+        assert probe_ok, daemon_probe_diagnostic(port, outer, marker)
 
         System.put_env("PATH", base_path)
         assert :ok = Pool.stop_for(worktree)
@@ -177,6 +178,30 @@ defmodule Harness.Daemons.PoolTest do
         end
       end
     end
+  end
+
+  defp daemon_probe_diagnostic(port, outer, marker) do
+    log_path = Path.join(System.tmp_dir!(), "harness-daemon-#{port}.log")
+
+    log =
+      case File.read(log_path) do
+        {:ok, text} ->
+          text
+          |> String.split("\n")
+          |> Enum.take(-80)
+          |> Enum.join("\n")
+
+        {:error, reason} ->
+          "<unreadable: #{inspect(reason)}>"
+      end
+
+    """
+    daemon process with marker #{marker} did not appear within 5000 ms
+    outer pid #{outer} alive: #{File.exists?("/proc/#{outer}")}
+    pids with marker: #{inspect(pids_with(marker))}
+    daemon log #{log_path}:
+    #{log}
+    """
   end
 
   defp ghost_path do
