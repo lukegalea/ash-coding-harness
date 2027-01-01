@@ -131,7 +131,7 @@ defmodule Harness.MixProject do
       # protection, issues, pull requests and checks, exposed through AshOperations.
       # Pin the merged green commit so the adapter can depend on the reads.
       {:ash_operations_github,
-       github: "lukegalea/ash_operations_github", ref: "833036073ded922e6c3e71201009acf7d59db723"},
+       github: "lukegalea/ash_operations_github", ref: "15b045d1ba4484bdf7b49282015b47afc33b03eb"},
       # Two declarants disagree on this tag: the vendored ash_agent asks for
       # v0.2.0 and ash_open_lineage (through ash_mdm) for v0.1.0. The vendor's
       # wins, which is what the lock already held; the override settles it now
