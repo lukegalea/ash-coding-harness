@@ -291,9 +291,9 @@ self_test() {
   one "private lan"        "host ${private_hosts[2]}" private-hostname
   one "private local"      "host ${private_hosts[3]}" private-hostname
   one "private local sentence end" "see ${private_hosts[3]}." private-hostname
-   one "local code member"  "state${dot}local = 1" -
+  one "local code member"  "state${dot}local = 1" -
   one "allowed member is not a substring" "e${dot}state${dot}local" private-hostname
-   one "local word is fine" "a local variable" -
+  one "local word is fine" "a local variable" -
   one "local suffix lookalike" "a foo${dot}localish name" -
   one "home directory"     "cd $home" home-directory
   one "placeholder home"   "cd /ho""me/runner/work" -
