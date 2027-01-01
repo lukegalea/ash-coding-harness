@@ -48,7 +48,7 @@ defmodule Harness.Mission.Explainer do
   require Ash.Query
 
   alias AshProvenance.{Address, EntityRef}
-  alias Harness.Execution.{Identity, Invocation, Mission, Run}
+  alias Harness.Execution.{Identity, Invocation, Run, RunMission}
 
   @default_base "http://harness.local"
 
@@ -61,7 +61,7 @@ defmodule Harness.Mission.Explainer do
   @spec run_map(String.t()) :: {:ok, map()} | {:error, term()}
   def run_map(run_id) when is_binary(run_id) do
     with {:ok, run} <- Ash.get(Run, run_id, authorize?: false, not_found_error?: false),
-         mission when is_map(mission) or is_nil(mission) <- mission(run.mission_id),
+         {:ok, mission} <- RunMission.for_run(run),
          {:ok, evidence} <- evidence(run) do
       {:ok,
        %{
@@ -117,15 +117,6 @@ defmodule Harness.Mission.Explainer do
     String.to_existing_atom(Harness.Mission.Evidence.environment_class())
   rescue
     ArgumentError -> nil
-  end
-
-  defp mission(nil), do: nil
-
-  defp mission(mission_id) do
-    case Ash.get(Mission, mission_id, authorize?: false, not_found_error?: false) do
-      {:ok, mission} -> mission
-      _ -> nil
-    end
   end
 
   defp mission_map(nil), do: nil

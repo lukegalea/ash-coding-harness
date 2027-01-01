@@ -355,13 +355,7 @@ defmodule Harness.Intent.Observation do
   # A run with no mission, no workspace or no input declares nothing.
   defp declared_inputs(run) do
     with run when is_map(run) <- run,
-         mission_id when is_binary(mission_id) <-
-           Map.get(run, :mission_id) || Map.get(run, "mission_id"),
-         {:ok, mission} <-
-           Ash.get(Harness.Execution.Mission, mission_id,
-             authorize?: false,
-             not_found_error?: false
-           ),
+         {:ok, %{} = mission} <- Harness.Execution.RunMission.for_run(run),
          {:ok, workspace} <- workspace(run),
          ticket when is_binary(ticket) <- Map.get(run, :input) || Map.get(run, "input") do
       files = Harness.Mission.WorkspaceOps.list_files(workspace.path, "")

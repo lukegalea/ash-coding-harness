@@ -15,8 +15,8 @@ defmodule Harness.Mission.LeadRolesTest do
   alias AshAgent.Invocation.Executor
   alias AshAgent.Run.Stepper
   alias Harness.Dev.Seeds
-  alias Harness.Execution.{Identity, Invocation, Run}
-  alias Harness.Mission.{Catalogue, Missions}
+  alias Harness.Execution.{ClosedChildView, EditSet, Identity, Invocation, Run}
+  alias Harness.Mission.{Catalogue, Missions, TaskTest}
   alias Harness.Repo
   alias Harness.RunInvariants
   alias Harness.TestSupport.ScriptedModel
@@ -251,6 +251,120 @@ defmodule Harness.Mission.LeadRolesTest do
     refute File.exists?(Path.join(root, "docs/evil.txt"))
   end
 
+  test "a child run takes its root's settings for the closed view, the test command and edits, and the ExUnit form",
+       %{workspace_id: workspace_id} do
+    goal_item = "SYNTHETIC-LEAD-CHILD-#{System.unique_integer([:positive])}"
+
+    exunit = %{
+      "id" => "#{goal_item}/AC-exunit",
+      "version" => 1,
+      "wording" => "The ExUnit check passes.",
+      "observe" => [
+        %{
+          "type" => "exunit",
+          "suite" => "unit",
+          "test" => "test/calc_test.exs::adds two numbers"
+        }
+      ]
+    }
+
+    task_test = %{
+      "id" => "#{goal_item}/AC-task-test",
+      "version" => 1,
+      "wording" => "The task's test command passes.",
+      "observe" => [%{"type" => "probe", "check" => "task-test", "command" => "make check"}]
+    }
+
+    item = item(goal_item, "make check", [task_test, exunit])
+    {:ok, mission} = define_mission(item, [@coder_key])
+
+    assert {:ok, parent} =
+             Missions.start(mission, %{
+               input: item.prompt,
+               variables: %{"goal" => item.goal, "_harness_child_view" => "closed"},
+               subject_type: "Harness.Mission.Workspace",
+               subject_id: workspace_id
+             })
+
+    on_exit(fn -> cleanup(goal_item, parent.id) end)
+
+    ScriptedModel.script_for!(parent.id, [
+      {:tools,
+       [
+         delegate(
+           "d1",
+           @coder_key,
+           "SYNTHETIC: make check",
+           %{
+             "goal" => item.goal,
+             "task" => "Run make check."
+           },
+           @coder_tools
+         )
+       ]}
+    ])
+
+    assert {:ok, :waiting} = step(parent)
+    call = ready_call(parent)
+    assert {:ok, :dispatched} = Executor.execute(Invocation, call.id, actor: @owner)
+    child = Ash.get!(Run, child_id(parent, call), actor: @owner)
+
+    assert ClosedChildView.view_for_run_id(parent.id) == "closed"
+    assert ClosedChildView.view_for_run_id(child.id) == "closed"
+    assert ClosedChildView.view(child) == "closed"
+
+    original_root = child.root_run_id
+    fake_root = Ecto.UUID.generate()
+
+    try do
+      Ecto.Adapters.SQL.query!(
+        Repo,
+        "UPDATE runs SET root_run_id = $1 WHERE id = $2",
+        [Ecto.UUID.dump!(fake_root), Ecto.UUID.dump!(child.id)]
+      )
+
+      assert ClosedChildView.view_for_run_id(child.id) == "closed"
+    after
+      Ecto.Adapters.SQL.query!(
+        Repo,
+        "UPDATE runs SET root_run_id = $1 WHERE id = $2",
+        [Ecto.UUID.dump!(original_root), Ecto.UUID.dump!(child.id)]
+      )
+    end
+
+    assert TaskTest.for_run(parent.id) == "make check"
+    assert TaskTest.for_run(child.id) == "make check"
+
+    assert %{
+             "kind" => "exunit",
+             "suite" => "unit",
+             "test" => "test/calc_test.exs::adds two numbers"
+           } = TaskTest.exunit_for_run(child.id)
+
+    for {seq, path, before, after_digest} <- [
+          {1, "lib/a.ex", "a-before", "a-after"},
+          {2, "docs/b.ex", "b-before", "b-after"}
+        ] do
+      Ash.Seed.seed!(Harness.ToolCall, %{
+        run_id: child.id,
+        seq: seq,
+        tool: "write",
+        args: %{"path" => path},
+        status: :ok,
+        paths: [path],
+        digest_before: before,
+        digest_after: after_digest
+      })
+    end
+
+    edits = EditSet.read(%{run_id: child.id}, {:error, "no target"})
+
+    assert [
+             %{path: "docs/b.ex", within_scope: :no},
+             %{path: "lib/a.ex", within_scope: :yes}
+           ] = Enum.sort_by(edits.files, & &1.path)
+  end
+
   test "an agent omitted from admitted_agents is refused", %{workspace_id: _workspace_id} do
     goal_item = "SYNTHETIC-LEAD-ADMIT-#{System.unique_integer([:positive])}"
     item = item(goal_item, "test -f lib/hello.txt")
@@ -286,7 +400,7 @@ defmodule Harness.Mission.LeadRolesTest do
 
   # --- helpers -----------------------------------------------------------------------------
 
-  defp item(goal_item, command) do
+  defp item(goal_item, command, extra_criteria \\ []) do
     criterion = %{
       "id" => "#{goal_item}/AC-file",
       "version" => 1,
@@ -301,8 +415,8 @@ defmodule Harness.Mission.LeadRolesTest do
       goal_version: 1,
       goal: "Add lib/hello.txt, review it and verify it.",
       prompt: "SYNTHETIC: lead the coder, reviewer and verifier to add lib/hello.txt.",
-      criteria: [criterion],
-      criteria_lock: Catalogue.criteria_lock([criterion]),
+      criteria: [criterion | extra_criteria],
+      criteria_lock: Catalogue.criteria_lock([criterion | extra_criteria]),
       write_scope: %{"paths" => ["lib/**"]},
       max_prompt_tokens: 200_000,
       max_output_tokens: 60_000,

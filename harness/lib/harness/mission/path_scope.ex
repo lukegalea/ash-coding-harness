@@ -24,7 +24,7 @@ defmodule Harness.Mission.PathScope do
   """
 
   alias AshAcceptance.AgentRun.Observe
-  alias Harness.Execution.{Mission, Run}
+  alias Harness.Execution.RunMission
 
   @typedoc "`nil`: the whole workspace. Otherwise the globs of the files that may change."
   @type t :: nil | [String.t()]
@@ -34,8 +34,7 @@ defmodule Harness.Mission.PathScope do
   def for_run(nil), do: {:ok, nil}
 
   def for_run(run_id) do
-    with {:ok, run} <- Ash.get(Run, run_id, authorize?: false),
-         {:ok, mission} <- mission_for(run) do
+    with {:ok, mission} <- RunMission.for_run(run_id) do
       scope = mission && List.wrap((mission.write_scope || %{})["paths"])
       {:ok, scope && scope ++ judged_denials(mission)}
     else
@@ -45,31 +44,6 @@ defmodule Harness.Mission.PathScope do
           "the files this run may change could not be read from its mission, so nothing was changed"}}
     end
   end
-
-  # A delegated child carries a narrowed write scope and its root run, but not the parent's
-  # `mission_id`; its mission is the root run's mission, so its file tools stay inside the
-  # approved scope too.
-  defp mission_for(%{mission_id: id}) when is_binary(id), do: mission(id)
-
-  defp mission_for(%{root_run_id: root_id}) when is_binary(root_id) do
-    case Ash.get(Run, root_id, authorize?: false) do
-      {:ok, %{mission_id: id}} -> mission(id)
-      {:ok, _run} -> {:ok, nil}
-      error -> error
-    end
-  end
-
-  defp mission_for(%{parent_run_id: parent_id}) when is_binary(parent_id) do
-    case Ash.get(Run, parent_id, authorize?: false) do
-      {:ok, parent} -> mission_for(parent)
-      error -> error
-    end
-  end
-
-  defp mission_for(_run), do: {:ok, nil}
-
-  defp mission(nil), do: {:ok, nil}
-  defp mission(id), do: Ash.get(Mission, id, authorize?: false)
 
   # The judging test the run may not change: the test files the mission's
   # AC-check probe names — `mix test test/foo_test.exs` — that already exist in the

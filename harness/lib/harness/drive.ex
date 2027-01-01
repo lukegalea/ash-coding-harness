@@ -49,7 +49,7 @@ defmodule Harness.Drive do
     Task
   }
 
-  alias Harness.Execution.{AgentVersion, Identity, Roles, Run, RunReadings}
+  alias Harness.Execution.{AgentVersion, Identity, Roles, Run, RunMission, RunReadings}
   alias Harness.Mission.{Missions, Workspace}
   alias Harness.Model.Registry
 
@@ -1462,8 +1462,8 @@ defmodule Harness.Drive do
   end
 
   defp scope(run) do
-    case mission(run) do
-      %{write_scope: %{"paths" => paths}} when is_list(paths) -> paths
+    case RunMission.for_run(run) do
+      {:ok, %{write_scope: %{"paths" => paths}}} when is_list(paths) -> paths
       _ -> []
     end
   end

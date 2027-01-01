@@ -13,8 +13,11 @@ defmodule Harness.Execution.Roles.Lead do
   20, verifier 20). With a 200,000 token budget, the caps are 80,000, 56,000 and 44,000
   (role token budgets 60,000, 30,000 and 30,000). A 14-hour deadline leaves 40% of the
   remaining time at the third child (after 6 hours) at 3.2 hours, above the roles' three
-  hours. `max_steps` 12 covers the three delegate turns, the fold and the self-check with
-  repair room.
+  hours, when the mission envelope allows it. In practice a Drive task's default deadline
+  is 2,700 seconds, so the first child gets about 1,080 seconds (1,079 in a probe) and
+  later children less; a task for the lead must set a longer deadline in its envelope.
+  The default is unchanged. `max_steps` 12 covers the three delegate turns, the fold and
+  the self-check with repair room.
   """
 
   use AshAgent.Agent,
