@@ -1470,10 +1470,12 @@ defmodule Harness.Drive do
 
   # A refusal names its reasons ("not_resumable: not parked, or ..."), not the Ash
   # error's class render ("Invalid Error", "Bread Crumbs", file/line frames).
+  # Wrapped causes are walked: a node with no message field of its own (a Splode
+  # error around a database exception, a nested error list) names its cause, so
+  # a real failure is never hidden behind a bare "refused".
   defp format(%{errors: errors}) when is_list(errors) do
     errors
-    |> Enum.map(&short_reason/1)
-    |> Enum.reject(&is_nil/1)
+    |> Enum.flat_map(&reasons/1)
     |> Enum.uniq()
     |> case do
       [] -> "refused"
@@ -1485,7 +1487,36 @@ defmodule Harness.Drive do
   defp format(other) when is_binary(other), do: other
   defp format(other), do: inspect(other)
 
-  defp short_reason(%{message: m}) when is_binary(m) and m != "", do: m
-  defp short_reason(%{field: f, message: m}) when is_binary(m) and m == "", do: to_string(f)
-  defp short_reason(_), do: nil
+  # The reasons one error node names: its own message when it has one, else
+  # what it wraps (`errors:` on a class, `error:` on a Splode error, or the
+  # exception's own message).
+  defp reasons(%{errors: errors} = node) when is_list(errors) do
+    case own_reason(node) do
+      nil -> Enum.flat_map(errors, &reasons/1)
+      reason -> [reason]
+    end
+  end
+
+  defp reasons(node) do
+    case own_reason(node) do
+      nil -> cause_reasons(node)
+      reason -> [reason]
+    end
+  end
+
+  defp own_reason(%{message: m}) when is_binary(m) and m != "", do: m
+  defp own_reason(%{field: f, message: m}) when is_binary(m) and m == "", do: to_string(f)
+  defp own_reason(_), do: nil
+
+  defp cause_reasons(%{error: %{errors: errors}}) when is_list(errors),
+    do: Enum.flat_map(errors, &reasons/1)
+
+  defp cause_reasons(%{error: %{__exception__: true} = error}), do: [Exception.message(error)]
+  defp cause_reasons(%{error: message}) when is_binary(message) and message != "", do: [message]
+  defp cause_reasons(%{__exception__: true} = error), do: [Exception.message(error)]
+  defp cause_reasons(_), do: []
+
+  @doc false
+  # The refusal text a caller sees for an error; exposed for the formatter's test.
+  def format_refusal(reason), do: format(reason)
 end
