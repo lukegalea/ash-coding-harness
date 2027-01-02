@@ -450,6 +450,14 @@ defmodule Harness.Chaos.Scenario do
     2 * recovery_bound_ms(:generic)
   end
 
+  def recovery_bound_ms(:after_mission_verdict) do
+    # The stepper claims a mission run with the done-condition's lease: the vendor's default
+    # 300 s when the criteria read no checks, which is this scenario's locator criterion. The
+    # dead BEAM's lease therefore outlives the generic bound; the sweeps after it are the same.
+    t = Node.timings()
+    300_000 + 3 * 60_000 + 2 * t.peer_interval + 30_000
+  end
+
   def recovery_bound_ms(_point) do
     t = Node.timings()
     t.lease_ms + 3 * 60_000 + 2 * t.peer_interval + 30_000
