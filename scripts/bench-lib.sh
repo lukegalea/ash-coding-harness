@@ -31,6 +31,7 @@ BENCH_HIDE_PATHS=(
   harness/priv/bench/evaluate.exs
   harness/priv/bench/analyze_ab.exs
   "harness/priv/bench/foreign/*/reference.patch"
+  "harness/priv/bench/foreign/*/hidden"
   docs tickets RESUME.md acceptance
 )
 
@@ -173,6 +174,24 @@ protected_list_problem() {
 }
 
 BENCH_PROTECTED_LINES=()
+
+bench_pattern_hidden() { # a protected pattern that intentionally matches bench-hidden paths only
+  local pattern=$1 p prefix
+  case "$pattern" in scripts|scripts/) return 0 ;; esac
+  for p in "${BENCH_HIDE_PATHS[@]}"; do
+    case "$p" in
+      *[\*\?\[]*)
+        prefix=${p%%[\*\?\[]*}
+        case "$pattern" in "$prefix"*|"$p"*) return 0 ;; esac
+        ;;
+      *)
+        case "$pattern" in "$p"|"$p"/*|"$p"*) return 0 ;; esac
+        ;;
+    esac
+  done
+  return 1
+}
+
 bench_path_protected() {
   local path=$1 line pat flag=0
   for line in "${BENCH_PROTECTED_LINES[@]}"; do
@@ -331,7 +350,9 @@ bench_authority() {
     for p in "${manifest_paths[@]}"; do
       case "$p" in *"$line"*) matched=1; break ;; esac
     done
-    [ "$matched" -eq 1 ] || { echo "protected paths pattern matched no baseline file: $line"; return 0; }
+    [ "$matched" -eq 1 ] || bench_pattern_hidden "$line" || {
+      echo "protected paths pattern matched no baseline file: $line"; return 0
+    }
   done
 
   # Git reads are defended: no worktree config, replace refs, lazy fetch or filters can change the
