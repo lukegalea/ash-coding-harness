@@ -178,6 +178,43 @@ defmodule Harness.Exemplar.MissionTest do
     |> Ash.create!()
   end
 
+  defp lock_model_calls_writes do
+    parent = self()
+
+    task =
+      Task.async(fn ->
+        Harness.Repo.transaction(fn ->
+          Ecto.Adapters.SQL.query!(Harness.Repo, "LOCK TABLE model_calls IN SHARE MODE")
+          send(parent, {:model_calls_locked, self()})
+
+          receive do
+            :release -> :ok
+          end
+        end)
+      end)
+
+    assert_receive {:model_calls_locked, pid}, 1_000
+    {task, pid}
+  end
+
+  defp await_after_release(task, {lock, lock_pid}, label) do
+    case Task.yield(task, 1_000) do
+      nil ->
+        send(lock_pid, :release)
+        Task.await(lock, 2_000)
+        Task.await(task, 2_000)
+
+      other ->
+        send(lock_pid, :release)
+        Task.await(lock, 2_000)
+        _ = Task.yield(task, 0)
+
+        flunk(
+          "#{label} figures were read before the journal lock was released: #{inspect(other)}"
+        )
+    end
+  end
+
   defp check(run, mission),
     do: DoneCondition.check(run, mission, %{"value" => "SYNTHETIC summary"}, [])
 
@@ -473,6 +510,44 @@ defmodule Harness.Exemplar.MissionTest do
 
       assert Harness.Exemplar.Runner.model_calls(ctx.run, :control)["rows"] ==
                extras["judge_controls_calls"]["rows"]
+    end
+
+    test "the runner waits for judge journal writes before reading verdict, repeat and control figures",
+         ctx do
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+      assert {:ok, _judge} = Judge.fetch()
+      Harness.Exemplar.Judge.Chat.await_journal()
+
+      judged = Enum.find(ctx.mission.criteria, &(&1["id"] in Criteria.judged_ids()))
+
+      {:ok, record} =
+        DoneCondition.evidence(ctx.run, ctx.mission, %{"value" => "SYNTHETIC summary"}, [])
+
+      # Verdict figures wait for the verdict's pending journal writes.
+      lock = lock_model_calls_writes()
+      assert %{} = Judge.verdict(judged, ctx.run, evidence: {:ok, record})
+      task = Task.async(fn -> Harness.Exemplar.Runner.verdict_calls(ctx.run) end)
+      own = await_after_release(task, lock, "verdict")
+      assert own["rows"] > 0
+
+      # Repeat figures wait after the repeat calls.
+      lock = lock_model_calls_writes()
+
+      task =
+        Task.async(fn -> Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 0) end)
+
+      repeats = await_after_release(task, lock, "repeat")
+      assert repeats["judge_repeats_calls"]["rows"] > 0
+
+      # Control figures wait after the control calls.
+      lock = lock_model_calls_writes()
+
+      task =
+        Task.async(fn -> Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 0, 1) end)
+
+      controls = await_after_release(task, lock, "control")
+      assert controls["judge_controls_calls"]["rows"] > 0
     end
 
     test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",
