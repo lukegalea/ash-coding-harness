@@ -10,7 +10,7 @@ defmodule Harness.Drive.NoFilesTest do
   alias AshAgent.Run.Stepper
   alias Harness.Drive
   alias Harness.Execution.{AgentVersion, Identity, Run}
-  alias Harness.Mission.{Catalogue, Delegation, Workspace}
+  alias Harness.Mission.{Catalogue, Delegation, DoneCondition, Workspace}
   alias Harness.Repo
   alias Harness.TestSupport.ScriptedModel
 
@@ -294,6 +294,36 @@ defmodule Harness.Drive.NoFilesTest do
 
     assert {:error, {:tampered, _}} =
              Drive.decide(run_id, :accept, digest: diff.digest, actor: @owner)
+  end
+
+  test "the done-condition measures an empty diff by trees, not by the row list", %{
+    repo: repo,
+    key: key
+  } do
+    {:ok, %{workspace_id: wid}} = Drive.submit(@refactor_task, repo: repo, agent: key)
+
+    workspace = Ash.get!(Workspace, wid, actor: @owner)
+
+    {_out, 0} =
+      System.cmd("git", [
+        "-C",
+        workspace.path,
+        "config",
+        "--local",
+        "core.excludesFile",
+        Path.join(System.tmp_dir!(), "no-files-ignore")
+      ])
+
+    assert {:ok, diff} = Harness.Drive.Diff.read(workspace.path, workspace.base)
+    assert diff.files != []
+    assert diff.tree == diff.base_tree
+
+    mission = %{criteria: [], goal_item: nil, criteria_lock: "lock"}
+    run = %{subject_type: "Harness.Mission.Workspace", subject_id: wid}
+
+    assert {:ok, verdict} = DoneCondition.check(run, mission, %{}, [])
+    assert verdict["verdict"] == "review"
+    assert "no files changed" in (verdict["reasons"] || [])
   end
 
   test "a child run whose mission cannot be read is refused", %{repo: repo, key: key} do

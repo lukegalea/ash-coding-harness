@@ -563,6 +563,7 @@ defmodule Harness.DriveTest do
     end
 
     test "records the starting-tree check and shows it in status, runs and the verdict", %{
+      repo: repo,
       workspace: workspace,
       key: key
     } do
@@ -619,6 +620,8 @@ defmodule Harness.DriveTest do
                   override: %{kind: "refactoring", reason: "tidy the greeting helper"}
                 }
               }} = Drive.verdict(passed_id)
+
+      File.write!(Path.join(repo, "lib/drift.txt"), "a change to sign\n")
 
       {_stdout, stderr} =
         capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", passed_id]) end)
