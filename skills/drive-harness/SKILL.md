@@ -55,9 +55,12 @@ in `verdict`'s `answer`. The keys are `title`, `test`, `scope` (a list), `read_o
 
 A submit is refused when the task's visible check already passes on the starting tree: it cannot
 show that the change works. A documentation or refactoring task may override that with one line and
-a written reason, `check_already_passes: refactoring: <why>` (or `documentation: <why>`). An empty
-reason or another kind is refused; the override is part of the approved criterion and is shown in
-status, the verdict and the acceptance text.
+a written reason, `check_already_passes: refactoring: <why>` (or `documentation: <why>`). A
+`regression` task (the visible check is the repository's existing gate; a person accepts the diff)
+writes `check_already_passes: regression: <why>` and is not run through the starting-tree check at
+all — it is recorded as `not_run` and still runs in full at acceptance. An empty reason or another
+kind is refused; the override is part of the approved criterion and is shown in status, the verdict
+and the acceptance text.
 
 ```markdown
 ---

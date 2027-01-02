@@ -141,15 +141,26 @@ defmodule Harness.Drive do
 
   # A visible check that already passes on the starting tree cannot show that the
   # change works; refuse before any model call unless the task says it is a
-  # documentation or refactoring change and gives a reason.
+  # documentation, refactoring or regression change and gives a reason.
   defp check_starting_check(task, %{"result" => "passed"}) do
     case Map.get(task, :check_already_passes) do
       %{kind: kind, reason: reason}
-      when kind in ["documentation", "refactoring"] and is_binary(reason) and reason != "" ->
+      when kind in ["documentation", "refactoring", "regression"] and is_binary(reason) and
+             reason != "" ->
         :ok
 
       _ ->
         {:error, StartingCheck.passed_message()}
+    end
+  end
+
+  defp check_starting_check(task, %{"result" => "not_run"}) do
+    case Map.get(task, :check_already_passes) do
+      %{kind: "regression", reason: reason} when is_binary(reason) and reason != "" ->
+        :ok
+
+      _ ->
+        {:error, StartingCheck.not_run_message()}
     end
   end
 

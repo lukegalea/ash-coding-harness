@@ -13,10 +13,17 @@ defmodule Harness.Drive.StartingCheck do
       "this check already passed before the change, so it cannot show that the change works";
     * `"failed"` — the check ran and did not exit 0;
     * `"not_known"` — the check could not run (it timed out, was refused by a
-      closed view, named a missing command, or the task has no visible check).
+      closed view, named a missing command, or the task has no visible check);
+    * `"not_run"` — the check was not run before the change: the task declares a
+      `regression` override (its visible check is the repository's existing
+      gate, which passes on the starting tree by design). It runs in full at
+      acceptance.
 
   A result is never a verdict; a passing starting check refuses a submit unless
-  the task declares `check_already_passes` for documentation or refactoring.
+  the task declares `check_already_passes` for documentation, refactoring or
+  regression. A task that declares a `regression` override is not run through
+  the check at all: its declaration is recorded as `not_run` with the override
+  (documentation and refactoring still run their check).
   The result is a note for the person accepting the run.
   """
 
@@ -28,6 +35,7 @@ defmodule Harness.Drive.StartingCheck do
   @passed "this check already passed before the change, so it cannot show that the change works"
   @failed "this check did not pass before the change"
   @not_known "the starting-tree check result is not known"
+  @not_run "this check was not run before the change; the task declares that it already passes"
 
   @doc "The variables key the result is stored under."
   @spec key() :: String.t()
@@ -36,6 +44,10 @@ defmodule Harness.Drive.StartingCheck do
   @doc "The message shown when the starting-tree check already passed."
   @spec passed_message() :: String.t()
   def passed_message, do: @passed
+
+  @doc "The message shown when a declared regression check was not run."
+  @spec not_run_message() :: String.t()
+  def not_run_message, do: @not_run
 
   @doc """
   Run the task's visible check against `workspace` (a workspace struct/map with
@@ -50,6 +62,17 @@ defmodule Harness.Drive.StartingCheck do
     result =
       try do
         cond do
+          match?(%{"kind" => "regression"}, override(task)) ->
+            declared = override(task)
+
+            result(
+              "not_run",
+              @not_run,
+              Map.get(task, :test) || "declared",
+              nil,
+              "the task declares (regression) that its visible check already passes: #{declared["reason"]}"
+            )
+
           Map.get(task, :read_only, false) ->
             not_known("the task has no visible check")
 

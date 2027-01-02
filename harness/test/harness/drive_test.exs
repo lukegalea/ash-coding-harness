@@ -651,6 +651,47 @@ defmodule Harness.DriveTest do
       assert StartingCheck.view(%{variables: %{}}) |> Map.get(:result) == "not_known"
     end
 
+    test "a regressed gate is declared, not run before the change, and still runs at acceptance",
+         %{workspace: workspace, key: key} do
+      gate_task =
+        @task
+        |> String.replace("test -f lib/greeting.txt", "test -f lib/keep.txt")
+        |> String.replace(
+          "title: Add a greeting",
+          "title: Add a greeting\ncheck_already_passes: regression: the repository gate is the done check; a person accepts the diff"
+        )
+
+      assert {:ok, %{run_id: regression_id}} =
+               Drive.submit(gate_task, workspace: workspace.id, agent: key)
+
+      assert {:ok,
+              %{
+                starting_check: %{
+                  result: "not_run",
+                  message:
+                    "this check was not run before the change; the task declares that it already passes",
+                  override: %{
+                    kind: "regression",
+                    reason: "the repository gate is the done check; a person accepts the diff"
+                  }
+                }
+              }} = Drive.status(regression_id)
+
+      assert {:ok,
+              %{
+                starting_check: %{
+                  result: "not_run",
+                  override: %{kind: "regression"}
+                }
+              }} = Drive.verdict(regression_id)
+
+      {_stdout, stderr} =
+        capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", regression_id]) end)
+
+      assert stderr =~ "# starting check: this check was not run before the change"
+      assert stderr =~ "# override declared: regression: the repository gate is the done check"
+    end
+
     test "a run the checks cannot decide waits for review; accept is bound to the diff the person read",
          %{repo: repo, key: key, workspace: workspace} do
       # No check records: the test criterion is unknown, and unknown never passes.
@@ -2755,7 +2796,9 @@ defmodule Harness.DriveTest do
 
       test "a declared sandbox check, record #{mode}: lands or refuses by the sandbox record",
            %{repo: repo, key: key, worktrees: wts} do
-        mode = @mode
+        # Through String.to_atom so the compiler's type checker does not narrow `mode` to this
+        # test's literal and warn that the other `case` clauses can never match.
+        mode = String.to_atom(Atom.to_string(@mode))
         sandbox_checks!(mode)
 
         task =
@@ -3492,7 +3535,7 @@ defmodule Harness.DriveTest do
       assert {:ok, %{status: :completed}} =
                Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
 
-      assert {:ok, %{commit: sha, branch: "main"}} = Drive.land(run_id, task: @task)
+      assert {:ok, %{commit: _sha, branch: "main"}} = Drive.land(run_id, task: @task)
       assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/kept.txt"
 
       refute String.contains?(
@@ -3502,7 +3545,7 @@ defmodule Harness.DriveTest do
     end
 
     test "a multi-commit branch protects the owner's ignored file at an added path (review re-test 2)",
-         %{repo: repo, key: key, worktrees: worktrees} do
+         %{key: key, worktrees: worktrees} do
       second = git_repo!()
       File.mkdir_p!(Path.join(second, "lib/local"))
       File.write!(Path.join(second, ".gitignore"), "lib/local/kept.txt\n")

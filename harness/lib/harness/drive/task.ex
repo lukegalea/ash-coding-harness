@@ -43,10 +43,13 @@ defmodule Harness.Drive.Task do
       The harness's own variables (`HARNESS_*`) cannot be declared: a refusal names the
       variable, never its value. A read-only task has no env.
     * `check_already_passes`: an override for a task whose visible check already passes on the
-      starting tree (`documentation` or `refactoring` only), written on one line with a reason:
-      `check_already_passes: refactoring: <why>`. It is part of the approved criterion (the
-      criterion lock) and is shown in status, the verdict and the acceptance text. An empty
-      reason or another kind is refused.
+      starting tree (`documentation`, `refactoring` or `regression` only), written on one line
+      with a reason: `check_already_passes: refactoring: <why>`. A `regression` check is the
+      repository's existing gate, which passes before the change by design: the change is a
+      work item judged by a person accepting its diff. The starting-tree check is not run when
+      the task declares this. It is part of the approved criterion (the criterion lock) and is
+      shown in status, the verdict and the acceptance text. An empty reason or another kind is
+      refused.
     * `base`: the commit-ish the checkout is cut from (a chained task names the branch of the
       task before it), instead of `HEAD`. A submit that names another base is refused.
     * `sandbox`: a named check on the sandbox runner (`Harness.Mission.Sandbox`), as two fields:
@@ -403,7 +406,7 @@ defmodule Harness.Drive.Task do
   end
 
   # `check_already_passes: refactoring: <why>` is one line: kind and a written reason;
-  # only documentation and refactoring may already pass their check.
+  # only documentation, refactoring and regression may already pass their check.
   defp check_already_passes(%{"check_already_passes" => nil}), do: {nil, []}
 
   defp check_already_passes(%{"check_already_passes" => value}) when is_binary(value) do
@@ -413,10 +416,10 @@ defmodule Harness.Drive.Task do
         reason = String.trim(reason)
 
         cond do
-          kind not in ["documentation", "refactoring"] ->
+          kind not in ["documentation", "refactoring", "regression"] ->
             {nil,
              [
-               "check_already_passes is only allowed for documentation or refactoring, not #{inspect(kind)}"
+               "check_already_passes is only allowed for documentation, refactoring or regression, not #{inspect(kind)}"
              ]}
 
           reason == "" ->
