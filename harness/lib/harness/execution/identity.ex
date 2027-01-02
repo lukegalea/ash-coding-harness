@@ -21,6 +21,15 @@ defmodule Harness.Execution.Identity do
 
   `owner_label/0` is how a receipt names the owner: `config :harness, :owner_label` when
   it is set, the id otherwise.
+
+  ## The service principal
+
+  A version published with an automation authority (`AshAgent.AgentVersion`,
+  `authority: %{"type" => "automation", "name" => name}`) has its runs act as that
+  service principal: `%{type: :automation, id: name, on_behalf_of: <starter>, agent: <key>}`,
+  not as the person who started them. Its actor is an automation principal with the
+  harness's one role (`"owner"`), named in every row it writes, and the person-only acts
+  (`accept`, `decide`, `approve`) refuse it by its type.
   """
   @behaviour AshAgent.ExecutionIdentity
 
@@ -65,8 +74,20 @@ defmodule Harness.Execution.Identity do
     {:ok, %{type: :person, id: id}}
   end
 
-  def principal_for(%{type: :automation, id: id} = actor, _context) do
-    {:ok, Map.put(%{type: :automation, id: id}, :on_behalf_of, Map.get(actor, :on_behalf_of))}
+  def principal_for(%{type: :automation, id: id} = actor, _context) when is_binary(id) do
+    principal = %{type: :automation, id: id}
+
+    principal =
+      case Map.get(actor, :on_behalf_of) do
+        person when is_binary(person) -> Map.put(principal, :on_behalf_of, person)
+        _none -> principal
+      end
+
+    {:ok,
+     case Map.get(actor, :agent) do
+       agent when is_binary(agent) -> Map.put(principal, :agent, agent)
+       _none -> principal
+     end}
   end
 
   def principal_for(_other, _context) do
@@ -79,8 +100,29 @@ defmodule Harness.Execution.Identity do
       %{type: :person, id: id} ->
         {:ok, %{id: id, type: :person, roles: roles(id)}}
 
+      %{type: :automation, id: id} = principal when is_binary(id) ->
+        {:ok, service_actor(principal)}
+
       _other ->
         {:error, :no_principal}
+    end
+  end
+
+  # A service principal: the automation actor the harness's one-role policies let act
+  # (`roles: ["owner"]`) and the person-only acts still refuse (`type: :automation`),
+  # built from the stored principal so `principal_of/1` reads it back unchanged.
+  defp service_actor(principal) do
+    actor = %{id: principal.id, type: :automation, roles: ["owner"]}
+
+    actor =
+      case Map.get(principal, :on_behalf_of) do
+        person when is_binary(person) -> Map.put(actor, :on_behalf_of, person)
+        _none -> actor
+      end
+
+    case Map.get(principal, :agent) do
+      agent when is_binary(agent) -> Map.put(actor, :agent, agent)
+      _none -> actor
     end
   end
 
@@ -89,19 +131,76 @@ defmodule Harness.Execution.Identity do
     {:ok, %{type: :person, id: id}}
   end
 
+  def principal_of(%{type: :automation, id: id} = actor) when is_binary(id) do
+    principal = %{type: :automation, id: id}
+
+    principal =
+      case Map.get(actor, :on_behalf_of) do
+        person when is_binary(person) -> Map.put(principal, :on_behalf_of, person)
+        _none -> principal
+      end
+
+    {:ok,
+     case Map.get(actor, :agent) do
+       agent when is_binary(agent) -> Map.put(principal, :agent, agent)
+       _none -> principal
+     end}
+  end
+
   def principal_of(_other) do
     :error
   end
 
+  # A run acts as the person who started it, unless the version was published with an
+  # automation authority (`authority: %{"type" => "automation", "name" => name}`): then
+  # it acts as that service principal, named by the version and carrying the agent key,
+  # on behalf of the person who started it when a person did.
   @impl true
-  def run_principal(actor, _agent_version, _context) do
-    # P2: the owner starts anything; the run executes as the requester.
-    principal_for(actor, %{})
+  def run_principal(actor, agent_version, _context) do
+    case authority(agent_version) do
+      {:automation, name} -> service_principal(actor, name, Map.get(agent_version, :key))
+      :requester -> principal_for(actor, %{})
+    end
+  end
+
+  defp authority(%{authority: %{type: :automation, name: name}}) when is_binary(name),
+    do: {:automation, name}
+
+  defp authority(%{authority: %{"type" => "automation", "name" => name}}) when is_binary(name),
+    do: {:automation, name}
+
+  defp authority(_version), do: :requester
+
+  defp service_principal(actor, name, key) do
+    principal = %{type: :automation, id: name}
+    principal = if is_binary(key), do: Map.put(principal, :agent, key), else: principal
+
+    case actor do
+      %{type: :person, id: id} when is_binary(id) ->
+        {:ok, Map.put(principal, :on_behalf_of, id)}
+
+      %{type: :automation} = automation ->
+        case Map.get(automation, :on_behalf_of) do
+          person when is_binary(person) -> {:ok, Map.put(principal, :on_behalf_of, person)}
+          _none -> {:ok, principal}
+        end
+
+      nil ->
+        {:ok, principal}
+
+      _other ->
+        {:error, :no_principal}
+    end
   end
 
   @impl true
   def requester_for(%{executing_principal: %{type: :person, id: id}}) do
     {:ok, %{id: id, type: :person, roles: roles(id)}}
+  end
+
+  def requester_for(%{executing_principal: %{type: :automation, id: id} = principal})
+      when is_binary(id) do
+    {:ok, service_actor(principal)}
   end
 
   def requester_for(_other) do
