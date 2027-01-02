@@ -40,6 +40,8 @@ for t in "${tickets[@]}"; do
   [ -n "$setup" ] && git -C "$AGENT" apply "$MISSION/$setup"
   baseline_info=$(bench_hide_and_baseline "$AGENT") || { echo "$t: baseline failed"; continue; }
   base=$(printf '%s\n' "$baseline_info" | sed -n '1p')
+  BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
+  BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
   variants=(baseline)
   [ -n "$VARIANTS" ] && for f in "$VARIANTS/$prefix".*.patch; do [ -e "$f" ] && variants+=("$(basename "$f" .patch | sed "s/^$prefix\.//")"); done
   for v in "${variants[@]}"; do

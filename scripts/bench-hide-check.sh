@@ -60,6 +60,7 @@ for id in $ids; do
   baseline_info=$(bench_hide_and_baseline "$WT") || { bad "$id: baseline failed"; continue; }
   BASE=$(printf '%s\n' "$baseline_info" | sed -n '1p')
   BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
+  BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
 
   # (a)
   for p in "${BENCH_HIDE_PATHS[@]}"; do

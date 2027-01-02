@@ -232,36 +232,12 @@ if [ "${1:-}" = --check-arms ]; then
   exit 0
 fi
 
-# Stop only the process group started for one agent run. The group id is recorded by the
-# launch wrapper (setsid), the members and start times are snapshotted before TERM, and KILL
-# only matches the same pid with the same start time. Best effort while driver and agent
-# share one user; not a security boundary.
-stop_agent_group() { # <pgid>
-  local pgid=${1:-} d pid line rest st pp pgrp sess tty tpg flags minflt cminflt majflt cmajflt
-  local ut stt cut cst pri nic nt itr start rest2
-  local -a entries=()
-  [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ] || return 0
-  for d in /proc/[0-9]*; do
-    pid=${d#/proc/}
-    [ -r "$d/stat" ] || continue
-    IFS= read -r line < "$d/stat" 2>/dev/null || continue
-    rest=${line##*) }
-    read -r st pp pgrp sess tty tpg flags minflt cminflt majflt cmajflt ut stt cut cst pri nic nt itr start rest2 <<< "$rest"
-    [ "$pgrp" = "$pgid" ] && entries+=("$pid:$start")
-  done
-  [ "${#entries[@]}" -gt 0 ] || return 0
-  kill -TERM -- "-$pgid" 2>/dev/null || true
-  sleep 1
-  for line in "${entries[@]}"; do
-    pid=${line%%:*}
-    local want=${line#*:}
-    [ -r "/proc/$pid/stat" ] || continue
-    IFS= read -r rest < "/proc/$pid/stat" 2>/dev/null || continue
-    rest=${rest##*) }
-    read -r st pp pgrp sess tty tpg flags minflt cminflt majflt cmajflt ut stt cut cst pri nic nt itr start rest2 <<< "$rest"
-    [ "$start" = "$want" ] && kill -KILL "$pid" 2>/dev/null || true
-  done
-  return 0
+# Shared launch used by both arms and exercised by --smoke. Runs in the given cwd with a
+# timeout; returns the command's exit code (124 on timeout).
+bench_launch() { # <cwd> <stdout> <stderr> <timeout_s> <cmd...>
+  local cwd=$1 out=$2 err=$3 secs=$4
+  shift 4
+  (cd "$cwd" && timeout "$secs" "$@" > "$out" 2> "$err")
 }
 
 # --- --smoke: the standing self-test ------------------------------------------------------------
@@ -331,24 +307,14 @@ if [ "${1:-}" = --smoke ]; then
     [ "${got:-0}" -ge "$want" ] || SMOKE_FAIL "helper-use-$fn"
     n=$((n + 1))
   done
-  # stop_agent_group is exercised on a real process group: only its group dies.
-  sleep 30 & unrelated=$!
-  (setsid bash -c 'printf "%s\n" "$$" > "$1"; exec sleep 30' _ "$S/pgid" >/dev/null 2>&1 &)
-  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$S/pgid" ] && break; sleep 0.2 2>/dev/null || sleep 1; done
-  pgid=$(cat "$S/pgid" 2>/dev/null || true)
-  stop_agent_group "$pgid"
-  if [ -n "$pgid" ] && kill -0 "$pgid" 2>/dev/null; then
-    kill "$unrelated" 2>/dev/null || true
-    SMOKE_FAIL stop-group
-  fi
-  kill -0 "$unrelated" 2>/dev/null || { SMOKE_FAIL stop-unrelated; }
-  kill "$unrelated" 2>/dev/null || true
-  n=$((n + 1))
-  for fn in arm_tickets; do
-    gets=$(awk -v fn="$fn" '$0 ~ "^" fn "\\(\\)" {inside=1} inside && /stop_agent_group/ {count++} inside && /^}/ {print count+0; exit}' "$SELF")
-    [ "${gets:-0}" -ge 2 ] || SMOKE_FAIL "stop-use-$fn"
-    n=$((n + 1))
-  done
+  # Exercise the same launch helper the arms call; a stub catches a broken wrapper.
+  rc=0
+  bench_launch "$S" "$S/launch.out" "$S/launch.err" 5 sh -c 'printf launched; exit 7' || rc=$?
+  [ "$rc" -eq 7 ] && [ "$(cat "$S/launch.out")" = launched ] || SMOKE_FAIL launch-rc
+  rc=0
+  bench_launch "$S" "$S/launch.out" "$S/launch.err" 1 sleep 5 || rc=$?
+  [ "$rc" -eq 124 ] || SMOKE_FAIL launch-timeout
+  n=$((n + 2))
   cat > "$S/set.json" <<'JSON'
 {"version":1,"templates":[{"key":"script:none","check":"script","files":"none","mechanisms":{},"mechanism_calls":0,"envelope":{},"runs":1,"provenance":[],"version":1}]}
 JSON
@@ -677,7 +643,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
 
   # ticket list (AB_TICKETS filter)
   local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth auth_pre status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after fx_edited refusal
-  local baseline_info pgid_file agent_pgid dpid
+  local baseline_info dpid
   for tf in $all_tickets; do
     id="$(basename "$tf" .md)"
     if [ -n "${AB_TICKETS:-}" ]; then
@@ -723,7 +689,8 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
       || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline failed"; continue; }
     BASE_SHA=$(printf '%s\n' "$baseline_info" | sed -n '1p')
     BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
-    if [ -z "$BASE_SHA" ] || [ -z "$BENCH_MANIFEST_HASH" ]; then
+    BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
+    if [ -z "$BASE_SHA" ] || [ -z "$BENCH_MANIFEST_HASH" ] || [ -z "$BENCH_GITLINK_TEXT" ]; then
       append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline incomplete"
       continue
     fi
@@ -748,18 +715,13 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         # scripts) at the pristine checkout, as the evaluator reads them, not at the
         # worktree the agent edits.
         mflag=""; [ "$kind" = harness-mission ] && mflag=1
-        pgid_file="$SCRATCH/agent-pgid-r$REP-$arm-$id"
-        rm -f "$pgid_file"
-        (cd "$wt/harness" && \
-         PGID_FILE="$pgid_file" HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
-         HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
-         HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
-         HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
-         HARNESS_NO_INTROSPECT="$nointrospect" \
-         setsid -w bash -c 'printf "%s\n" "$$" > "$PGID_FILE"; shift; exec "$@"' _ \
-         timeout 3000 env $ARM_ENV HARNESS_SUCCESS_PATTERNS="$([ "$kind" = harness-patterns ] && echo 1 || echo 0)" mix run "$RUN_SCRIPT" > "$SCRATCH/run-r$REP-$arm-$id.log" 2>&1)
-        agent_pgid=$(cat "$pgid_file" 2>/dev/null || true)
-        stop_agent_group "$agent_pgid"
+        bench_launch "$wt/harness" "$SCRATCH/run-r$REP-$arm-$id.log" /dev/null 3000 \
+          env $ARM_ENV HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
+          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
+          HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
+          HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
+          HARNESS_NO_INTROSPECT="$nointrospect" \
+          HARNESS_SUCCESS_PATTERNS="$([ "$kind" = harness-patterns ] && echo 1 || echo 0)" mix run "$RUN_SCRIPT"
         bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${ARM_LABEL}".tsv 2>/dev/null | tail -1)
         if [ -z "$bench_row" ]; then
           refusal=$(grep -m1 '^BENCH REFUSE' "$SCRATCH/run-r$REP-$arm-$id.log" 2>/dev/null)
@@ -810,24 +772,19 @@ $prompt"
         fi
         tr="$TRACES/$REP-$arm-$id.jsonl"
         start=$(date +%s%3N)
-        pgid_file="$SCRATCH/agent-pgid-r$REP-$arm-$id"
-        rm -f "$pgid_file"
         # Both omp arms work in the Mix project ($wt/harness), not the repo
         # root: the workbench resolves its project from omp's cwd
         # (`<cwd>/mix.exs`, `<cwd>/.omp/ex-workbench.json`) with no
         # project-root setting, so at the root every workbench call failed
         # "not a Mix project" (one fire: 15/15, the omp-wb arm was inert). The
         # plain arm moves too, so the arms still differ only in the tooling.
-        (cd "$wt/harness" && PGID_FILE="$pgid_file" PGDATABASE="$OMPDB" \
-          setsid -w bash -c 'printf "%s\n" "$$" > "$PGID_FILE"; shift; exec "$@"' _ \
-          timeout 3000 "$OMP_BIN" -p --profile="$OMP_PROFILE" \
+        rc=0
+        bench_launch "$wt/harness" "$tr" "$TRACES/$REP-$arm-$id.err" 3000 \
+          env PGDATABASE="$OMPDB" "$OMP_BIN" -p --profile="$OMP_PROFILE" \
           --mode json --no-session --no-title --auto-approve --max-time 45m \
           --config "$OMP_CONFIG" --model "$OMP_MODEL" \
-          --cwd "$wt/harness" "${flags[@]}" "$prompt" > "$tr" 2> "$TRACES/$REP-$arm-$id.err")
-        rc=$?
+          --cwd "$wt/harness" "${flags[@]}" "$prompt" || rc=$?
         end=$(date +%s%3N); wall=$((end - start))
-        agent_pgid=$(cat "$pgid_file" 2>/dev/null || true)
-        stop_agent_group "$agent_pgid"
         steps=na
         tools=$(omp_tools "$tr")
         tokens=$(omp_usage "$tr")
@@ -890,8 +847,14 @@ arm_finish() { # <arm>
   arm_context "$arm"
   local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} base=${S_BASE[$arm]}
 
-  # teardown (the last ticket left the worktree as a standalone repository: reattach it to
-  # the shared repository so `git worktree remove` and the workspace teardown find it)
+  # Stop the daemon and drop the database before returning even if the worktree link
+  # has been lost; then reattach the shared repository link from memory before git.
+  if [ "$base" = omp-wb ]; then
+      kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null; rm -f /tmp/harness-daemon-4197.pid
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+  elif [ "$base" = omp-plain ]; then
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+  fi
   bench_attach "$wt" || { echo "arm_finish: worktree link could not be attached" >&2; return 1; }
   if is_harness_arm "$base"; then
       # From $HARNESS, not the worktree: a worktree whose deps link is gone
@@ -899,15 +862,9 @@ arm_finish() { # <arm>
       # reused by the next fire (A0b, 12-03).
       (cd "$HARNESS" && HARNESS_MISSION_KEY="$HKEY" timeout 600 mix run priv/p3/teardown.exs \
         > "$SCRATCH/teardown-r$REP-$arm.log" 2>&1) || true
-  elif [ "$base" = omp-wb ]; then
-      kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null; rm -f /tmp/harness-daemon-4197.pid
+  elif [ "$base" = omp-wb ] || [ "$base" = omp-plain ]; then
       git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
       git worktree prune; git branch -D "ws-$(basename "$wt")" 2>/dev/null
-      dropdb --if-exists "$OMPDB" 2>/dev/null
-  elif [ "$base" = omp-plain ]; then
-      git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
-      git worktree prune; git branch -D "ws-$(basename "$wt")" 2>/dev/null
-      dropdb --if-exists "$OMPDB" 2>/dev/null
   fi
   echo "== ARM $arm done"
 }

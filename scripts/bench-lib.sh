@@ -203,7 +203,7 @@ bench_path_protected() {
         ;;
       *)
         pat=$line
-        case "$path" in *"$pat"*) flag=1 ;; esac
+        case "$path" in "$pat"*) flag=1 ;; esac
         ;;
     esac
   done
@@ -241,15 +241,22 @@ bench_hide_scripts() {
 # worktree is still attached). Needed before any `git -C <wt>` that names a commit of the
 # shared repository (the per-ticket reset to the pre-fixture commit) and before teardown.
 bench_attach() {
-  local wt=$1 link
+  local wt=$1 expected=${2:-${BENCH_GITLINK_TEXT:-}} link
   link=$(bench_gitlink_path "$wt")
-  if [ -f "$wt/.git" ] && [ ! -f "$link" ]; then return 0; fi
-  if [ ! -f "$link" ]; then
-    echo "bench_attach: no stashed git link for $wt" >&2
+  if [ -n "$expected" ]; then
+    if [ -f "$link" ] && [ "$(cat "$link")" != "$expected" ]; then
+      echo "bench_attach: stashed git link changed for $wt" >&2
+      return 1
+    fi
+    rm -rf "${wt:?}/.git"
+    printf '%s\n' "$expected" > "$wt/.git" || return 1
+    rm -f "$link"
+  elif [ -f "$wt/.git" ] && grep -q '^gitdir: ' "$wt/.git" 2>/dev/null; then
+    return 0
+  else
+    echo "bench_attach: no recorded git link for $wt" >&2
     return 1
   fi
-  rm -rf "${wt:?}/.git"
-  mv "$link" "$wt/.git"
   # The shared repository may have pruned this worktree's admin entry while
   # the link was stashed (any `git worktree prune` on the shared repository
   # sees a hidden worktree as stale — its `.git` is absent by design). The
@@ -265,7 +272,7 @@ bench_attach() {
 # bench_hide_and_baseline <worktree> -> prints the baseline commit sha (a commit of the
 # worktree's own, standalone repository).
 bench_hide_and_baseline() {
-  local wt=$1 p q link sha manifest_hash
+  local wt=$1 p q link sha manifest_hash link_text
   for p in "${BENCH_HIDE_PATHS[@]}"; do
     if [[ "$p" == *[\*\?\[]* ]]; then
       for q in "${wt:?}"/$p; do
@@ -279,6 +286,11 @@ bench_hide_and_baseline() {
   link=$(bench_gitlink_path "$wt")
   mkdir -p "$BENCH_GITLINK_DIR" || return 1
   if [ -f "$wt/.git" ]; then
+    link_text=$(cat "$wt/.git") || return 1
+    case "$link_text" in
+      gitdir:*) : ;;
+      *) echo "bench_hide_and_baseline: invalid git link in $wt" >&2; return 1 ;;
+    esac
     mv "$wt/.git" "$link" || return 1
   elif [ -d "$wt/.git" ] && [ ! -f "$link" ]; then
     # Already standalone (a repeat call): the original link is gone; refuse rather than guess.
@@ -296,7 +308,7 @@ bench_hide_and_baseline() {
   sha=$(git -C "$wt" rev-parse HEAD) || return 1
   bench_write_baseline_manifest "$wt" || return 1
   manifest_hash=$(sha256sum "$(bench_baseline_manifest_path "$wt")" | awk '{print $1}') || return 1
-  printf '%s\n%s\n' "$sha" "$manifest_hash"
+  printf '%s\n%s\n%s\n' "$sha" "$manifest_hash" "$link_text"
 }
 
 # bench_authority <worktree> <baseline sha> <protected paths file> -> violation text, or nothing.
@@ -445,7 +457,7 @@ bench_authority() {
     bench_path_protected "$rel" || continue
     hit="${hit:+$hit
 }$rel"
-  done < <(find "$wt" \( -name .git -o -name deps -o -name _build -o -name vendor \) -prune -o \( -type f -o -type l \) -print0 2>/dev/null)
+  done < <(find "$wt" \( -path "$wt/.git" -o -path "$wt/vendor" -o -path "$wt/harness/deps" -o -path "$wt/harness/_build" \) -prune -o \( -type f -o -type l \) -print0 2>/dev/null)
 
   [ -n "$hit" ] && echo "protected paths touched: $hit"
   return 0
