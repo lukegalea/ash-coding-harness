@@ -114,10 +114,14 @@ defmodule Harness.Exemplar.Judge.Chat do
   end
 
   # The judge's HTTP seam, wrapped: every chat call (a decision or a verdict) is
-  # journaled as a `Harness.ModelCall` row carrying the judge's purpose and, when it
-  # runs inside a run's judge call (`Harness.Mission.Judge` tags the run), the run id,
-  # so a mission's cost surface includes judging. When the judge is stubbed (`http:`),
-  # the stub's answer is journaled too. A journal failure never changes the answer.
+  # journaled as a `Harness.ModelCall` row carrying the judge's purpose and, when the
+  # judge runs for a run (`Harness.Mission.Judge.verdict/3` binds the run), the run
+  # id (`Harness.Mission.Judge.Runs`), so a run's cost surface includes judging. When
+  # the judge is stubbed (`http:`), the stub's answer is journaled too. The write
+  # runs in a task of its own (it never counts toward the judge's timeout), and a
+  # failed write is logged, never raised and never changes the answer.
+  require Logger
+
   defp journaled_http(model, stub) do
     send = stub || (&raw/1)
 
@@ -151,77 +155,129 @@ defmodule Harness.Exemplar.Judge.Chat do
 
   defp journal(model, request, result) do
     case get_in(request, [:json, "response_format", "json_schema", "name"]) do
-      name when is_binary(name) -> write_journal(model, request.json, name, result)
-      _other -> :ok
+      name when is_binary(name) ->
+        params = %{
+          caller: "judge.#{name}",
+          model: model,
+          run_id: Harness.Mission.Judge.Runs.lookup(),
+          input: Map.take(request.json, ["model", "max_tokens", "temperature", "messages"]),
+          result: result
+        }
+
+        case Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fn ->
+               write_journal(params)
+             end) do
+          {:ok, _pid} ->
+            :ok
+
+          {:error, reason} ->
+            Logger.warning("judge journal: no task to write the call (#{inspect(reason)})")
+        end
+
+      _other ->
+        :ok
     end
-  rescue
-    _error -> :ok
-  catch
-    _kind, _reason -> :ok
   end
 
-  defp write_journal(model, json, purpose, result) do
-    caller = "judge.#{purpose}"
-    input = Map.take(json, ["model", "max_tokens", "temperature", "messages"])
+  @doc "Waits until the judge's journal writes have finished (tests)."
+  @spec await_journal(pos_integer()) :: :ok
+  def await_journal(timeout_ms \\ 5_000) do
+    do_await_journal(System.monotonic_time(:millisecond) + timeout_ms)
+  end
 
-    with {:ok, record} <-
-           Ash.create(
-             Harness.ModelCall,
-             %{caller: caller, model: model, input: input},
-             action: :open,
-             actor: Harness.Execution.Identity.owner_actor()
-           ) do
-      close_journal(record, model, result)
+  defp do_await_journal(deadline) do
+    if Task.Supervisor.children(Harness.Exemplar.Judge.TaskSupervisor) == [] or
+         System.monotonic_time(:millisecond) >= deadline do
+      :ok
+    else
+      Process.sleep(10)
+      do_await_journal(deadline)
     end
   end
 
-  defp close_journal(record, model, {:ok, %{status: status, body: body}})
-       when status in 200..299 and is_map(body) do
-    usage = usage(body["usage"])
+  defp write_journal(params) do
     actor = Harness.Execution.Identity.owner_actor()
 
-    with {:ok, _} <-
-           Ash.update(record, %{status: :completed, output: body, usage: usage},
-             action: :finalize,
-             actor: actor
-           ) do
-      price = price(model)
+    case Ash.create(
+           Harness.ModelCall,
+           Map.take(params, [:caller, :model, :input, :run_id]),
+           action: :open,
+           actor: actor
+         ) do
+      {:ok, record} ->
+        close_journal(record, params.model, params.result, actor)
 
-      cost =
-        Harness.Model.Cost.micro_usd(price, %{
-          input: usage[:input_tokens] || 0,
-          cached: usage[:cached_tokens] || 0,
-          output: usage[:output_tokens] || 0
-        })
+      {:error, error} ->
+        Logger.warning("judge journal: the call row was not opened: #{inspect(error)}")
+    end
+  rescue
+    error -> Logger.warning("judge journal: #{Exception.message(error)}")
+  catch
+    kind, reason -> Logger.warning("judge journal: #{inspect({kind, reason})}")
+  end
 
-      Ash.update(
-        record,
-        %{
-          cost_micro_usd: cost,
-          served_model: body["model"],
-          served_provider: body["provider"],
-          finish_reason: finish_reason(body)
-        },
-        action: :record_usage,
-        actor: actor
-      )
+  defp close_journal(record, model, {:ok, %{status: status, body: body}}, actor)
+       when status in 200..299 and is_map(body) do
+    usage = usage(body["usage"])
+
+    case Ash.update(record, %{status: :completed, output: body, usage: usage},
+           action: :finalize,
+           actor: actor
+         ) do
+      {:ok, _} ->
+        record_usage(record, model, body, usage, actor)
+
+      {:error, error} ->
+        Logger.warning("judge journal: the call row was not completed: #{inspect(error)}")
     end
 
     :ok
   end
 
-  defp close_journal(record, _model, result) do
-    Ash.update(
-      record,
-      %{status: :failed, error: String.slice(inspect(result), 0, 255)},
-      action: :finalize,
-      actor: Harness.Execution.Identity.owner_actor()
-    )
+  defp close_journal(record, _model, result, actor) do
+    case Ash.update(record, %{status: :failed, error: failure(result)},
+           action: :finalize,
+           actor: actor
+         ) do
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning("judge journal: the failed call was not recorded: #{inspect(error)}")
+    end
 
     :ok
   end
 
-  # The chat response's usage in the journal's shape (`record_usage`'s usage map).
+  defp record_usage(record, model, body, usage, actor) do
+    case Ash.update(
+           record,
+           %{
+             cost_micro_usd: cost(model, usage),
+             served_model: body["model"],
+             served_provider: body["provider"],
+             finish_reason: finish_reason(body)
+           },
+           action: :record_usage,
+           actor: actor
+         ) do
+      {:ok, _} ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning("judge journal: the call's usage was not recorded: #{inspect(error)}")
+    end
+  end
+
+  # A failed answer's journal error names only the status or the transport class,
+  # never the response text.
+  defp failure({:ok, %{status: status}}) when is_integer(status), do: "http #{status}"
+  defp failure({:error, reason}) when is_atom(reason), do: "transport #{reason}"
+  defp failure({:error, %{reason: reason}}) when is_atom(reason), do: "transport #{reason}"
+  defp failure(_other), do: "no answer"
+
+  # The chat response's usage in the journal's shape (`record_usage`'s usage map),
+  # or nil when the answer reports none: an unknown usage leaves the cost unknown.
   defp usage(%{} = usage) do
     %{
       input_tokens: usage["prompt_tokens"],
@@ -231,8 +287,16 @@ defmodule Harness.Exemplar.Judge.Chat do
     }
   end
 
-  defp usage(_none) do
-    %{input_tokens: nil, output_tokens: nil, cached_tokens: nil, reasoning_tokens: nil}
+  defp usage(_none), do: nil
+
+  defp cost(_model, nil), do: nil
+
+  defp cost(model, usage) do
+    Harness.Model.Cost.micro_usd(price(model), %{
+      input: usage[:input_tokens] || 0,
+      cached: usage[:cached_tokens] || 0,
+      output: usage[:output_tokens] || 0
+    })
   end
 
   defp finish_reason(%{"choices" => [%{"finish_reason" => reason} | _]}) when is_binary(reason),

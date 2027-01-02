@@ -163,7 +163,7 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert reason =~ "the judge is unavailable"
   end
 
-  test "each judge chat call is journaled as a model call at list price" do
+  test "each judge chat call is journaled as a model call against the run, at list price" do
     model = "deepseek/deepseek-v4.1-flash-1017"
 
     usage = %{
@@ -191,20 +191,57 @@ defmodule Harness.Exemplar.JudgeChatTest do
       ]
     )
 
-    assert %{"verdict" => "review"} = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+    run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+    assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+    Chat.await_journal()
 
     rows =
-      Harness.ModelCall
-      |> Ash.Query.filter(contains(caller, "judge.") and model == ^model)
-      |> Ash.read!(authorize?: false)
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
 
     assert [_ | _] = rows
     assert Enum.all?(rows, &(&1.caller in ["judge.decision", "judge.verdict"]))
     assert Enum.all?(rows, &(&1.status == :completed))
     # 1,000 in at $0.02/M + 500 out at $0.20/M = 120 micro-dollars a call
     assert Enum.all?(rows, &(&1.cost_micro_usd == 120))
-    assert Enum.any?(rows, &(&1.caller =~ "decision"))
-    assert Enum.any?(rows, &(&1.caller =~ "verdict"))
+
+    report = Harness.Exemplar.Runner.model_calls(run)
+    assert report["rows"] == length(rows)
+    assert report["cost_micro_usd"] == 120 * length(rows)
+  end
+
+  test "an answer with no usage leaves its cost unknown, not zero" do
+    configure(stub())
+    run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+    assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+    Chat.await_journal()
+
+    rows =
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+
+    assert [_ | _] = rows
+    assert Enum.all?(rows, &(&1.status == :completed))
+    assert Enum.all?(rows, &(&1.cost_micro_usd == nil))
+  end
+
+  test "a failed answer is journaled with its status only, not the response text" do
+    configure(fn _request ->
+      {:ok, %{status: 500, body: %{"error" => "the-internal-response-text"}}}
+    end)
+
+    run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+
+    assert %{"verdict" => "insufficient"} =
+             Judge.verdict(@criterion, run, evidence: {:ok, record()})
+
+    Chat.await_journal()
+
+    rows =
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+
+    assert [_ | _] = rows
+    assert Enum.all?(rows, &(&1.status == :failed))
+    assert Enum.all?(rows, &(&1.error == "http 500"))
+    refute Enum.any?(rows, &(&1.error =~ "the-internal-response-text"))
   end
 
   test "an unset key is refused at load, and the message names the variable, not a value" do
