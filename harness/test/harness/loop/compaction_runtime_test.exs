@@ -76,7 +76,7 @@ defmodule Harness.Loop.CompactionRuntimeTest do
       :loop,
       Application.get_env(:harness, :loop, [])
       |> Keyword.put(:compaction, enabled: true, min_span: 1)
-      |> Keyword.put(:context_window, 1_000)
+      |> Keyword.put(:context_window, 262_144)
     )
 
     on_exit(fn ->
@@ -93,7 +93,7 @@ defmodule Harness.Loop.CompactionRuntimeTest do
     # the observation is best-effort: the messages come back exactly as the
     # loop prepares them, whatever the observer saw
     assert Harness.AgentRuntime.prepare_messages(:run, messages) ==
-             AshAgent.Loop.prepare_messages(messages, context_window: 1_000)
+             AshAgent.Loop.prepare_messages(messages, context_window: 262_144)
 
     assert_receive {:compaction, ^ref, %{span_tokens: tokens}, meta}, 1_000
     assert is_float(tokens) and meta.boundary >= 0
