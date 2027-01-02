@@ -15,7 +15,7 @@
 #     merge commit has it, so a branch of this repository can change what it does. The check
 #     stops accidents, not someone determined. GitHub runs nothing for a pull request with a
 #     merge conflict, and a fork's gets a token that can only read, so that one is skipped. Such
-#     a commit has no status, which a required check treats as not passed, until a comment.
+#     a commit has no status until a comment.
 # Not pull_request_target: GitHub blocks it on public repositories unless a policy allows it.
 #
 # The script always comes from the default branch. Nothing here may check out or run a pull
@@ -54,7 +54,7 @@ jobs:
       (github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read # the checkout below
       pull-requests: read

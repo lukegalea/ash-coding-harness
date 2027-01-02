@@ -16,13 +16,15 @@ The status of the head commit is
   - failure, when a "changes needed" for it was written or edited after the newest "pass";
   - success, when there is a "pass" for it;
   - success, when the pull request is Dependabot's and so is every commit in it, committed and
-    signed by GitHub. One commit by anyone else and it needs a review like any other;
+    signed by GitHub and with no co-author. One commit by anyone else and it needs a review
+    like any other. So does one that changes this check: its copies in the other repositories
+    have to change with it;
   - pending otherwise, so also after every push;
   - error, when this script failed. When it could not even read the pull request it sets
     nothing, and its run fails.
 
 A commit this never ran for has no status: one on a fork's pull request, or on one with a
-merge conflict, until there is a comment. A required check then waits, as it does for pending.
+merge conflict, until there is a comment.
 
 The status belongs to the commit, not to the branch it would be merged into: a pull request
 moved to another base branch keeps it, and needs a new review all the same.
@@ -46,6 +48,9 @@ RECORD = re.compile(r"Independent review at ([0-9a-f]{40}): (pass|changes needed
 DEPENDABOT = "dependabot[bot]"
 # The committer of every commit GitHub makes itself, Dependabot's among them.
 GITHUB_COMMITTER = "web-flow"
+CO_AUTHOR = re.compile(r"^\s*co-authored-by\s*:", re.IGNORECASE | re.MULTILINE)
+# This check's own files.
+CHECK_FILES = (".github/workflows/independent-review.yml", ".github/independent-review/")
 # Seconds before each new try of a failed request.
 RETRY_AFTER = (1, 3, 9)
 
@@ -71,8 +76,18 @@ def from_dependabot(pull, commits, sha):
             login(c["author"]) == DEPENDABOT
             and login(c["committer"]) == GITHUB_COMMITTER
             and c["commit"]["verification"]["verified"]
+            and not CO_AUTHOR.search(c["commit"]["message"])
             for c in commits
         )
+    )
+
+
+def changes_check(pull, files):
+    # GitHub lists 3000 files at most: a list that is not whole may leave one of them out.
+    return len(files) != pull["changed_files"] or any(
+        name.startswith(CHECK_FILES)
+        for file in files
+        for name in (file["filename"], file.get("previous_filename", ""))
     )
 
 
@@ -160,8 +175,10 @@ def main(env):
     sha = pull["head"]["sha"]
     try:
         comments = github.all(f"/issues/{number}/comments")
-        dependabot_only = login(pull["user"]) == DEPENDABOT and from_dependabot(
-            pull, github.all(f"/pulls/{number}/commits"), sha
+        dependabot_only = (
+            login(pull["user"]) == DEPENDABOT
+            and from_dependabot(pull, github.all(f"/pulls/{number}/commits"), sha)
+            and not changes_check(pull, github.all(f"/pulls/{number}/files"))
         )
         state, description, comment = decide(owner, sha, comments, dependabot_only)
     except Exception:
