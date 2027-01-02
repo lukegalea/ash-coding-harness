@@ -303,6 +303,52 @@ defmodule Harness.Promotion.JudgedTest do
              Ash.read(Slot, actor: nil, context: %{private: %{ash_oban?: true}})
   end
 
+  test "the trim read policy admits only the SweepTrim worker and a no-job scheduler read" do
+    marker = %{private: %{ash_oban?: true}}
+    trim = %{ash_oban: %{job: %Oban.Job{worker: "AshPromotion.Slot.AshOban.Worker.SweepTrim"}}}
+    other = %{ash_oban: %{job: %Oban.Job{worker: "Some.Other.Worker"}}}
+
+    # The scheduler's own read carries the marker and no job.
+    assert {:ok, _rows} = Ash.read(Slot, actor: nil, context: marker)
+
+    # The trim worker's real context carries both the job and the marker.
+    assert {:ok, _rows} = Ash.read(Slot, actor: nil, context: Map.merge(trim, marker))
+
+    # Another worker's real context has the marker too; it must still be refused.
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Ash.read(Slot, actor: nil, context: Map.merge(other, marker))
+
+    # Any non-owner actor is refused, even with the scheduler marker or trim job.
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Ash.read(Slot, actor: %{roles: []}, context: marker)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Ash.read(Slot, actor: %{roles: []}, context: Map.merge(trim, marker))
+  end
+
+  test "the sweep_trim action policy accepts only the trim worker context", %{slot: slot} do
+    marker = %{private: %{ash_oban?: true}}
+    trim = %{ash_oban: %{job: %Oban.Job{worker: "AshPromotion.Slot.AshOban.Worker.SweepTrim"}}}
+    other = %{ash_oban: %{job: %Oban.Job{worker: "Some.Other.Worker"}}}
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Ash.update(slot, %{}, action: :sweep_trim, actor: nil, context: marker)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Ash.update(slot, %{},
+               action: :sweep_trim,
+               actor: nil,
+               context: Map.merge(other, marker)
+             )
+
+    assert {:ok, _slot} =
+             Ash.update(slot, %{},
+               action: :sweep_trim,
+               actor: nil,
+               context: Map.merge(trim, marker)
+             )
+  end
+
   test "the trim worker trims the journal through its real Oban worker", %{slot: _slot} do
     clean()
     slot = slot_with_resident!(2)
