@@ -36,7 +36,7 @@ hidden_worktree_guard() {
       exit 2
     fi
   fi
-  echo "No stashed git link was found at $link; recreate this worktree from its shared repository (git worktree remove --force $ROOT; git worktree add ...)." >&2
+  echo "No stashed git link was found at $link; remove the hidden directory (rm -rf \"$ROOT\"), prune its shared repository (git worktree prune), and recreate the worktree from the shared repository (git worktree add <path> main)." >&2
   exit 2
 }
 

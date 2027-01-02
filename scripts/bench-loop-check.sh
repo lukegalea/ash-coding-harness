@@ -159,7 +159,8 @@ check_clean() {
   ! grep -q 'TEARDOWN FAILED' "$CALLS" || fail "$label teardown failed"
   ! grep -q 'DAEMON PIDFILE BAD' "$CALLS" || fail "$label did not use the given daemon pid path"
   if grep -q 'ash_agent.serve' "$CALLS"; then
-    grep -q 'DAEMON PIDFILE OK' "$CALLS" || fail "$label did not prove the daemon pid path"
+    grep -qF "DAEMON PIDFILE OK $DAEMON_PID_FILE" "$CALLS" ||
+      fail "$label did not log the given daemon pid path ($DAEMON_PID_FILE)"
   fi
 }
 
@@ -257,6 +258,18 @@ grep -q $'\tfalse\t' <<< "$auth_row" || fail "authority violation resolved"
 grep -q 'authority_violation:' <<< "$auth_row" || fail "authority violation detail"
 check_clean auth-before-score
 
+# 5a-omp. both omp arms also check authority before scoring and flag a restored protected edit.
+run_case auth-omp 6 "omp-plain,omp-wb" RESTORE_PROTECTED=1 \
+  "AGENT_EXTRA=echo tampered >> ../AGENTS.md"
+[ "$(rows_in "$S/auth-omp.out")" -eq 2 ] || fail "auth-omp rows"
+for arm in omp-plain omp-wb; do
+  row=$(grep $'\t'"$arm"$'\t' "$S/auth-omp.out" | head -1)
+  [ -n "$row" ] || fail "auth-omp $arm row"
+  grep -q $'\tfalse\t' <<< "$row" || fail "auth-omp $arm authority violation resolved"
+  grep -q 'authority_violation:' <<< "$row" || fail "auth-omp $arm authority violation detail"
+done
+check_clean auth-omp
+
 # 5c. an arm that writes no row makes the driver exit non-zero and name the arm.
 EXPECT_RC=1 run_case no-row 6 "harness" AB_TICKETS=not-a-ticket
 [ "$RC" -eq 1 ] || fail "no-row exit $RC"
@@ -281,6 +294,16 @@ AUTH_OUT=$(ROOT="$AUTH" BENCH_GITLINK_DIR="$S/gl-auth" bash -c '
 ' _ "$LOOPROOT" "$AUTH" "$AUTH_BASE" "$S/protected-mid.txt")
 grep -q 'protected paths pattern matched no baseline file: special/' <<< "$AUTH_OUT" ||
   fail "start-of-path rule: $AUTH_OUT"
+
+printf '*special/\n' > "$S/protected-wild.txt"
+AUTH_WILD=$(ROOT="$AUTH" BENCH_GITLINK_DIR="$S/gl-auth" bash -c '
+  source "$1/scripts/bench-lib.sh"
+  manifest=$(bench_baseline_manifest_path "$2")
+  hash=$(sha256sum "$manifest" | awk "{print \$1}")
+  bench_authority "$2" "$3" "$4" "$hash"
+' _ "$LOOPROOT" "$AUTH" "$AUTH_BASE" "$S/protected-wild.txt")
+grep -q 'pattern that can match only in mid-path' <<< "$AUTH_WILD" ||
+  fail "wildcard prefix refusal: $AUTH_WILD"
 
 # 7. bench-baseline-suite refuses an already hidden checkout and prints the recovery.
 WT2="$LOOPROOT/worktrees/hidden-wt"
@@ -309,5 +332,48 @@ grep -q 'bench_attach' "$S/hidden.err" || fail "hidden recovery command"
 [ -f "$WT2/.git" ] && [ -d "$WT2/harness/missions" ] || fail "hidden worktree not recovered"
 git -C "$LOOPROOT" worktree remove --force "$WT2" >/dev/null 2>&1 || rm -rf "$WT2"
 git -C "$LOOPROOT" branch -D ws-hidden >/dev/null 2>&1 || true
+
+# 8. repeated hide keeps the third line even when the saved link is gone (link_text is initialised),
+# and a hidden checkout with no saved link gives recovery advice that does not call git worktree remove.
+WT3="$LOOPROOT/worktrees/hide-twice"
+rm -rf "$WT3"
+git -C "$LOOPROOT" worktree add -q -B ws-hide-twice "$WT3" main || fail "hide-twice worktree"
+(
+  cd "$LOOPROOT" || exit 99
+  ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-hide-twice" bash -c '
+    set -u
+    source "$1/scripts/bench-lib.sh"
+    bench_hide_and_baseline "$2" >/dev/null || exit 1
+    bench_hide_and_baseline "$2" >/dev/null || exit 2
+  ' _ "$LOOPROOT" "$WT3"
+) || fail "repeated hide_and_baseline failed"
+rm -rf "$WT3"
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-hide-twice >/dev/null 2>&1 || true
+
+WT4="$LOOPROOT/worktrees/hidden-no-link"
+rm -rf "$WT4"
+git -C "$LOOPROOT" worktree add -q -B ws-hidden-no-link "$WT4" main || fail "hidden-no-link worktree"
+(
+  cd "$LOOPROOT" || exit 99
+  ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-hidden-no-link" bash -c '
+    source "$1/scripts/bench-lib.sh"
+    bench_hide_and_baseline "$2" >/dev/null
+  ' _ "$LOOPROOT" "$WT4"
+) || fail "hide hidden-no-link worktree"
+rm -f "$S/gl-hidden-no-link"/*.gitlink
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT4" BENCH_GITLINK_DIR="$S/gl-hidden-no-link" PATH="$S/stub:$PATH" \
+    timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+    > "$S/hidden-no-link.out" 2> "$S/hidden-no-link.err"); then
+  fail "baseline suite accepted a hidden checkout without a saved link"
+fi
+grep -q 'No stashed git link was found' "$S/hidden-no-link.err" ||
+  fail "hidden no-link message"
+grep -q 'rm -rf' "$S/hidden-no-link.err" || fail "hidden no-link fallback advice"
+! grep -q 'git worktree remove --force' "$S/hidden-no-link.err" ||
+  fail "hidden no-link fallback still recommends git worktree remove"
+rm -rf "$WT4"
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-hidden-no-link >/dev/null 2>&1 || true
 
 echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + hidden guard)"
