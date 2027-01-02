@@ -514,8 +514,8 @@ defmodule Harness.Exemplar.MissionTest do
 
     test "the runner waits for judge journal writes before reading verdict, repeat and control figures",
          ctx do
-      # Keep the promotion seam from asking its own bounded wait; the test
-      # proves the runner's three waits hold until the journal lock is released.
+      # Keep the promotion seam from asking its own bounded wait; each figure
+      # read starts only after the judging call has returned.
       saved_promotion = Application.get_env(:harness, Harness.Promotion.Judged)
       Application.put_env(:harness, Harness.Promotion.Judged, enabled: false)
 
@@ -542,23 +542,25 @@ defmodule Harness.Exemplar.MissionTest do
       own = await_after_release(task, lock, "verdict")
       assert own["rows"] > 0
 
-      # Repeat figures wait after the repeat calls.
+      # Repeat figures wait for a pending repeat write.
       lock = lock_model_calls_writes()
 
-      task =
-        Task.async(fn -> Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 0) end)
+      assert %{} =
+               Judge.verdict(judged, ctx.run, evidence: {:ok, record}, journal_scope: "repeat")
 
-      repeats = await_after_release(task, lock, "repeat")
-      assert repeats["judge_repeats_calls"]["rows"] > 0
+      task = Task.async(fn -> Harness.Exemplar.Runner.repeat_calls(ctx.run) end)
+      repeat_calls = await_after_release(task, lock, "repeat")
+      assert repeat_calls["rows"] > 0
 
-      # Control figures wait after the control calls.
+      # Control figures wait for a pending control write after judging returned.
       lock = lock_model_calls_writes()
 
-      task =
-        Task.async(fn -> Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 0, 1) end)
+      assert %{} =
+               Judge.verdict(judged, ctx.run, evidence: {:ok, record}, journal_scope: "control")
 
-      controls = await_after_release(task, lock, "control", 5_000)
-      assert controls["judge_controls_calls"]["rows"] > 0
+      task = Task.async(fn -> Harness.Exemplar.Runner.control_calls(ctx.run) end)
+      control_calls = await_after_release(task, lock, "control")
+      assert control_calls["rows"] > 0
     end
 
     test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",

@@ -353,6 +353,41 @@ defmodule Harness.Mission.SelfCheckTest do
     File.rm(path)
   end
 
+  test "a clause set whose rows are all older versions leaves no paired cases" do
+    path = Harness.TestTmp.dir("self-check-version-drops-set") <> ".jsonl"
+
+    rows = [
+      %{
+        "clauses" => [:check_each],
+        "case" => "a/1",
+        "outcome" => "met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => [:check_each],
+        "case" => "b/1",
+        "outcome" => "met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => [:judged_by_hidden_checks],
+        "case" => "a/1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      },
+      %{
+        "clauses" => [:judged_by_hidden_checks],
+        "case" => "b/1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert {:error, :no_paired_cases} = Evidence.propose(path, seed: 7)
+    File.rm(path)
+  end
+
   test "a file with no paired cases stops proposal with a reason" do
     path = Harness.TestTmp.dir("self-check-no-pairs") <> ".jsonl"
 
