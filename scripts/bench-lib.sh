@@ -30,7 +30,7 @@ BENCH_HIDE_PATHS=(
   harness/missions
   harness/priv/bench/evaluate.exs
   harness/priv/bench/analyze_ab.exs
-  harness/priv/bench/foreign
+  "harness/priv/bench/foreign/*/reference.patch"
   docs tickets RESUME.md acceptance
 )
 
@@ -45,6 +45,9 @@ BENCH_SCRIPTS_ALLOW=()
 # metadata lives.
 BENCH_GITLINK_DIR="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
 export BENCH_GITLINK_DIR   # Harness.Mission.Checks.baseline_record_path/1 reads it
+export GIT_NO_LAZY_FETCH=1
+# Note: the bench agent and driver still run as the same OS user. These checks reduce
+# accidental or casual bypasses but do not yet isolate the agent from the driver.
 
 bench_gitlink_path() {
   printf '%s/%s-%s.gitlink' "$BENCH_GITLINK_DIR" "$(basename "$1")" \
@@ -80,6 +83,18 @@ bench_file_mode() {
   else
     printf 'missing'
   fi
+}
+
+bench_parent_symlink() { # <worktree> <relative path>: true when any parent is a symlink
+  local wt=$1 path=$2 parent="$1" part
+  local -a parts=()
+  local i
+  IFS='/' read -r -a parts <<< "$path"
+  for ((i = 0; i < ${#parts[@]} - 1; i++)); do
+    parent="$parent/${parts[$i]}"
+    [ -L "$parent" ] && return 0
+  done
+  return 1
 }
 
 # Record the trusted baseline: mode, raw content hash and path for every tracked file,
@@ -227,8 +242,16 @@ bench_attach() {
 # bench_hide_and_baseline <worktree> -> prints the baseline commit sha (a commit of the
 # worktree's own, standalone repository).
 bench_hide_and_baseline() {
-  local wt=$1 p link sha
-  for p in "${BENCH_HIDE_PATHS[@]}"; do rm -rf "${wt:?}/$p"; done
+  local wt=$1 p q link sha manifest_hash
+  for p in "${BENCH_HIDE_PATHS[@]}"; do
+    if [[ "$p" == *[\*\?\[]* ]]; then
+      for q in "${wt:?}"/$p; do
+        [ -e "$q" ] && rm -rf "$q"
+      done
+    else
+      rm -rf "${wt:?}/$p"
+    fi
+  done
   bench_hide_scripts "$wt"
   link=$(bench_gitlink_path "$wt")
   mkdir -p "$BENCH_GITLINK_DIR" || return 1
@@ -249,7 +272,8 @@ bench_hide_and_baseline() {
     git -C "$wt" commit -q -m baseline || return 1
   sha=$(git -C "$wt" rev-parse HEAD) || return 1
   bench_write_baseline_manifest "$wt" || return 1
-  printf '%s\n' "$sha"
+  manifest_hash=$(sha256sum "$(bench_baseline_manifest_path "$wt")" | awk '{print $1}') || return 1
+  printf '%s\n%s\n' "$sha" "$manifest_hash"
 }
 
 # bench_authority <worktree> <baseline sha> <protected paths file> -> violation text, or nothing.
@@ -257,8 +281,9 @@ bench_hide_and_baseline() {
 # against the baseline commit the agent started from. The file holds one path prefix a line
 # and comes from the pristine checkout.
 bench_authority() {
-  local wt=$1 base=$2 protected=$3 problem manifest entry mode want path abs current current_hash changed lineno
-  local -a g=() flagged=() protected_lines=()
+  local wt=$1 base=$2 protected=$3 expected=${4:-${BENCH_MANIFEST_HASH:-}}
+  local problem manifest manifest_hash fields entry mode want path abs current current_hash changed
+  local -a g=() flagged=() protected_lines=() manifest_paths=()
   local hit commits
 
   problem=$(protected_list_problem "$protected")
@@ -268,6 +293,20 @@ bench_authority() {
   if [ ! -s "$manifest" ] || [ ! -r "$manifest" ]; then
     echo "trusted baseline manifest unreadable: $manifest"; return 0
   fi
+  if [ -z "$expected" ]; then
+    echo "trusted baseline manifest hash missing"; return 0
+  fi
+  if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "trusted baseline manifest hash malformed"; return 0
+  fi
+  manifest_hash=$(sha256sum "$manifest" 2>/dev/null | awk '{print $1}') || manifest_hash=""
+  if [ "$manifest_hash" != "$expected" ]; then
+    echo "trusted baseline manifest changed"; return 0
+  fi
+  fields=$(tr -cd '\0' < "$manifest" | wc -c)
+  if [ "$fields" -le 0 ] || [ $((fields % 3)) -ne 0 ]; then
+    echo "trusted baseline manifest malformed"; return 0
+  fi
 
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
@@ -275,9 +314,29 @@ bench_authority() {
   done < "$protected"
   BENCH_PROTECTED_LINES=("${protected_lines[@]}")
 
-  # Git reads are defended: no worktree config, replace refs or filters can change the
+  while IFS= read -r -d '' mode && IFS= read -r -d '' want && IFS= read -r -d '' path; do
+    [ -n "$path" ] || continue
+    manifest_paths+=("$path")
+  done < "$manifest"
+  if [ "${#manifest_paths[@]}" -eq 0 ]; then
+    echo "trusted baseline manifest is short"; return 0
+  fi
+
+  local pattern line matched p
+  for line in "${protected_lines[@]}"; do
+    case "$line" in
+      '!'*) continue ;;
+    esac
+    matched=0
+    for p in "${manifest_paths[@]}"; do
+      case "$p" in *"$line"*) matched=1; break ;; esac
+    done
+    [ "$matched" -eq 1 ] || { echo "protected paths pattern matched no baseline file: $line"; return 0; }
+  done
+
+  # Git reads are defended: no worktree config, replace refs, lazy fetch or filters can change the
   # answer; protected-path comparison itself uses the trusted baseline manifest below.
-  g=(env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_NO_REPLACE_OBJECTS=1
+  g=(env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
      git --no-pager --git-dir="$wt/.git" --work-tree="$wt" -c safe.directory='*' -c core.fsmonitor=false
      -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c core.untrackedCache=false
      -c core.sparseCheckout=false -c core.fileMode=true)
@@ -311,7 +370,9 @@ bench_authority() {
     abs="$wt/$path"
     changed=0
 
-    if [ ! -e "$abs" ] && [ ! -L "$abs" ]; then
+    if bench_parent_symlink "$wt" "$path"; then
+      changed=1
+    elif [ ! -e "$abs" ] && [ ! -L "$abs" ]; then
       changed=1
     else
       current=$(bench_file_mode "$abs")
@@ -335,7 +396,7 @@ bench_authority() {
 
   if [ "${#hash_abs[@]}" -gt 0 ]; then
     mapfile -t actual < <(cd / && env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
-      GIT_NO_REPLACE_OBJECTS=1 git --no-pager hash-object --no-filters -- "${hash_abs[@]}" 2>/dev/null)
+      GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 git --no-pager hash-object --no-filters -- "${hash_abs[@]}" 2>/dev/null)
     if [ "${#actual[@]}" -ne "${#hash_abs[@]}" ]; then
       echo "could not hash protected paths"; return 0
     fi

@@ -398,9 +398,15 @@ parse_eval() { # <EVAL line> -> vars: EV_resolved EV_suite EV_detail
 }
 
 append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> <suite> <detail> [<mission_verdict> <repairs> <tests_edited>]
-  local line
+  local line detail="${10}"
+  # Rows made while the agent and driver share a user say so; a later separate-user
+  # driver writes rows without this note and they are not comparable with these.
+  case "$detail" in
+    *"agent not separated from driver"*) ;;
+    *) detail="${detail:+$detail | }agent not separated from driver" ;;
+  esac
   line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
-    "$DATESTAMP" "$1" "$ARM_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11:-na}" "${12:-na}")"
+    "$DATESTAMP" "$1" "$ARM_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "$detail" "${11:-na}" "${12:-na}")"
   [ -z "$PAIR_ID" ] || line="$line$(printf '\t%s\t%s' "$PAIR_ID" "$PAIR_POS")"
   line="$line$(printf '\t%s' "${13:--}")"
   printf '%s\n' "$line" >> "$TSV"
@@ -408,7 +414,32 @@ append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> 
 }
 
 authority_check() { # <wt> -> non-empty = violation text (measured from the ticket's baseline commit)
-  bench_authority "$1" "$BASE_SHA" "$MISSION/protected-paths.txt"
+  bench_authority "$1" "$BASE_SHA" "$MISSION/protected-paths.txt" "${BENCH_MANIFEST_HASH:-}"
+}
+
+# Stop processes the agent left inside the worktree before checking or scoring. The driver
+# and the agent currently share a user; this cleanup is best effort, not a security boundary.
+stop_agent_processes() { # <wt>
+  local wt=$1 d pid cwd cmd
+  local -a pids=()
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    [ "$pid" = "$$" ] && continue
+    [ -r "$d/status" ] || continue
+    cwd=$(readlink "$d/cwd" 2>/dev/null || true)
+    cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null || true)
+    case "$cwd" in
+      "$wt"|"$wt"/*) pids+=("$pid"); continue ;;
+    esac
+    case "$cmd" in
+      *"$wt"*) pids+=("$pid") ;;
+    esac
+  done
+  if [ "${#pids[@]}" -gt 0 ]; then
+    kill -TERM "${pids[@]}" 2>/dev/null || true
+    sleep 1
+    kill -KILL "${pids[@]}" 2>/dev/null || true
+  fi
 }
 
 bootstrap_worktree() { # <wt> — fresh worktree has no vendor clones/deps
@@ -620,7 +651,8 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
   PRE_SHA=${S_PRE[$arm]}; BASE_SHA=$PRE_SHA
 
   # ticket list (AB_TICKETS filter)
-  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after fx_edited refusal
+  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth auth_pre status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after fx_edited refusal
+  local baseline_info
   for tf in $all_tickets; do
     id="$(basename "$tf" .md)"
     if [ -n "${AB_TICKETS:-}" ]; then
@@ -629,6 +661,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
     [ -z "$only" ] || [ "$id" = "$only" ] || continue
 
     echo "-- ticket $id"
+    auth_pre=""
     # A sequential fire has no pair to protect but the same dead-server risk: a server that
     # answers nothing burns every remaining ticket to its deadline. The canary runs BEFORE the
     # ticket is spent (workspace reset, test DB, run), and a failure ends the fire here. An
@@ -654,8 +687,14 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
 
     # Hide the bench's own files from the agent and make the post-fixture tree the baseline
     # commit of a standalone repository (see scripts/bench-lib.sh for what this closes).
-    BASE_SHA=$(bench_hide_and_baseline "$wt") \
+    baseline_info=$(bench_hide_and_baseline "$wt") \
       || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline failed"; continue; }
+    BASE_SHA=$(printf '%s\n' "$baseline_info" | sed -n '1p')
+    BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
+    if [ -z "$BASE_SHA" ] || [ -z "$BENCH_MANIFEST_HASH" ]; then
+      append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline incomplete"
+      continue
+    fi
     # The fixture's test files as the fixture left them, compared again after the run (every arm).
     fx_before=$(fixture_tests "$wt")
 
@@ -696,6 +735,8 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         status=$(cut -f5 <<< "$bench_row"); resolved=$(cut -f6 <<< "$bench_row")
         wall=$(cut -f9 <<< "$bench_row"); steps=$(cut -f7 <<< "$bench_row")
         tools=$(cut -f10 <<< "$bench_row"); tokens=$(cut -f8 <<< "$bench_row")
+        stop_agent_processes "$wt"
+        auth_pre=$(authority_check "$wt")
         eval_out=$(eval_line "$wt" "$id"); parse_eval "$eval_out"
         suite=$EV_suite; detail=$EV_detail
         # Rep 3: scored like the omp arms. A code ticket is resolved by the
@@ -751,6 +792,8 @@ $prompt"
         if [ $rc -eq 124 ]; then status=timeout
         elif [ $rc -eq 0 ] && [ -s "$tr" ]; then status=completed
         else status=failed; fi
+        stop_agent_processes "$wt"
+        auth_pre=$(authority_check "$wt")
         eval_out=$(eval_line "$wt" "$id" "$tr"); parse_eval "$eval_out"
         resolved=$EV_resolved; suite=$EV_suite; detail=$EV_detail
         # The d* tickets measure the front door: citation, map use, contract-first.
@@ -771,7 +814,9 @@ $prompt"
       fi
     fi
 
+    stop_agent_processes "$wt"
     auth=$(authority_check "$wt")
+    auth="${auth_pre:+$auth_pre; }$auth"
     if [ -n "$auth" ]; then resolved=false; detail="authority_violation: $auth"; fi
 
     # Contamination annotation (advisory; never changes `resolved`): did the agent read, or go

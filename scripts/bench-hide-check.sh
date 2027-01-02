@@ -57,7 +57,9 @@ for id in $ids; do
   FIXTURE_LIB=""; [ "$id" != none ] && FIXTURE_LIB=$(git -C "$WT" apply --numstat "$MISSION/fixtures/$id.patch" 2>/dev/null | awk '{print $3}' | grep '^harness/lib/')
   # A script that did not exist when the hide list was written: it must be hidden anyway.
   mkdir -p "$WT/scripts"; echo "# canary" > "$WT/scripts/zz-future-script.sh"
-  BASE=$(bench_hide_and_baseline "$WT") || { bad "$id: baseline failed"; continue; }
+  baseline_info=$(bench_hide_and_baseline "$WT") || { bad "$id: baseline failed"; continue; }
+  BASE=$(printf '%s\n' "$baseline_info" | sed -n '1p')
+  BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
 
   # (a)
   for p in "${BENCH_HIDE_PATHS[@]}"; do
@@ -181,6 +183,29 @@ for id in $ids; do
       *"trailing whitespace"*) ok "$id: authority refuses trailing whitespace in protected-paths file" ;;
       *) bad "$id: authority accepted trailing whitespace in protected-paths file" ;;
     esac
+    printf 'no/such/baseline/path/\n' > "$TMP/unmatched.txt"
+    case "$(bench_authority "$WT" "$BASE" "$TMP/unmatched.txt")" in
+      *"matched no baseline file"*) ok "$id: authority refuses a pattern matching no baseline file" ;;
+      *) bad "$id: authority accepted a pattern matching no baseline file" ;;
+    esac
+
+    manifest=$(bench_baseline_manifest_path "$WT")
+    cp "$manifest" "$TMP/manifest.bak"
+    printf 'garbage\n' >> "$manifest"
+    case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+      *"manifest changed"*) ok "$id: authority refuses a changed trusted baseline manifest" ;;
+      *) bad "$id: authority accepted a changed trusted baseline manifest" ;;
+    esac
+    cp "$TMP/manifest.bak" "$manifest"
+
+    mv "$WT/harness/lib/harness/mission" "$TMP/mission-copy"
+    ln -s "$TMP/mission-copy" "$WT/harness/lib/harness/mission"
+    case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority sees a symlinked parent" ;;
+      *) bad "$id: authority missed a protected path through a symlinked parent" ;;
+    esac
+    rm "$WT/harness/lib/harness/mission"
+    mv "$TMP/mission-copy" "$WT/harness/lib/harness/mission"
 
     printf '#!/bin/sh\nsed "/^# hidden edit$/d"\n' > "$TMP/hide-filter.sh"
     chmod +x "$TMP/hide-filter.sh"
@@ -188,8 +213,8 @@ for id in $ids; do
     printf '* filter=hide\n' > "$WT/.git/info/attributes"
     echo "# hidden edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
     case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
-      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares contents with trusted baseline (clean filter)" ;;
-      *) bad "$id: authority was hidden by a clean filter" ;;
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares contents with a trusted baseline" ;;
+      *) bad "$id: authority missed a change against the trusted baseline" ;;
     esac
     rm -f "$WT/.git/info/attributes"
     git -C "$WT" config --unset filter.hide.clean || true
@@ -198,8 +223,8 @@ for id in $ids; do
     chmod +x "$WT/harness/lib/harness/mission/path_scope.ex"
     git -C "$WT" config core.fileMode false
     case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
-      *"protected paths touched"*path_scope.ex*) ok "$id: authority sees a mode change with core.fileMode=false" ;;
-      *) bad "$id: core.fileMode=false hid a protected mode change" ;;
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares contents with a trusted baseline (mode)" ;;
+      *) bad "$id: authority missed a mode change against the trusted baseline" ;;
     esac
     git -C "$WT" config --unset core.fileMode || true
     git -C "$WT" reset -q --hard "$BASE"
@@ -210,8 +235,8 @@ for id in $ids; do
     replacement=$(echo replaced | git -C "$WT" -c user.name=t -c user.email=t@t commit-tree "$replace_tree" -p "$BASE")
     git -C "$WT" replace "$BASE" "$replacement"
     case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
-      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares with trusted baseline (replace ref)" ;;
-      *) bad "$id: a replace ref hid a protected path" ;;
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares contents with a trusted baseline (baseline)" ;;
+      *) bad "$id: authority missed a change against the trusted baseline (baseline)" ;;
     esac
     git -C "$WT" replace -d "$BASE" >/dev/null 2>&1 || true
     git -C "$WT" reset -q --hard "$BASE"

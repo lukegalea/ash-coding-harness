@@ -38,7 +38,8 @@ for t in "${tickets[@]}"; do
   reset_to "$PRE"
   setup=$(sed -nE 's/^setup:[[:space:]]*(.*)$/\1/p' "$MISSION/tickets/$t.md")
   [ -n "$setup" ] && git -C "$AGENT" apply "$MISSION/$setup"
-  base=$(bench_hide_and_baseline "$AGENT") || { echo "$t: baseline failed"; continue; }
+  baseline_info=$(bench_hide_and_baseline "$AGENT") || { echo "$t: baseline failed"; continue; }
+  base=$(printf '%s\n' "$baseline_info" | sed -n '1p')
   variants=(baseline)
   [ -n "$VARIANTS" ] && for f in "$VARIANTS/$prefix".*.patch; do [ -e "$f" ] && variants+=("$(basename "$f" .patch | sed "s/^$prefix\.//")"); done
   for v in "${variants[@]}"; do
