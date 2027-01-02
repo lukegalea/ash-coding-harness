@@ -20,6 +20,30 @@
 # Exit 0 when every ticket matches.
 set -uo pipefail
 ROOT="${BENCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)}"
+
+hidden_worktree_guard() {
+  local gl link target shared
+  gl="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
+  link="$gl/$(basename "$ROOT")-$(printf '%s' "$ROOT" | sha256sum | cut -c1-12).gitlink"
+  echo "FATAL: $ROOT is an already hidden baseline checkout (standalone .git and no harness/missions); refusing to run." >&2
+  if [ -f "$link" ]; then
+    target=$(sed -n 's/^gitdir: //p' "$link" | head -1)
+    shared=${target%%/.git/worktrees/*}
+    if [ -n "$shared" ] && [ "$shared" != "$target" ] && [ -f "$shared/scripts/bench-lib.sh" ]; then
+      echo "Recover it first, then run this script again:" >&2
+      printf '  (cd %q && ROOT=%q BENCH_GITLINK_DIR=%q bash -c '\''source scripts/bench-lib.sh; bench_attach "$1"'\'' _ %q && git -C %q reset --hard HEAD && git -C %q clean -fdq)\n' \
+        "$shared" "$shared" "$gl" "$ROOT" "$ROOT" "$ROOT" >&2
+      exit 2
+    fi
+  fi
+  echo "No stashed git link was found at $link; recreate this worktree from its shared repository (git worktree remove --force $ROOT; git worktree add ...)." >&2
+  exit 2
+}
+
+if [ -d "$ROOT/.git" ] && [ ! -d "$ROOT/harness/missions" ]; then
+  hidden_worktree_guard
+fi
+
 # shellcheck source=scripts/bench-lib.sh
 source "$ROOT/scripts/bench-lib.sh"
 MISSION="$ROOT/harness/missions/m1-ash-bench"

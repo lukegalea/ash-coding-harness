@@ -36,7 +36,15 @@ agent() {
   [ -z "${AGENT_EXTRA:-}" ] || eval "$AGENT_EXTRA"
 }
 case "$a" in
-  "ash_agent.serve"*) exec sleep 120 ;;
+  "ash_agent.serve"*)
+    if [ -n "${BENCH_DAEMON_PID:-}" ] && [ -s "$BENCH_DAEMON_PID" ] &&
+       [ "$(cat "$BENCH_DAEMON_PID" 2>/dev/null)" = "$$" ]; then
+      echo "DAEMON PIDFILE OK $BENCH_DAEMON_PID" >> "$CALLS"
+    else
+      echo "DAEMON PIDFILE BAD ${BENCH_DAEMON_PID:-unset}" >> "$CALLS"
+    fi
+    exec sleep 120
+    ;;
   "run priv/p3/workspace_setup.exs")
     wt="$LOOPROOT/worktrees/${HARNESS_MISSION_KEY}-1"
     mkdir -p "$(dirname "$wt")"
@@ -71,6 +79,9 @@ case "$a" in
     echo "Result: 1 passed"
     ;;
   *evaluate.exs*)
+    if [ -n "${RESTORE_PROTECTED:-}" ] && [ -n "${3:-}" ]; then
+      git -C "$3" checkout -- AGENTS.md 2>/dev/null || true
+    fi
     echo "EVAL $5 resolved=true suite=pass detail=\"stub\""
     ;;
 esac
@@ -134,7 +145,8 @@ run_case() { # <label> <rep> <arms> [VAR=VALUE ...]
       > "$S/$label.out" 2> "$S/$label.err"
   )
   RC=$?
-  [ "$RC" -eq 0 ] || { echo "--- $label.err"; cat "$S/$label.err"; echo "--- $label.out"; tail -40 "$S/$label.out"; fail "$label exit $RC"; }
+  local expected=${EXPECT_RC:-0}
+  [ "$RC" -eq "$expected" ] || { echo "--- $label.err"; cat "$S/$label.err"; echo "--- $label.out"; tail -40 "$S/$label.out"; fail "$label exit $RC (expected $expected)"; }
 }
 
 rows_in() { grep -c $'^ROW\t' "$1" 2>/dev/null || true; }
@@ -145,6 +157,10 @@ check_clean() {
   [ -z "$left" ] || fail "$label left worktree: $left"
   [ ! -e "$DAEMON_PID_FILE" ] || fail "$label left daemon pidfile"
   ! grep -q 'TEARDOWN FAILED' "$CALLS" || fail "$label teardown failed"
+  ! grep -q 'DAEMON PIDFILE BAD' "$CALLS" || fail "$label did not use the given daemon pid path"
+  if grep -q 'ash_agent.serve' "$CALLS"; then
+    grep -q 'DAEMON PIDFILE OK' "$CALLS" || fail "$label did not prove the daemon pid path"
+  fi
 }
 
 # 1. harness, harness-shell in sequence, with a variant: ARM_ENV must be applied after
@@ -158,6 +174,7 @@ grep -Rqs 'HARNESS_MODEL=variant-model' "$ENVOUT".* || fail "variant env HARNESS
 grep -Rqs 'HARNESS_ACTION_CATALOG=1' "$ENVOUT".* || fail "variant lost fixed catalog env"
 grep -Rqs 'HARNESS_ACTION_CATALOG=0' "$ENVOUT".* || fail "harness-shell catalog env"
 grep -Rqs 'err-line' "$LOOPROOT/acceptance/ab/scratch"/run-r1-*.log || fail "harness stderr not in run log"
+grep -q 'mix \[/worktrees/.*/harness\] .*run' "$CALLS" || fail "harness launch cwd"
 check_clean harness-seq
 
 # 2. omp-plain, omp-wb in sequence: both rows, right tool args, no leftovers.
@@ -168,6 +185,7 @@ grep -q $'\tomp-wb\t.*\tcompleted\t' "$S/omp-seq.out" || fail "omp-wb row"
 grep -q 'arg --no-tools' "$ENVOUT" || fail "omp-plain args"
 grep -q 'arg -e' "$ENVOUT" || fail "omp-wb args"
 grep -q 'ash_inspect,ash_edit,ex_doctor,ex_check' "$ENVOUT" || fail "omp-wb tools"
+grep -q '^### cwd R/worktrees/.*/harness$' "$ENVOUT" || fail "omp launch cwd"
 grep -q '^createdb ' "$CALLS" || fail "omp db create"
 grep -q '^dropdb ' "$CALLS" || fail "omp db drop"
 check_clean omp-seq
@@ -229,4 +247,67 @@ git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 || fail "baseline worktree git 
 git -C "$LOOPROOT" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
 git -C "$LOOPROOT" branch -D ws-baseline >/dev/null 2>&1 || true
 
-echo "BENCH LOOP OK (4 scenarios + rogue gitdir + baseline suite)"
+# 5b. one arm changes a protected path; the evaluator puts it back. The check
+# before scoring must still see the violation (and mark the row unresolved).
+run_case auth-before-score 5 "harness" RESTORE_PROTECTED=1 \
+  "AGENT_EXTRA=echo tampered >> ../AGENTS.md"
+auth_row=$(grep $'\tharness\t' "$S/auth-before-score.out" | head -1)
+[ -n "$auth_row" ] || fail "auth-before-score row"
+grep -q $'\tfalse\t' <<< "$auth_row" || fail "authority violation resolved"
+grep -q 'authority_violation:' <<< "$auth_row" || fail "authority violation detail"
+check_clean auth-before-score
+
+# 5c. an arm that writes no row makes the driver exit non-zero and name the arm.
+EXPECT_RC=1 run_case no-row 6 "harness" AB_TICKETS=not-a-ticket
+[ "$RC" -eq 1 ] || fail "no-row exit $RC"
+grep -q 'BENCH FAIL: arm harness wrote no row' "$S/no-row.err" || fail "no-row message"
+check_clean no-row
+
+# 5d. a protected pattern matches only from the start of a baseline path.
+AUTH="$S/auth-repo"
+mkdir -p "$AUTH/sub/special"
+echo x > "$AUTH/sub/special/x"
+git -C "$AUTH" init -q
+git -C "$AUTH" add -A
+git -C "$AUTH" -c user.name=t -c user.email=t@x commit -qm base
+AUTH_BASE=$(git -C "$AUTH" rev-parse HEAD)
+printf 'special/\n' > "$S/protected-mid.txt"
+AUTH_OUT=$(ROOT="$AUTH" BENCH_GITLINK_DIR="$S/gl-auth" bash -c '
+  source "$1/scripts/bench-lib.sh"
+  bench_write_baseline_manifest "$2" || exit 1
+  manifest=$(bench_baseline_manifest_path "$2")
+  hash=$(sha256sum "$manifest" | awk "{print \$1}")
+  bench_authority "$2" "$3" "$4" "$hash"
+' _ "$LOOPROOT" "$AUTH" "$AUTH_BASE" "$S/protected-mid.txt")
+grep -q 'protected paths pattern matched no baseline file: special/' <<< "$AUTH_OUT" ||
+  fail "start-of-path rule: $AUTH_OUT"
+
+# 7. bench-baseline-suite refuses an already hidden checkout and prints the recovery.
+WT2="$LOOPROOT/worktrees/hidden-wt"
+rm -rf "$WT2"
+git -C "$LOOPROOT" worktree add -q -B ws-hidden "$WT2" main || fail "hidden worktree"
+cp -a "$REPO/scripts/." "$WT2/scripts/"
+(
+  cd "$LOOPROOT" || exit 99
+  ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-hidden" bash -c '
+    source "$1/scripts/bench-lib.sh"
+    bench_hide_and_baseline "$2" >/dev/null
+  ' _ "$LOOPROOT" "$WT2"
+) || fail "hide hidden worktree"
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT2" BENCH_GITLINK_DIR="$S/gl-hidden" PATH="$S/stub:$PATH"     timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+    > "$S/hidden.out" 2> "$S/hidden.err"); then
+  fail "baseline suite accepted a hidden checkout"
+fi
+grep -q 'already hidden baseline checkout' "$S/hidden.err" || fail "hidden checkout message"
+grep -q 'Recover it first' "$S/hidden.err" || fail "hidden recovery heading"
+grep -q 'bench_attach' "$S/hidden.err" || fail "hidden recovery command"
+(cd "$LOOPROOT" && ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-hidden" bash -c '
+  source scripts/bench-lib.sh
+  bench_attach "$1"
+' _ "$WT2" && git -C "$WT2" reset --hard HEAD >/dev/null 2>&1 && git -C "$WT2" clean -fdq) ||
+  fail "hidden recovery command failed"
+[ -f "$WT2/.git" ] && [ -d "$WT2/harness/missions" ] || fail "hidden worktree not recovered"
+git -C "$LOOPROOT" worktree remove --force "$WT2" >/dev/null 2>&1 || rm -rf "$WT2"
+git -C "$LOOPROOT" branch -D ws-hidden >/dev/null 2>&1 || true
+
+echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + hidden guard)"
