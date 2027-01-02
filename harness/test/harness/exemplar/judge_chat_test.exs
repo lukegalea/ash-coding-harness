@@ -163,7 +163,7 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert reason =~ "the judge is unavailable"
   end
 
-  test "each judge chat call is journaled as a model call in the run's caller namespace at list price" do
+  test "each judge chat call is journaled as a model call at list price" do
     model = "deepseek/deepseek-v4.1-flash-1017"
 
     usage = %{
@@ -191,16 +191,15 @@ defmodule Harness.Exemplar.JudgeChatTest do
       ]
     )
 
-    run = %{id: Ecto.UUID.generate()}
-    assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+    assert %{"verdict" => "review"} = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
 
     rows =
       Harness.ModelCall
-      |> Ash.Query.filter(contains(caller, ^run.id))
+      |> Ash.Query.filter(contains(caller, "judge.") and model == ^model)
       |> Ash.read!(authorize?: false)
 
     assert [_ | _] = rows
-    assert Enum.all?(rows, &(&1.caller =~ ~r/^run:#{run.id}:judge\.(decision|verdict)$/))
+    assert Enum.all?(rows, &(&1.caller in ["judge.decision", "judge.verdict"]))
     assert Enum.all?(rows, &(&1.status == :completed))
     # 1,000 in at $0.02/M + 500 out at $0.20/M = 120 micro-dollars a call
     assert Enum.all?(rows, &(&1.cost_micro_usd == 120))

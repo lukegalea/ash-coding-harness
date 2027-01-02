@@ -161,12 +161,7 @@ defmodule Harness.Exemplar.Judge.Chat do
   end
 
   defp write_journal(model, json, purpose, result) do
-    caller =
-      case Process.get(:harness_judge_run) do
-        id when is_binary(id) -> "run:#{id}:judge.#{purpose}"
-        _none -> "judge.#{purpose}"
-      end
-
+    caller = "judge.#{purpose}"
     input = Map.take(json, ["model", "max_tokens", "temperature", "messages"])
 
     with {:ok, record} <-
@@ -260,16 +255,8 @@ defmodule Harness.Exemplar.Judge.Chat do
 
   @impl AshAcceptance.Judge.Decider
   def decide(conf, request, candidates) do
-    # The run the judge is deciding for (`Harness.Mission.Judge` tags it); a task
-    # does not inherit the caller's process dictionary, so hand it over.
-    run = Process.get(:harness_judge_run)
-
     candidates
-    |> Task.async_stream(
-      fn candidate ->
-        Process.put(:harness_judge_run, run)
-        decide_one(conf, request, candidate)
-      end,
+    |> Task.async_stream(&decide_one(conf, request, &1),
       max_concurrency: conf.concurrency,
       timeout: :infinity,
       ordered: true
