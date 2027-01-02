@@ -9,7 +9,7 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `5a84d8e1e98934ce1d4be44b6df4b4e77853cac0` | `main` (merge of #140, 2027-01-02: a judged criterion's entry keeps the judge's cited atoms and results; before it, #134, 2026-12-31: delegate amounts say leaving one out gives the most and refusals say how to ask again; the provide seam (#130/#131), usage-rules check (#132) and docs (#133) are included) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `32dfc3a09e427c159d440ccf3c285ef25ab7da73` | `main` (merge of #142, 2027-01-02: a mission's own `done_condition` decides its runs, the run resource's is the fallback; before it, #140, a judged criterion's entry keeps the judge's cited atoms and results; #134, 2026-12-31: delegate amounts say leaving one out gives the most and refusals say how to ask again; the provide seam (#130/#131), usage-rules check (#132) and docs (#133) are included) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
 | `ash_acceptance` | `a9388fe51a5ac6cdbfdf25a5a9362bb9763d7f75` | `main` (head after #70, 2027-01-02: a failed probe's reason carries the tail of its output, bounded (#69); the verdict system text follows the evidence source (#70)) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
@@ -24,6 +24,8 @@ the upstream issue it closes and shows the harness gate (`mix test`, the lint te
 checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
 
 ## Pin log
+
+2027-01-02: `ash_agent` `5a84d8e` → `32dfc3a` — the mission-level done-condition (ash_agent#137, #142): a mission's `done_condition` attribute decides its runs, validated and bound by the approval only when set; the stepper uses it over the run resource's. The harness maps need no change.
 
 2027-01-02: `ash_acceptance` `6f7bbc6` → `a9388fe` and `ash_agent` `c8f363b` → `5a84d8e` — the
 BusinessExemplar's engine gaps that were small: `#69` a failed probe's reason carries the tail of its
