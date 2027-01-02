@@ -20,6 +20,9 @@
 # Exit 0 when every ticket matches.
 set -uo pipefail
 ROOT="${BENCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)}"
+while [ "$ROOT" != "/" ] && [ "${ROOT%/}" != "$ROOT" ]; do
+  ROOT="${ROOT%/}"
+done
 
 hidden_baseline_checkout?() {
   local gl link target shared branch commits subject
@@ -77,12 +80,12 @@ hidden_worktree_guard() {
 
   shared_from_path=$(dirname "$(dirname "$ROOT")")
   if [ -f "$shared_from_path/scripts/bench-lib.sh" ] && [ -d "$shared_from_path/.git" ]; then
-    printf 'No stashed git link was found for %q. Remove the hidden checkout and recreate it:\n' "$ROOT" >&2
-    printf '  rm -rf %q && git -C %q worktree prune && git -C %q worktree add --detach %q main\n' \
-      "$ROOT" "$shared_from_path" "$shared_from_path" "$ROOT" >&2
+    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of moving this checkout. Otherwise move the hidden checkout aside and recreate it:\n' "$ROOT" >&2
+    printf '  mv -- %q %q && git -C %q worktree prune && git -C %q worktree add --detach %q main\n' \
+      "$ROOT" "$ROOT.hidden-$(date +%Y%m%d)" "$shared_from_path" "$shared_from_path" "$ROOT" >&2
   else
-    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of removing. Otherwise remove %q, prune its shared repository (git worktree prune), and recreate it with git worktree add --detach %q main.\n' \
-      "$ROOT" "$ROOT" "$ROOT" >&2
+    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of moving this checkout. Otherwise move it aside (mv -- %q %q.hidden-$(date +%%Y%%m%%d)), prune its shared repository (git worktree prune), and recreate it with git worktree add --detach %q main.\n' \
+      "$ROOT" "$ROOT" "$ROOT" "$ROOT" >&2
   fi
   exit 2
 }

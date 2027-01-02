@@ -371,13 +371,19 @@ grep -q 'No stashed git link was found' "$S/hidden-no-link.err" ||
   fail "hidden no-link message"
 grep -q 'worktree add --detach' "$S/hidden-no-link.err" ||
   fail "hidden no-link fallback lacks --detach advice"
-! grep -q 'git worktree remove --force' "$S/hidden-no-link.err" ||
-  fail "hidden no-link fallback still recommends git worktree remove"
-advice=$(grep '^  rm -rf ' "$S/hidden-no-link.err" | sed 's/^  //')
-[ -n "$advice" ] || fail "hidden no-link runnable advice"
+! grep -q 'rm -rf' "$S/hidden-no-link.err" || fail "hidden no-link advice mentions rm -rf"
+grep -q 'another BENCH_GITLINK_DIR' "$S/hidden-no-link.err" ||
+  fail "hidden no-link advice does not mention another BENCH_GITLINK_DIR"
+backup="$WT4.hidden-$(date +%Y%m%d)"
+expected=$(printf 'mv -- %q %q && git -C %q worktree prune && git -C %q worktree add --detach %q main' \
+  "$WT4" "$backup" "$LOOPROOT" "$LOOPROOT" "$WT4")
+advice=$(grep '^  mv -- ' "$S/hidden-no-link.err" | sed 's/^  //')
+[ "$advice" = "$expected" ] || fail "hidden no-link advice differs from expected command: $advice"
 eval "$advice" || fail "hidden no-link printed advice failed"
+[ -d "$backup" ] || fail "printed advice did not move the hidden checkout aside"
 [ -f "$WT4/.git" ] && [ -d "$WT4/harness/missions" ] || fail "printed advice did not recreate the worktree"
 git -C "$LOOPROOT" worktree remove --force "$WT4" >/dev/null 2>&1 || rm -rf "$WT4"
+rm -rf "$backup"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hidden-no-link >/dev/null 2>&1 || true
 
@@ -392,7 +398,7 @@ git -C "$LOOPROOT" worktree add -q -B ws-hidden-other-gl "$WT5" main || fail "hi
     bench_hide_and_baseline "$2" >/dev/null
   ' _ "$LOOPROOT" "$WT5"
 ) || fail "hide hidden-other-gl worktree"
-if (cd "$LOOPROOT" && BENCH_ROOT="$WT5" BENCH_GITLINK_DIR="$S/gl-other-B" PATH="$S/stub:$PATH" \
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT5/" BENCH_GITLINK_DIR="$S/gl-other-B" PATH="$S/stub:$PATH" \
     timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
     > "$S/hidden-other-gl.out" 2> "$S/hidden-other-gl.err"); then
   fail "baseline suite accepted a hidden checkout with another gitlink dir"
