@@ -36,17 +36,26 @@ def comment(body, at=1, edited=None, user=OWNER):
     }
 
 
-def commit(sha, author=check.DEPENDABOT, verified=True, committer="web-flow"):
+# As Dependabot writes it.
+MESSAGE = "Bump a from 1 to 2\n\nSigned-off-by: dependabot[bot] <support@github.test>"
+
+
+def commit(sha, author=check.DEPENDABOT, verified=True, committer="web-flow", message=MESSAGE):
     return {
         "sha": sha,
         "author": author and {"login": author},
         "committer": committer and {"login": committer},
-        "commit": {"verification": {"verified": verified}},
+        "commit": {"message": message, "verification": {"verified": verified}},
     }
 
 
-def pull(user=OWNER, commits=1, sha=SHA):
-    return {"user": {"login": user}, "commits": commits, "head": {"sha": sha}}
+def pull(user=OWNER, commits=1, sha=SHA, files=1):
+    return {
+        "user": {"login": user},
+        "commits": commits,
+        "changed_files": files,
+        "head": {"sha": sha},
+    }
 
 
 class RecordedTest(unittest.TestCase):
@@ -150,11 +159,26 @@ class DependabotTest(unittest.TestCase):
             ("a commit GitHub did not make", [commit(SHA, committer=OWNER)], {}),
             ("its name as the committer", [commit(SHA, committer=check.DEPENDABOT)], {}),
             ("an unknown committer", [commit(SHA, committer=None)], {}),
+            ("a co-author", [commit(SHA, message=f"{MESSAGE}\nCo-authored-by: A <a@b.test>")], {}),
+            ("one in small letters", [commit(SHA, message="Bump\r\n\r\nco-authored-by: A")], {}),
+            ("one underneath", [commit(OTHER, message="B\n\nCo-Authored-By: A"), commit(SHA)], {}),
             ("another head", [commit(OTHER)], {}),
             ("commits the list leaves out", [commit(SHA)], {"count": 251}),
         ]:
             with self.subTest(name):
                 self.assertFalse(self.only(commits, **rest))
+
+    def test_a_change_to_the_check_itself(self):
+        workflow = ".github/workflows/independent-review.yml"
+        for name, files, count, changes in [
+            ("another workflow", [{"filename": ".github/workflows/ci.yml"}], 1, False),
+            ("the workflow", [{"filename": "mix.lock"}, {"filename": workflow}], 2, True),
+            ("the script", [{"filename": ".github/independent-review/new.py"}], 1, True),
+            ("moved away", [{"filename": "a.yml", "previous_filename": workflow}], 1, True),
+            ("a list that is not whole", [{"filename": "mix.lock"}], 3001, True),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(check.changes_check(pull(files=count), files), changes)
 
 
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
@@ -266,7 +290,12 @@ class MainTest(unittest.TestCase):
             "/pulls/7": pull(check.DEPENDABOT),
             "/issues/7/comments": [],
             "/pulls/7/commits": [commit(SHA)],
+            "/pulls/7/files": [{"filename": "mix.lock"}],
         }
+        self.assertEqual(self.run_main(self.pushed, answers)[:2], (SHA, "success"))
+        answers["/pulls/7/files"] = [{"filename": ".github/workflows/independent-review.yml"}]
+        self.assertEqual(self.run_main(self.pushed, answers)[:2], (SHA, "pending"))
+        answers["/issues/7/comments"] = [comment(PASS)]
         self.assertEqual(self.run_main(self.pushed, answers)[:2], (SHA, "success"))
 
     def test_comments_that_cannot_be_read_are_an_error_not_an_old_verdict(self):
@@ -315,6 +344,32 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertNotIn("pull_request_target", self.text)
 
+    def test_the_token_has_three_permissions_in_one_job(self):
+        self.assertEqual(
+            [line for line in self.lines if "permissions:" in line],
+            ["permissions: {}", "    permissions:"],
+        )
+        block = self.text.partition("\n    permissions:\n")[2].partition("\n    steps:")[0]
+        self.assertEqual(
+            block.splitlines(),
+            ["      contents: read", "      pull-requests: read", "      statuses: write"],
+        )
+        jobs = self.text.partition("\njobs:\n")[2]
+        self.assertEqual(re.findall(r"^  \S.*", jobs, re.MULTILINE), ["  record:"])
+
+    def test_it_checks_out_once_and_runs_only_the_script(self):
+        steps = self.text.partition("\n    steps:\n")[2]
+        self.assertEqual(len(re.findall(r"^      - ", steps, re.MULTILINE)), 2)
+        [action] = re.findall(r"\buses: *(.*)", self.text)
+        self.assertRegex(action, r"\Aactions/checkout@[0-9a-f]{40}\Z")
+        self.assertIn("          persist-credentials: false", self.lines)
+        self.assertEqual(
+            re.findall(r"\brun: *(.*)", self.text),
+            ["python3 .github/independent-review/independent_review.py"],
+        )
+        root = self.folder.parent.parent
+        self.assertTrue((root / ".github/independent-review/independent_review.py").is_file())
+
     def test_it_never_checks_out_the_pull_request(self):
         refs = [line.strip() for line in self.lines if re.match(r" *(- )?ref:", line)]
         self.assertEqual(
@@ -339,9 +394,11 @@ class WorkflowTest(unittest.TestCase):
     def test_no_run_is_cancelled_half_way_and_a_forks_takes_no_comments_place(self):
         self.assertIn("  cancel-in-progress: false", self.lines)
         self.assertIn(
+            " concurrency: group: >- independent-review-"
+            "${{ github.event.issue.number || github.event.pull_request.number }}"
             "${{ github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository "
-            "&& '-fork' || '' }}",
+            "&& '-fork' || '' }} cancel-in-progress: false jobs:",
             self.flat,
         )
 
