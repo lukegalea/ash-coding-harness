@@ -48,7 +48,24 @@ case "$CMD" in
   tsv-evidence)
     TSV="${2:?usage: success-patterns.sh tsv-evidence <fire.tsv> <draw-id> [templates.json] [lib-dir]}"
     DRAW="${3:?usage: success-patterns.sh tsv-evidence <fire.tsv> <draw-id> [templates.json] [lib-dir]}"
+    # absolute TSV path only: the elixir below runs mix from the lib dir, so a relative TSV
+    # path would resolve there and die in File.Error; refuse it with a clear line instead.
+    case "$TSV" in
+      /*) ;;
+      *) echo "REFUSE: TSV path must be absolute (the script runs mix from the lib dir): $TSV" >&2; exit 2 ;;
+    esac
     [ -f "$TSV" ] || { echo "no TSV file $TSV" >&2; exit 2; }
+    # model mixing: only the arm-filtered rows project (arm column `harness` or
+    # `harness-patterns`); they must all carry ONE distinct model (the bench TSV's `model`
+    # column): never concatenate two models' rows before projecting.
+    mixed=$(awk -F '\t' '
+      ($2 == "harness" || $2 == "harness-patterns") && $3 != "" { m[$3] = 1 }
+      END { n = 0; s = ""; for (k in m) { n++; s = (s == "" ? k : s ", " k) } if (n > 1) print s }
+    ' "$TSV")
+    if [ -n "$mixed" ]; then
+      echo "REFUSE: mixed models ($mixed) — project one model's TSV at a time" >&2
+      exit 2
+    fi
     LIB="${5:-/workspace/harness}"
     EXTRA_ARGS=("$TSV" "$DRAW" "${4:-}")
     ;;

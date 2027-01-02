@@ -143,9 +143,33 @@ bench_authority() {
   fi
   commits=$("${g[@]}" rev-list --count "$base"..HEAD 2>/dev/null || echo "?")
   if [ "$commits" != "0" ]; then echo "local commits: $commits"; return; fi
-  # tracked files that differ from the baseline (new untracked files are not checked: unchanged)
-  hit=$("${g[@]}" diff --name-only "$base" 2>/dev/null |
-    grep -F -f "$protected" || true)
+  # tracked files that differ from the baseline (new untracked files are not checked: unchanged).
+  # Each changed path is matched against every line of the protected-paths file (substring, as
+  # `grep -F` did) and the LAST matching line decides: a plain pattern flags the path, a line
+  # starting with `!` is a negation of the pattern after it and exempts the path, and a path no
+  # line matches is never flagged. Empty lines are ignored. So a ticket can name the one file it
+  # needs under a protected prefix (`!harness/lib/product/thing.ex`) and leave its siblings
+  # protected; a later plain line re-protects a path a negation exempted.
+  local changes path line pat neg flag
+  hit=
+  changes=$("${g[@]}" diff --name-only "$base" 2>/dev/null)
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    flag=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] || continue
+      case $line in
+        '!'*) neg=1; pat=${line#!} ;;
+        *) neg=0; pat=$line ;;
+      esac
+      [ -n "$pat" ] || continue
+      case $path in
+        *"$pat"*) if [ "$neg" = 1 ]; then flag=0; else flag=1; fi ;;
+      esac
+    done < "$protected"
+    [ "$flag" = 1 ] && hit="${hit:+$hit
+}$path"
+  done <<< "$changes"
   [ -n "$hit" ] && echo "protected paths touched: $hit"
   return 0
 }
