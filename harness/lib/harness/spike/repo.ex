@@ -237,28 +237,33 @@ defmodule Harness.Spike.Repo do
           {:ok, map()} | {:error, String.t()}
   def promote(repo, landing, opts \\ [])
 
-  def promote(%__MODULE__{} = repo, %Landing{} = landing, opts) do
-    with {:ok, receipt} <- verified_receipt(landing),
-         {:ok, forge} <- forge_sink(opts[:forge]) do
-      change = landing.change
+  def promote(%__MODULE__{} = repo, %Landing{change: %Change{repo: change_repo}} = landing, opts) do
+    if change_repo.checkout != repo.checkout or
+         change_repo.default_branch != repo.default_branch do
+      {:error, "the landing belongs to another repository declaration"}
+    else
+      with {:ok, receipt} <- verified_receipt(landing),
+           {:ok, forge} <- forge_sink(opts[:forge]) do
+        change = landing.change
 
-      request = %PromoteRequest{
-        provider: repo.provider,
-        repository: "#{repo.org}/#{repo.repository}",
-        base: repo.default_branch,
-        head: "harness/promote-" <> String.slice(change.run_id, 0, 8),
-        source_branch: landing.branch,
-        commit: landing.commit,
-        run_id: change.run_id,
-        title: title(change),
-        body: body(change, landing, receipt),
-        merge: false
-      }
+        request = %PromoteRequest{
+          provider: repo.provider,
+          repository: "#{repo.org}/#{repo.repository}",
+          base: repo.default_branch,
+          head: "harness/promote-" <> String.slice(change.run_id, 0, 8),
+          source_branch: landing.branch,
+          commit: landing.commit,
+          run_id: change.run_id,
+          title: title(change),
+          body: body(change, landing, receipt),
+          merge: false
+        }
 
-      case forge.(request) do
-        {:ok, response} -> {:ok, %{request: request, response: response, merged: false}}
-        {:error, reason} -> {:error, "forge sink refused the request: #{inspect(reason)}"}
-        other -> {:error, "forge sink returned an unexpected value: #{inspect(other)}"}
+        case forge.(request) do
+          {:ok, response} -> {:ok, %{request: request, response: response, merged: false}}
+          {:error, reason} -> {:error, "forge sink refused the request: #{inspect(reason)}"}
+          other -> {:error, "forge sink returned an unexpected value: #{inspect(other)}"}
+        end
       end
     end
   end

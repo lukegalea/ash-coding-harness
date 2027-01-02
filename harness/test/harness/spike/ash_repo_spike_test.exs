@@ -203,6 +203,13 @@ defmodule Harness.Spike.AshRepoTest do
       assert landing.receipt.base_gate == "red"
       refute File.dir?(change.path)
 
+      other = %{declared | default_branch: "release"}
+
+      assert {:error, "the landing belongs to another repository declaration"} =
+               SpikeRepo.promote(other, landing,
+                 forge: fn _ -> flunk("forge must not be called") end
+               )
+
       test_pid = self()
 
       forge = fn request ->
@@ -413,7 +420,10 @@ defmodule Harness.Spike.AshRepoTest do
         stderr_to_stdout: true
       )
 
-    File.read!(msg <> ".sig")
+    signature = File.read!(msg <> ".sig")
+    File.rm(msg)
+    File.rm(msg <> ".sig")
+    signature
   end
 
   defp run_workspace_id!(run_id) do
@@ -431,7 +441,10 @@ defmodule Harness.Spike.AshRepoTest do
     id = Ecto.UUID.dump!(version_id)
 
     for sql <- [
+          "DELETE FROM drive_acceptances WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+          "DELETE FROM drive_landings WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
           "DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+          "DELETE FROM workspaces WHERE id IN (SELECT subject_id::uuid FROM runs WHERE agent_version_id = $1 AND subject_type = 'Harness.Mission.Workspace')",
           "DELETE FROM runs WHERE agent_version_id = $1",
           "DELETE FROM agent_missions WHERE agent_version_id = $1",
           "DELETE FROM agent_versions WHERE id = $1"
