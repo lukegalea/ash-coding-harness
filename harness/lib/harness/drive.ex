@@ -1075,7 +1075,7 @@ defmodule Harness.Drive do
       {:ok, stored.accepted_commit}
     else
       {:error, %{__exception__: true} = error} ->
-        {:error, {:accepted_not_committed, Exception.message(error)}}
+        {:error, {:accepted_not_committed, format(error)}}
 
       {:error, reason} ->
         {:error, {:accepted_not_committed, reason}}
@@ -1300,7 +1300,7 @@ defmodule Harness.Drive do
                  {:error, reason} -> Harness.Repo.rollback(reason)
                end
              rescue
-               error -> Harness.Repo.rollback({:record_failed, Exception.message(error)})
+               error -> Harness.Repo.rollback({:record_failed, format(error)})
              catch
                kind, value -> Harness.Repo.rollback({:record_failed, {kind, value}})
              end
@@ -1528,19 +1528,29 @@ defmodule Harness.Drive do
   defp cause_reasons(%{__exception__: true} = error), do: [exception_reason(error)]
   defp cause_reasons(_), do: []
 
-  # Ash can render a Postgrex exception to a "** (Postgrex.Error) ..." string before
-  # it reaches us. Parse that text for the PostgreSQL code, code name and constraint
-  # only; never pass PostgreSQL's message on, and treat any other "** (" text as an
-  # unknown exception.
+  # Ash can render an exception to a "** (...) ..." string before it reaches us.
+  # Find that marker wherever it starts, and turn only known database shapes into
+  # a small fixed reason; every other rendered exception is "unknown exception".
   defp safe_binary_reason(message) when is_binary(message) do
-    if String.starts_with?(message, "** (") do
-      formatted_exception_reason(message)
-    else
-      message
+    case :binary.match(message, "** (") do
+      {pos, _} ->
+        text = binary_part(message, pos, byte_size(message) - pos)
+        rendered_exception_reason(text)
+
+      :nomatch ->
+        message
     end
   end
 
-  defp formatted_exception_reason("** (Postgrex.Error)" <> _ = text) do
+  defp rendered_exception_reason(text) do
+    cond do
+      String.starts_with?(text, "** (Postgrex.Error)") -> postgres_text_reason(text)
+      String.starts_with?(text, "** (Ecto.ConstraintError)") -> ecto_constraint_text_reason(text)
+      true -> "unknown exception"
+    end
+  end
+
+  defp postgres_text_reason(text) do
     line = text |> String.split("\n", parts: 2) |> hd()
 
     case Regex.run(
@@ -1555,7 +1565,12 @@ defmodule Harness.Drive do
     end
   end
 
-  defp formatted_exception_reason("** (" <> _), do: "unknown exception"
+  defp ecto_constraint_text_reason(text) do
+    case Regex.run(~r/^\s*\*\s+:?([A-Za-z0-9_.$-]+)\s+\(([a-z_]+)\)/m, text) do
+      [_, constraint, type] -> cap(database_constraint_reason(constraint, type))
+      _ -> "database constraint error"
+    end
+  end
 
   defp constraint_from_text(text) do
     case Regex.run(~r/^\s*constraint:\s*([^\r\n]+)$/m, text) do
@@ -1581,23 +1596,50 @@ defmodule Harness.Drive do
 
   defp exception_reason(%Postgrex.Error{}), do: "database error"
 
+  defp exception_reason(%Ecto.ConstraintError{type: type, constraint: constraint}) do
+    constraint = safe_name(constraint)
+    type = safe_name(type)
+
+    cond do
+      constraint && type -> cap(database_constraint_reason(constraint, "#{type}_constraint"))
+      constraint -> cap(database_constraint_reason(constraint, "constraint"))
+      true -> "database constraint error"
+    end
+  end
+
   defp exception_reason(%Ash.Error.Unknown.UnknownError{error: message})
        when is_binary(message) and message != "" do
-    if String.starts_with?(message, "** (") do
-      formatted_exception_reason(message)
-    else
-      cap(message)
-    end
+    rendered_or_capped(message)
   end
 
   defp exception_reason(%Ash.Error.Unknown.UnknownError{}), do: "refused"
 
-  defp exception_reason(%{__exception__: true} = error) do
-    cap(Exception.message(error))
-  rescue
-    _ -> "refused"
-  catch
-    _, _ -> "refused"
+  # Every other exception struct gets the same fixed shape as its rendered text:
+  # no message, term, host or port.
+  defp exception_reason(%{__exception__: true}), do: "unknown exception"
+
+  defp rendered_or_capped(message) do
+    case :binary.match(message, "** (") do
+      {pos, _} ->
+        text = binary_part(message, pos, byte_size(message) - pos)
+        rendered_exception_reason(text)
+
+      :nomatch ->
+        cap(message)
+    end
+  end
+
+  defp safe_name(value) when is_binary(value) do
+    if Regex.match?(~r/^[A-Za-z0-9_.$-]+$/, value), do: value, else: nil
+  end
+
+  defp safe_name(value) when is_atom(value) and not is_nil(value),
+    do: safe_name(Atom.to_string(value))
+
+  defp safe_name(_), do: nil
+
+  defp database_constraint_reason(constraint, type) do
+    "database constraint error #{constraint} (#{type})"
   end
 
   defp database_error_reason(pg_code, code_name, constraint) do

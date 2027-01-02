@@ -60,12 +60,14 @@ defmodule Harness.Drive.RefusalFormatTest do
     assert Drive.format_refusal(%{errors: [%{field: :status, message: ""}]}) == "status"
   end
 
-  test "an Ash unknown error around a database exception names the exception's message" do
-    postgres = %WrappedCause{cause: "column warm_exclude of relation runs does not exist"}
+  test "an Ash unknown error around an arbitrary exception gives a fixed shape" do
+    postgres = %WrappedCause{
+      cause: "column warm_exclude of relation runs does not contain SECRET"
+    }
+
     error = %Ash.Error.Unknown{errors: [%Ash.Error.Unknown.UnknownError{error: postgres}]}
 
-    assert Drive.format_refusal(error) ==
-             "wrapped: column warm_exclude of relation runs does not exist"
+    assert Drive.format_refusal(error) == "unknown exception"
   end
 
   test "an Ash unknown error around a string cause names the string" do
@@ -160,15 +162,83 @@ defmodule Harness.Drive.RefusalFormatTest do
     assert Drive.format_refusal(error) == "unknown exception"
   end
 
+  test "rendered exception text is found after a prefix or leading newline" do
+    text =
+      "\n  prefix ** (Postgrex.Error) ERROR 23505 (unique_violation) duplicate key SECRET\n" <>
+        " constraint: runs_pkey\nKey (id)=(SECRET)"
+
+    error = %Ash.Error.Unknown{errors: [%Ash.Error.Unknown.UnknownError{error: text}]}
+
+    assert Drive.format_refusal(error) ==
+             "database error 23505 (unique_violation) (constraint runs_pkey)"
+
+    assert Drive.format_refusal("\nprefix ** (RuntimeError) SECRET") == "unknown exception"
+  end
+
+  test "an ordinary exception struct keeps no term, host or port" do
+    reason = Drive.format_refusal(%KeyError{key: :secret_key, term: "SECRET-TERM"})
+    assert reason == "unknown exception"
+    refute reason =~ "SECRET"
+  end
+
+  test "an Ecto constraint error keeps the constraint name and type only" do
+    message = """
+    constraint error when attempting to insert struct:
+
+        * :runs_pkey (unique_constraint)
+
+    SECRET-VALUE
+    """
+
+    assert Drive.format_refusal(%Ecto.ConstraintError{
+             type: :unique,
+             constraint: :runs_pkey,
+             message: message
+           }) == "database constraint error runs_pkey (unique_constraint)"
+
+    formatted = "** (Ecto.ConstraintError) " <> message
+    error = %Ash.Error.Unknown{errors: [%Ash.Error.Unknown.UnknownError{error: formatted}]}
+    reason = Drive.format_refusal(error)
+    assert reason == "database constraint error runs_pkey (unique_constraint)"
+    refute reason =~ "SECRET"
+  end
+
+  test "a failing Ash write does not leak its row value" do
+    alias Harness.Drive.Acceptance
+
+    run_id = Ecto.UUID.generate()
+
+    attrs = %{
+      run_id: run_id,
+      digest: "digest",
+      signed_text: "text",
+      signature: "signature",
+      key_fingerprint: "fingerprint",
+      target_branch: "main",
+      base_commit: "base"
+    }
+
+    {:ok, _} = Ash.create(Acceptance, attrs, action: :record, authorize?: false)
+
+    on_exit(fn ->
+      _ = SQL.query(Repo, "DELETE FROM drive_acceptances WHERE run_id::text = $1", [run_id])
+    end)
+
+    {:error, error} = Ash.create(Acceptance, attrs, action: :record, authorize?: false)
+    reason = Drive.format_refusal(error)
+    assert reason == "has already been taken"
+    refute reason =~ run_id
+  end
+
   test "the harness's own long refusal is not capped" do
     long = "setup exited 1: mix test\n" <> String.duplicate("tail output ", 300)
     assert Drive.format_refusal(long) == long
     assert Drive.format_refusal(%{errors: [%{message: long}]}) == long
   end
 
-  test "a long exception message is capped" do
-    long = %WrappedCause{cause: String.duplicate("x", 500)}
-    reason = Drive.format_refusal(long)
+  test "a long exception string is capped" do
+    long = String.duplicate("x", 500)
+    reason = Drive.format_refusal(%Ash.Error.Unknown.UnknownError{error: long})
     assert String.length(reason) <= 240
   end
 

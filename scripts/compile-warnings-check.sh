@@ -15,7 +15,7 @@ non_vendor_hits() {
 
   if [ -n "$hits" ] && [ -r "$allow" ]; then
     patterns=$(mktemp)
-    grep -vE '^[[:space:]]*(#|$)' "$allow" > "$patterns" || true
+    grep -vE '^[[:space:]]*(#|$)' "$allow" | sed 's/$/:/' > "$patterns" || true
     if [ -s "$patterns" ]; then
       hits=$(printf '%s\n' "$hits" | grep -v -F -f "$patterns" || true)
     fi

@@ -65,7 +65,7 @@ jobs:
           set -o pipefail
           bash ../scripts/compile-warnings-check.sh --self-test
           mix compile --force 2>&1 | tee "$RUNNER_TEMP/compile.log"
-          mix test --no-start --only "__compile_warning_probe__" 2>&1 | tee -a "$RUNNER_TEMP/compile.log"
+          mix test --no-start --only compile_warning_probe 2>&1 | tee -a "$RUNNER_TEMP/compile.log"
           bash ../scripts/compile-warnings-check.sh "$RUNNER_TEMP/compile.log"
 
       - name: Database
