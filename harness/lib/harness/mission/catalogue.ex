@@ -285,6 +285,27 @@ defmodule Harness.Mission.Catalogue do
     end
   end
 
+  @neutral_answer_wording "The answer responds completely to the ticket's question."
+
+  @doc "The neutral wording shown to an agent for a locator (answer) criterion."
+  @spec neutral_answer_wording() :: String.t()
+  def neutral_answer_wording, do: @neutral_answer_wording
+
+  @doc "Whether `criterion` has a locator observation (an answer criterion)."
+  @spec locator_criterion?(map()) :: boolean()
+  def locator_criterion?(criterion) when is_map(criterion) do
+    criterion
+    |> Criterion.normalize()
+    |> Map.get("observe")
+    |> List.wrap()
+    |> Enum.any?(fn
+      %{"type" => "locator"} -> true
+      _ -> false
+    end)
+  end
+
+  def locator_criterion?(_), do: false
+
   @self_check_clauses [
     check_each: "Before you finish, check your work against each acceptance criterion below.",
     keep_working_or_finish:
@@ -322,7 +343,8 @@ defmodule Harness.Mission.Catalogue do
     lines =
       Enum.map_join(criteria, "\n", fn c ->
         c = Criterion.normalize(c)
-        "- #{c["id"]}: #{c["wording"]}"
+        wording = if locator_criterion?(c), do: @neutral_answer_wording, else: c["wording"]
+        "- #{c["id"]}: #{wording}"
       end)
 
     instructions =
@@ -440,9 +462,15 @@ defmodule Harness.Mission.Catalogue do
   defp criteria(key, ticket, parsed, check) do
     [
       parsed.expect != [] &&
-        criterion(key, "AC-answer", "The answer responds completely to the ticket's question.", [
-          %{"type" => "locator", "expected" => parsed.expect}
-        ]),
+        criterion(
+          key,
+          "AC-answer",
+          @neutral_answer_wording,
+          [
+            %{"type" => "locator", "expected" => parsed.expect}
+          ],
+          2
+        ),
       check &&
         criterion(key, "AC-check", "The ticket's check script passes on the result.", [
           %{"type" => "probe", "check" => "ticket-check"}
@@ -463,10 +491,10 @@ defmodule Harness.Mission.Catalogue do
     |> Enum.filter(&is_map/1)
   end
 
-  defp criterion(key, ac, wording, observe),
+  defp criterion(key, ac, wording, observe, version \\ 1),
     do: %{
       "id" => "#{key}/#{ac}",
-      "version" => 1,
+      "version" => version,
       "item" => key,
       "wording" => wording,
       "observe" => observe

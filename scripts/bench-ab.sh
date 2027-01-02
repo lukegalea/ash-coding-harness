@@ -89,6 +89,9 @@ OMP_MODEL="${AB_OMP_MODEL:-local-coder/qwen3.8-27b}"
 OMP_PROFILE="${AB_OMP_PROFILE:-ash-local}"
 OMP_CONFIG="${AB_OMP_CONFIG:-$ROOT/harness/priv/bench/omp-bench.yml}"
 OMP_WB_DIR="${AB_OMP_WB_DIR:-/workspace/omp-elixir-workbench}"
+DAEMON_PID_FILE="${BENCH_DAEMON_PID:-/tmp/harness-daemon-4197.pid}"
+DAEMON_LOG_FILE="${BENCH_DAEMON_LOG:-/tmp/ab-daemon-4197.log}"
+export BENCH_DAEMON_PID="$DAEMON_PID_FILE"
  # The seeded arm's person-recorded template set: HARNESS_PATTERNS_SET names an
  # override, else the shipped success-patterns-set-v1.json. One rule, two consumers — the
  # fire-time refusal in arm_prepare and --smoke's standing self-test — so they cannot drift.
@@ -172,7 +175,7 @@ arm_context() {
 }
 ARM_ENV=""; ARM_LABEL=$MODEL_LABEL
 PAIR_ID=""; PAIR_POS=""
-declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_NOINTRO S_BASE S_PRE   # per-arm workspace state (arm_prepare saves it)
+declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_NOINTRO S_BASE S_PRE S_LINK   # per-arm workspace state (arm_prepare saves it)
 # The refusal line: one line, exit 2. The fire path prints it on stdout (as it always has);
 # --check-arms prints it on stderr, where a pre-flight's diagnostics belong.
 REFUSE_STDERR=0
@@ -232,6 +235,18 @@ if [ "${1:-}" = --check-arms ]; then
   exit 0
 fi
 
+# Shared launch used by both arms and exercised by --smoke. Runs in the given cwd with a
+# timeout; returns the command's exit code (124 on timeout).
+bench_launch() { # <cwd> <stdout> <stderr|- for 2>&1> <timeout_s> <cmd...>
+  local cwd=$1 out=$2 err=$3 secs=$4
+  shift 4
+  if [ "$err" = "-" ]; then
+    (cd "$cwd" && timeout "$secs" "$@" > "$out" 2>&1)
+  else
+    (cd "$cwd" && timeout "$secs" "$@" > "$out" 2> "$err")
+  fi
+}
+
 # --- --smoke: the standing self-test ------------------------------------------------------------
 # The argument-validation path exercised end to end without a fire, so any future bench-ab edit
 # is validated in one command: every case is either a --check-arms sub-invocation of THIS script
@@ -287,6 +302,26 @@ if [ "${1:-}" = --smoke ]; then
     is_harness_arm "$kind" && SMOKE_FAIL "omp-kind-$kind"
     n=$((n + 1))
   done
+  helper_count_in() {
+    awk -v fn="$1" '
+      $0 ~ "^" fn "\\(\\)" {inside=1}
+      inside && /is_harness_arm/ {count++}
+      inside && /^}/ {print count+0; exit}
+    ' "$SELF"
+  }
+  for pair in arm_prepare:1 arm_tickets:2 arm_finish:1; do
+    fn=${pair%%:*}; want=${pair#*:}; got=$(helper_count_in "$fn")
+    [ "${got:-0}" -ge "$want" ] || SMOKE_FAIL "helper-use-$fn"
+    n=$((n + 1))
+  done
+  # Exercise the same launch helper the arms call; a stub catches a broken wrapper.
+  rc=0
+  bench_launch "$S" "$S/launch.out" "$S/launch.err" 5 sh -c 'printf launched; exit 7' || rc=$?
+  [ "$rc" -eq 7 ] && [ "$(cat "$S/launch.out")" = launched ] || SMOKE_FAIL launch-rc
+  rc=0
+  bench_launch "$S" "$S/launch.out" "$S/launch.err" 1 sleep 5 || rc=$?
+  [ "$rc" -eq 124 ] || SMOKE_FAIL launch-timeout
+  n=$((n + 2))
   cat > "$S/set.json" <<'JSON'
 {"version":1,"templates":[{"key":"script:none","check":"script","files":"none","mechanisms":{},"mechanism_calls":0,"envelope":{},"runs":1,"provenance":[],"version":1}]}
 JSON
@@ -385,10 +420,35 @@ parse_eval() { # <EVAL line> -> vars: EV_resolved EV_suite EV_detail
   EV_resolved=${EV_resolved:-na}; EV_suite=${EV_suite:-na}; EV_detail=${EV_detail:-na}
 }
 
+tsv_arm_rows() { # <arm>: how many rows this arm has written
+  local arm=$1
+  [ -f "$TSV" ] || { echo 0; return; }
+  awk -F'\t' -v a="$arm" '$2 == a { n++ } END { print n + 0 }' "$TSV"
+}
+
+arm_stop_backends() { # <base>: stop the daemon and drop the database for this arm
+  case "$1" in
+    omp-wb)
+      kill "$(cat "$DAEMON_PID_FILE" 2>/dev/null)" 2>/dev/null
+      rm -f "$DAEMON_PID_FILE"
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+      ;;
+    omp-plain)
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+      ;;
+  esac
+}
+
 append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> <suite> <detail> [<mission_verdict> <repairs> <tests_edited>]
-  local line
+  local line detail="${10}"
+  # Rows made while the agent and driver share a user say so; a later separate-user
+  # driver writes rows without this note and they are not comparable with these.
+  case "$detail" in
+    *"agent not separated from driver"*) ;;
+    *) detail="${detail:+$detail | }agent not separated from driver" ;;
+  esac
   line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' \
-    "$DATESTAMP" "$1" "$ARM_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11:-na}" "${12:-na}")"
+    "$DATESTAMP" "$1" "$ARM_LABEL" "$HOST" "$REP" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "$detail" "${11:-na}" "${12:-na}")"
   [ -z "$PAIR_ID" ] || line="$line$(printf '\t%s\t%s' "$PAIR_ID" "$PAIR_POS")"
   line="$line$(printf '\t%s' "${13:--}")"
   printf '%s\n' "$line" >> "$TSV"
@@ -396,7 +456,7 @@ append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> 
 }
 
 authority_check() { # <wt> -> non-empty = violation text (measured from the ticket's baseline commit)
-  bench_authority "$1" "$BASE_SHA" "$MISSION/protected-paths.txt"
+  bench_authority "$1" "$BASE_SHA" "$MISSION/protected-paths.txt" "${BENCH_MANIFEST_HASH:-}"
 }
 
 bootstrap_worktree() { # <wt> — fresh worktree has no vendor clones/deps
@@ -427,7 +487,7 @@ fixture_tests() { # <wt> -> "<sha256>  <path>" lines
 reset_worktree() { # <wt> — per-ticket reset to the arm's pre-fixture commit; empty porcelain required
   # The previous ticket left the worktree as a standalone repository (bench-lib.sh): put
   # the shared repository's link back first, the pre-fixture commit lives there.
-  bench_attach "$1"
+  bench_attach "$1" || return 1
   git -C "$1" reset -q --hard "$PRE_SHA" 2>/dev/null
   git -C "$1" clean -fdq 2>/dev/null
   local porcelain
@@ -569,10 +629,10 @@ INJECT
       if [ "$base" = omp-wb ]; then
         mkdir -p "$wt/.omp"
         printf 'extensions:\n  - %s\n' "$OMP_WB_DIR" > "$wt/.omp/config.yml"
-        rm -f /tmp/harness-daemon-4197.pid
+        rm -f "$DAEMON_PID_FILE"
         (cd "$wt/harness" && PGDATABASE="$OMPDB" nohup sh -c \
-          'echo $$ > /tmp/harness-daemon-4197.pid && exec mix ash_agent.serve --port 4197 --no-watch' \
-          > /tmp/ab-daemon-4197.log 2>&1 &)
+          'echo $$ > "$BENCH_DAEMON_PID" && exec mix ash_agent.serve --port 4197 --no-watch' \
+          > "$DAEMON_LOG_FILE" 2>&1 &)
         local waited=0 up=0
         while [ $waited -lt 1200 ]; do
           if curl -s -o /dev/null --max-time 5 http://127.0.0.1:4197/; then up=1; break; fi
@@ -580,7 +640,7 @@ INJECT
         done
         if [ "$up" != 1 ]; then
           echo "env_blocked: worktree daemon (4197) not up in 20 min"
-          kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null
+          kill "$(cat "$DAEMON_PID_FILE" 2>/dev/null)" 2>/dev/null
           git worktree remove --force "$wt" 2>/dev/null; git branch -D "ws-$(basename "$wt")" 2>/dev/null; dropdb --if-exists "$OMPDB"
           return 1
         fi
@@ -595,9 +655,21 @@ INJECT
   # pre-fixture commit must be one the shared repository can resolve later. Attach
   # first — bench_attach is idempotent and repairs a dangling link — so the commit
   # captured here lives in the shared repository.
-  bench_attach "$wt"
+  BENCH_GITLINK_TEXT=""
+  if ! bench_attach "$wt"; then
+    echo "env_blocked: worktree link could not be attached"
+    arm_stop_backends "$base"
+    return 1
+  fi
+  local link_text
+  link_text=$(cat "$wt/.git" 2>/dev/null || true)
+  if [ -z "$link_text" ]; then
+    echo "env_blocked: worktree has no git link"
+    arm_stop_backends "$base"
+    return 1
+  fi
   PRE_SHA=$(git -C "$wt" rev-parse HEAD)
-  S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_NOINTRO[$arm]=$nointrospect; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA
+  S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_NOINTRO[$arm]=$nointrospect; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA; S_LINK[$arm]=$link_text
 }
 
 arm_tickets() { # <arm> [<ticket id>: only that ticket]
@@ -605,10 +677,12 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
   arm_context "$arm"
   local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} hagent=${S_HAGENT[$arm]} catflag=${S_CATFLAG[$arm]} nointrospect=${S_NOINTRO[$arm]} base=${S_BASE[$arm]}
   local kind; kind=$(arm_kind "$arm")
+  BENCH_GITLINK_TEXT=${S_LINK[$arm]:-}
   PRE_SHA=${S_PRE[$arm]}; BASE_SHA=$PRE_SHA
 
   # ticket list (AB_TICKETS filter)
-  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after fx_edited refusal
+  local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth auth_pre status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after fx_edited refusal
+  local baseline_info dpid
   for tf in $all_tickets; do
     id="$(basename "$tf" .md)"
     if [ -n "${AB_TICKETS:-}" ]; then
@@ -617,6 +691,14 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
     [ -z "$only" ] || [ "$id" = "$only" ] || continue
 
     echo "-- ticket $id"
+    auth_pre=""
+    if [ "$base" = omp-wb ]; then
+      dpid=$(cat "$DAEMON_PID_FILE" 2>/dev/null || true)
+      if [ -z "$dpid" ] || ! kill -0 "$dpid" 2>/dev/null || ! curl -s -o /dev/null --max-time 5 http://127.0.0.1:4197/; then
+        append_row "$arm" "$id" env_blocked false 0 0 0 na na "worktree daemon down before ticket"
+        continue
+      fi
+    fi
     # A sequential fire has no pair to protect but the same dead-server risk: a server that
     # answers nothing burns every remaining ticket to its deadline. The canary runs BEFORE the
     # ticket is spent (workspace reset, test DB, run), and a failure ends the fire here. An
@@ -642,8 +724,16 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
 
     # Hide the bench's own files from the agent and make the post-fixture tree the baseline
     # commit of a standalone repository (see scripts/bench-lib.sh for what this closes).
-    BASE_SHA=$(bench_hide_and_baseline "$wt") \
+    baseline_info=$(bench_hide_and_baseline "$wt") \
       || { append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline failed"; continue; }
+    BASE_SHA=$(printf '%s\n' "$baseline_info" | sed -n '1p')
+    BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
+    BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
+    S_LINK[$arm]=$BENCH_GITLINK_TEXT
+    if [ -z "$BASE_SHA" ] || [ -z "$BENCH_MANIFEST_HASH" ] || [ -z "$BENCH_GITLINK_TEXT" ]; then
+      append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline incomplete"
+      continue
+    fi
     # The fixture's test files as the fixture left them, compared again after the run (every arm).
     fx_before=$(fixture_tests "$wt")
 
@@ -665,13 +755,13 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         # scripts) at the pristine checkout, as the evaluator reads them, not at the
         # worktree the agent edits.
         mflag=""; [ "$kind" = harness-mission ] && mflag=1
-        (cd "$wt/harness" && \
-         HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
-         HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
-         HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
-         HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
-         HARNESS_NO_INTROSPECT="$nointrospect" \
-         timeout 3000 env $ARM_ENV HARNESS_SUCCESS_PATTERNS="$([ "$kind" = harness-patterns ] && echo 1 || echo 0)" mix run "$RUN_SCRIPT" > "$SCRATCH/run-r$REP-$arm-$id.log" 2>&1)
+        bench_launch "$wt/harness" "$SCRATCH/run-r$REP-$arm-$id.log" - 3000 \
+          env HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
+          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
+          HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
+          HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
+          HARNESS_NO_INTROSPECT="$nointrospect" \
+          $ARM_ENV HARNESS_SUCCESS_PATTERNS="$([ "$kind" = harness-patterns ] && echo 1 || echo 0)" mix run "$RUN_SCRIPT"
         bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${ARM_LABEL}".tsv 2>/dev/null | tail -1)
         if [ -z "$bench_row" ]; then
           refusal=$(grep -m1 '^BENCH REFUSE' "$SCRATCH/run-r$REP-$arm-$id.log" 2>/dev/null)
@@ -684,6 +774,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         status=$(cut -f5 <<< "$bench_row"); resolved=$(cut -f6 <<< "$bench_row")
         wall=$(cut -f9 <<< "$bench_row"); steps=$(cut -f7 <<< "$bench_row")
         tools=$(cut -f10 <<< "$bench_row"); tokens=$(cut -f8 <<< "$bench_row")
+        auth_pre=$(authority_check "$wt")
         eval_out=$(eval_line "$wt" "$id"); parse_eval "$eval_out"
         suite=$EV_suite; detail=$EV_detail
         # Rep 3: scored like the omp arms. A code ticket is resolved by the
@@ -727,11 +818,12 @@ $prompt"
         # project-root setting, so at the root every workbench call failed
         # "not a Mix project" (one fire: 15/15, the omp-wb arm was inert). The
         # plain arm moves too, so the arms still differ only in the tooling.
-        (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 3000 "$OMP_BIN" -p --profile="$OMP_PROFILE" \
+        rc=0
+        bench_launch "$wt/harness" "$tr" "$TRACES/$REP-$arm-$id.err" 3000 \
+          env PGDATABASE="$OMPDB" "$OMP_BIN" -p --profile="$OMP_PROFILE" \
           --mode json --no-session --no-title --auto-approve --max-time 45m \
           --config "$OMP_CONFIG" --model "$OMP_MODEL" \
-          --cwd "$wt/harness" "${flags[@]}" "$prompt" > "$tr" 2> "$TRACES/$REP-$arm-$id.err")
-        rc=$?
+          --cwd "$wt/harness" "${flags[@]}" "$prompt" || rc=$?
         end=$(date +%s%3N); wall=$((end - start))
         steps=na
         tools=$(omp_tools "$tr")
@@ -739,6 +831,7 @@ $prompt"
         if [ $rc -eq 124 ]; then status=timeout
         elif [ $rc -eq 0 ] && [ -s "$tr" ]; then status=completed
         else status=failed; fi
+        auth_pre=$(authority_check "$wt")
         eval_out=$(eval_line "$wt" "$id" "$tr"); parse_eval "$eval_out"
         resolved=$EV_resolved; suite=$EV_suite; detail=$EV_detail
         # The d* tickets measure the front door: citation, map use, contract-first.
@@ -760,6 +853,7 @@ $prompt"
     fi
 
     auth=$(authority_check "$wt")
+    auth="${auth_pre:+$auth_pre; }$auth"
     if [ -n "$auth" ]; then resolved=false; detail="authority_violation: $auth"; fi
 
     # Contamination annotation (advisory; never changes `resolved`): did the agent read, or go
@@ -792,30 +886,37 @@ arm_finish() { # <arm>
   [ -n "${S_WT[$arm]:-}" ] || return 0   # never prepared: nothing to tear down
   arm_context "$arm"
   local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} base=${S_BASE[$arm]}
+  BENCH_GITLINK_TEXT=${S_LINK[$arm]:-}
 
-  # teardown (the last ticket left the worktree as a standalone repository: reattach it to
-  # the shared repository so `git worktree remove` and the workspace teardown find it)
-  bench_attach "$wt"
+  # Stop the daemon and drop the database before returning even if the worktree link
+  # has been lost; then reattach the shared repository link from memory before git.
+  arm_stop_backends "$base"
+  bench_attach "$wt" || { echo "arm_finish: worktree link could not be attached" >&2; return 1; }
   if is_harness_arm "$base"; then
       # From $HARNESS, not the worktree: a worktree whose deps link is gone
       # cannot `mix run`, so its teardown failed and the stale workspace was
       # reused by the next fire (A0b, 12-03).
       (cd "$HARNESS" && HARNESS_MISSION_KEY="$HKEY" timeout 600 mix run priv/p3/teardown.exs \
         > "$SCRATCH/teardown-r$REP-$arm.log" 2>&1) || true
-  elif [ "$base" = omp-wb ]; then
-      kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null; rm -f /tmp/harness-daemon-4197.pid
+  elif [ "$base" = omp-wb ] || [ "$base" = omp-plain ]; then
       git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
       git worktree prune; git branch -D "ws-$(basename "$wt")" 2>/dev/null
-      dropdb --if-exists "$OMPDB" 2>/dev/null
-  elif [ "$base" = omp-plain ]; then
-      git worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
-      git worktree prune; git branch -D "ws-$(basename "$wt")" 2>/dev/null
-      dropdb --if-exists "$OMPDB" 2>/dev/null
   fi
   echo "== ARM $arm done"
 }
 
-run_arm() { arm_prepare "$1" || return 1; arm_tickets "$1"; arm_finish "$1"; }
+run_arm() {
+  local arm=$1 before after
+  before=$(tsv_arm_rows "$arm")
+  arm_prepare "$arm" || return 1
+  arm_tickets "$arm"
+  after=$(tsv_arm_rows "$arm")
+  arm_finish "$arm" || return 1
+  if [ "$after" -le "$before" ]; then
+    echo "BENCH FAIL: arm $arm wrote no row" >&2
+    return 1
+  fi
+}
 
 # --- the interleaved pairs (AB_INTERLEAVE=1; see the header) -------------------------------------
 # One ticket at a time under both arms, adjacently; the starting arm alternates by ticket (the
@@ -854,7 +955,11 @@ pair_census() { # <arm> <ticket> <started unix seconds>
 
 run_pairs() {
   local a=${ARMS%%,*} b=${ARMS#*,} index=0 id first second pos started arm
-  for arm in $a $b; do arm_prepare "$arm" || pair_abort "workspace for $arm"; done
+  local -A arm_rows=()
+  for arm in $a $b; do
+    arm_prepare "$arm" || pair_abort "workspace for $arm"
+    arm_rows[$arm]=$(tsv_arm_rows "$arm")
+  done
   for id in $(ticket_ids); do
     index=$((index + 1))
     if [ $((index % 2)) -eq 1 ]; then first=$a; second=$b; else first=$b; second=$a; fi
@@ -870,16 +975,26 @@ run_pairs() {
     done
     PAIR_ID=""; PAIR_POS=""
   done
-  for arm in $a $b; do arm_finish "$arm"; done
+  local failed=0
+  for arm in $a $b; do
+    if [ "$(tsv_arm_rows "$arm")" -le "${arm_rows[$arm]:-0}" ]; then
+      echo "BENCH FAIL: arm $arm wrote no row" >&2
+      failed=1
+    fi
+    arm_finish "$arm" || failed=1
+  done
   echo "== paired readout (Harness.Bench.Pool.pairs: exact adjacent pairs of this fire)"
   (cd "$HARNESS" && mix run --no-start priv/bench/pool_draws.exs --pairs --base "$a" --test "$b" --draws "$REP" "$TSV") 2>&1 | tail -n 60
+  return $failed
 }
 
+bench_fail=0
 if [ "${AB_INTERLEAVE:-0}" = 1 ]; then
-  run_pairs
+  run_pairs || bench_fail=1
 else
-  for arm in ${ARMS//,/ }; do run_arm "$arm"; done
+  for arm in ${ARMS//,/ }; do run_arm "$arm" || bench_fail=1; done
 fi
 
 rows=$(( $(wc -l < "$TSV") - 1 ))
 echo "BENCH DONE $rows rows -> $TSV"
+[ "$bench_fail" = 0 ] || exit 1
