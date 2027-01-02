@@ -65,3 +65,39 @@ defect class in generated code:
 - Stop only processes you started, by PID. Never `pkill -f` or `killall`.
 - Public diffs carry no private infrastructure detail: no host addresses, no
   internal ticket ids, no journal prose. The leak gate (`scripts/leak-gate.sh`, `docs/design/leak-gate.md`) and the harness gate (`.github/workflows/gate.yml`) run in CI on every pull request and are both required checks; install the local pre-push hook once per clone with `scripts/install-hooks.sh`.
+
+## Independent review
+
+The `independent-review` check needs a review of exactly the pull request's head commit, by a person or a session that
+did not write the change. It is recorded as a comment on the pull request by the repository owner's account, and the
+comment's first line is exactly one of:
+
+```
+Independent review at <40-character sha>: pass
+Independent review at <40-character sha>: changes needed
+```
+
+The sha is the full one of the head commit that was reviewed (`gh pr view <n> --json headRefOid`). Nothing else may
+be on that line: no bold, quote, code block or short sha. What was checked goes below it. The status is pending until
+there is a `pass` for the head commit, pending again after every push, and red after a later `changes needed`. A new
+`pass` comment turns it green again; an edited or deleted comment is read again. A pull request that holds only
+Dependabot's own signed commits needs no review.
+
+It stops accidents, not someone determined: whoever can comment as the owner can record a review that never happened.
+
+- **Pull requests opened before the check existed** have no status until their next push or comment. Recording the
+  review is enough.
+- **`gh pr checks --watch` waits for the review too.** To wait for CI alone, use `gh run watch <run-id>`.
+- **The status is `error`, or does not change after a comment.** Look at the newest run
+  (`gh run list --workflow independent-review.yml`) and run it again (`gh run rerun <run-id>`). It reads the head commit
+  and the comments afresh. A rerun uses the version of the check it first ran with; a new comment uses the one on `main`.
+- **The check itself is broken.** It runs from `main`, so a pull request that fixes it cannot turn itself green. The
+  owner takes `independent-review` off the required checks, the fix is reviewed and merged, and the owner puts it back:
+
+  ```bash
+  gh api -X DELETE repos/lukegalea/ash-coding-harness/branches/main/protection/required_status_checks/contexts \
+    -f 'contexts[]=independent-review'
+  ```
+
+The rules are at the top of `.github/independent-review/independent_review.py`. The same script and workflow are in
+several repositories: change them together.
