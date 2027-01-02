@@ -45,7 +45,7 @@ defmodule Harness.Dev.Seeds do
 
       case version.status do
         :draft ->
-          Ash.update!(version, %{authority: %{"type" => "requester"}},
+          Ash.update!(version, Execution.Identity.publish_fields(version.key),
             action: :apply_publish,
             actor: owner
           )
@@ -224,7 +224,7 @@ defmodule Harness.Dev.Seeds do
       {:ok, published_version} =
         Ash.update(
           draft,
-          %{authority: %{"type" => "requester"}},
+          Execution.Identity.publish_fields(key),
           action: :apply_publish,
           actor: owner
         )

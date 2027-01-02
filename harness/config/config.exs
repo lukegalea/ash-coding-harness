@@ -154,4 +154,11 @@ config :harness, Harness.AgentRuntime,
     max_tokens: 32_768
   ]
 
+# Optional service principals per agent key (`Harness.Execution.Identity`): a map of
+# agent keys to their publish authority (`%{"type" => "automation", "name" => ...}`)
+# and a map of service principal names to roles granted to their actors. Empty
+# means every seeded version runs as its requester and no service actor has a grant.
+config :harness, :agent_authorities, %{}
+config :harness, :service_principals, %{}
+
 import_config "#{config_env()}.exs"
