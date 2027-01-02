@@ -19,23 +19,30 @@
 #
 # Exit 0 when every ticket matches.
 set -uo pipefail
-ROOT="${BENCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)}"
-while [ "$ROOT" != "/" ] && [ "${ROOT%/}" != "$ROOT" ]; do
-  ROOT="${ROOT%/}"
-done
-case "$ROOT" in
-  /*) ;;
-  *) ROOT="$(cd "$(dirname "$ROOT")" && pwd)/$(basename "$ROOT")" ;;
-esac
+if [ -n "${BENCH_ROOT:-}" ]; then
+  if ! ROOT="$(cd "$BENCH_ROOT" 2>/dev/null && pwd)"; then
+    echo "FATAL: BENCH_ROOT is not a directory: $BENCH_ROOT" >&2
+    exit 2
+  fi
+else
+  ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fi
 
-hidden_worktree_guard() {
-  local gl link name target shared gl_found link_found candidate found shared_from_path backup
+describe_checkout_refusal() {
+  local gl link name candidate found link_found gl_found git_finding changes
   gl="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
   name="$(basename "$ROOT")-$(printf '%s' "$ROOT" | sha256sum | cut -c1-12).gitlink"
   link="$gl/$name"
-  backup="$ROOT.hidden-$(date +%Y%m%d-%H%M%S)-$$"
 
-  printf 'FATAL: %q has a .git directory and no harness/missions, so it is already hidden; refusing to run. Move it aside first, then recreate the worktree.\n' "$ROOT" >&2
+  if [ -e "$ROOT/.git" ]; then
+    if [ -d "$ROOT/.git" ]; then
+      git_finding="yes (directory)"
+    else
+      git_finding="yes (file)"
+    fi
+  else
+    git_finding="no"
+  fi
 
   link_found=""
   if [ -f "$link" ]; then
@@ -53,37 +60,41 @@ hidden_worktree_guard() {
     [ -n "$found" ] && link_found="$found"
   fi
 
+  printf 'FATAL: refusing to run on folder %q.\n' "$ROOT" >&2
+  printf '  own .git: %s\n' "$git_finding" >&2
   if [ -n "$link_found" ]; then
     gl_found=$(dirname "$link_found")
     if [ "$gl_found" != "$gl" ]; then
-      printf 'A saved git link exists under a different BENCH_GITLINK_DIR (%q); refusing without removal.\n' "$gl_found" >&2
+      printf '  saved link: %q (under another BENCH_GITLINK_DIR: %q)\n' "$link_found" "$gl_found" >&2
+    else
+      printf '  saved link: %q\n' "$link_found" >&2
     fi
-    target=$(sed -n 's/^gitdir: //p' "$link_found" | head -1)
-    shared=${target%%/.git/worktrees/*}
-    if [ -n "$shared" ] && [ "$shared" != "$target" ] && [ -f "$shared/scripts/bench-lib.sh" ]; then
-      printf 'Move the checkout aside, recreate it from the saved link, then run this script again:\n' >&2
-      printf '  mv -T -- %q %q && mkdir -p %q && (cd %q && ROOT=%q BENCH_GITLINK_DIR=%q bash -c '\''source scripts/bench-lib.sh; bench_attach "$1"'\'' _ %q) && git -C %q reset --hard HEAD && git -C %q clean -fdq\n' \
-        "$ROOT" "$backup" "$ROOT" "$shared" "$shared" "$gl_found" "$ROOT" "$ROOT" "$ROOT" >&2
-      exit 2
-    fi
-    printf '  %q: link does not name a usable shared repository; refusing without removal.\n' "$link_found" >&2
-    exit 2
-  fi
-
-  shared_from_path=$(dirname "$(dirname "$ROOT")")
-  if [ -f "$shared_from_path/scripts/bench-lib.sh" ] && [ -d "$shared_from_path/.git" ]; then
-    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of moving this checkout. Otherwise move the hidden checkout aside and recreate it:\n' "$ROOT" >&2
-    printf '  mv -T -- %q %q && git -C %q worktree prune && git -C %q worktree add --detach %q main\n' \
-      "$ROOT" "$backup" "$shared_from_path" "$shared_from_path" "$ROOT" >&2
   else
-    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of moving this checkout. Otherwise move it aside (mv -T -- %q %q), prune its shared repository (git worktree prune), and recreate it with git worktree add --detach %q main.\n' \
-      "$ROOT" "$ROOT" "$backup" "$ROOT" >&2
+    printf '  saved link: none found (looked in %q and nearby; if the hide used another BENCH_GITLINK_DIR, set it and re-run)\n' "$gl" >&2
   fi
-  exit 2
+  if [ -e "$ROOT/.git" ]; then
+    changes=$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null | head -5 || true)
+    if [ -n "$changes" ]; then
+      printf '  uncommitted changes: yes\n' >&2
+      printf '%s\n' "$changes" | sed 's/^/    /' >&2
+    else
+      printf '  uncommitted changes: none\n' >&2
+    fi
+  else
+    printf '  uncommitted changes: not checked (no .git of its own)\n' >&2
+  fi
+  printf '  This may be an ordinary repository, not a bench worktree.\n' >&2
+  printf '  See docs/benchmark.md, "Already-hidden or half-recovered worktrees": move the folder aside by hand, check it, then recreate the worktree.\n' >&2
 }
 
+if [ ! -e "$ROOT/.git" ] || [ ! -f "$ROOT/scripts/bench-lib.sh" ]; then
+  describe_checkout_refusal
+  exit 2
+fi
+
 if [ -d "$ROOT/.git" ] && [ ! -d "$ROOT/harness/missions" ]; then
-  hidden_worktree_guard
+  describe_checkout_refusal
+  exit 2
 fi
 
 # shellcheck source=scripts/bench-lib.sh

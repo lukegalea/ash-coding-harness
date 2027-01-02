@@ -26,3 +26,7 @@ and the template set named by `HARNESS_PATTERNS_SET` (default
 with no usable set file the arm is refused. A protected-paths file supports `!`
 negation lines: an exemption names one exact file, and the last matching line
 decides, so a ticket can exempt one file under a protected prefix.
+
+## Already-hidden or half-recovered worktrees
+
+`scripts/bench-baseline-suite.sh` refuses to run on a folder that does not have its own `.git` and `scripts/bench-lib.sh`, or that is already hidden (a standalone `.git` and no `harness/missions`). It reports the folder, whether it has its own `.git`, any saved git link and where it was found, and any uncommitted changes; it may be an ordinary repository. Do not run the baseline suite there. Move the folder aside by hand, inspect it, then recreate the worktree from the shared repository or saved link before running the suite again.

@@ -33,7 +33,7 @@ agent() {
   echo "# work" >> lib/harness/note.ex
   mkdir -p tmp/x/docs
   echo s > tmp/x/docs/scratch.md
-  [ -z "${AGENT_EXTRA:-}" ] || eval "$AGENT_EXTRA"
+  [ -z "${AGENT_EXTRA:-}" ] || bash -c "$AGENT_EXTRA"
 }
 case "$a" in
   "ash_agent.serve"*)
@@ -98,7 +98,7 @@ cat > "$S/stub/omp" <<'STUB'
 echo "# work" >> lib/harness/note.ex
 mkdir -p tmp/x/docs
 echo s > tmp/x/docs/scratch.md
-[ -z "${AGENT_EXTRA:-}" ] || eval "$AGENT_EXTRA"
+[ -z "${AGENT_EXTRA:-}" ] || bash -c "$AGENT_EXTRA"
 echo '{"type":"tool_execution_start"}'
 echo '{"type":"message_end","message":{"usage":{"input":10,"output":5}}}'
 echo err-line >&2
@@ -305,8 +305,8 @@ AUTH_WILD=$(ROOT="$AUTH" BENCH_GITLINK_DIR="$S/gl-auth" bash -c '
 grep -q 'pattern that can match only in mid-path' <<< "$AUTH_WILD" ||
   fail "wildcard prefix refusal: $AUTH_WILD"
 
-# 7. saved-link hidden checkout: the printed line moves it aside, recreates it from the
-# saved link, and preserves edited and new files in the moved folder.
+# 7. saved-link hidden checkout: refuses with findings, names the folder and saved link,
+# and leaves the hidden files and any edited/new files untouched.
 WT2="$LOOPROOT/worktrees/hidden-wt"
 rm -rf "$WT2"
 git -C "$LOOPROOT" worktree add -q -B ws-hidden "$WT2" main || fail "hidden worktree"
@@ -325,30 +325,23 @@ if (cd "$LOOPROOT" && BENCH_ROOT="$WT2" BENCH_GITLINK_DIR="$S/gl-hidden" PATH="$
     > "$S/hidden.out" 2> "$S/hidden.err"); then
   fail "baseline suite accepted a hidden checkout"
 fi
-grep -q 'already hidden' "$S/hidden.err" || fail "hidden checkout message"
-grep -q 'Move the checkout aside' "$S/hidden.err" || fail "hidden recovery heading"
-grep -q 'bench_attach' "$S/hidden.err" || fail "hidden recovery command"
-! grep -q 'rm -rf' "$S/hidden.err" || fail "hidden recovery mentions rm -rf"
-hidden_advice=$(grep '^  mv -T -- ' "$S/hidden.err" | head -1 | sed 's/^  //')
-hidden_tail=" && mkdir -p $WT2 && (cd $LOOPROOT && ROOT=$LOOPROOT BENCH_GITLINK_DIR=$S/gl-hidden bash -c 'source scripts/bench-lib.sh; bench_attach \"\$1\"' _ $WT2) && git -C $WT2 reset --hard HEAD && git -C $WT2 clean -fdq"
-case "$hidden_advice" in
-  "mv -T -- $WT2 $WT2.hidden-"*"$hidden_tail") ;;
-  *) fail "hidden printed advice differs: $hidden_advice" ;;
-esac
-eval "$hidden_advice" || fail "hidden printed advice failed"
-hidden_backup=$(ls -d "$WT2.hidden-"* 2>/dev/null | head -1)
-[ -n "$hidden_backup" ] && [ -d "$hidden_backup" ] || fail "hidden checkout was not moved aside"
-grep -q 'edited after hide' "$hidden_backup/scripts/bench-loop-check.sh" || fail "edited file lost in moved folder"
-[ -f "$hidden_backup/wip.txt" ] || fail "new file lost in moved folder"
-[ -f "$WT2/.git" ] && [ -d "$WT2/harness/missions" ] || fail "hidden worktree not recreated"
-[ -z "$(git -C "$WT2" status --porcelain 2>/dev/null | head -1)" ] || fail "recreated hidden worktree not clean"
-git -C "$LOOPROOT" worktree remove --force "$WT2" >/dev/null 2>&1 || rm -rf "$WT2"
-rm -rf "$hidden_backup"
+grep -qF "refusing to run on folder $WT2" "$S/hidden.err" || fail "hidden refusal names folder"
+grep -q 'own .git: yes (directory)' "$S/hidden.err" || fail "hidden own .git finding"
+grep -qF "saved link: $S/gl-hidden/" "$S/hidden.err" || fail "hidden saved link finding"
+grep -q 'uncommitted changes: yes' "$S/hidden.err" || fail "hidden uncommitted changes finding"
+grep -q 'may be an ordinary repository' "$S/hidden.err" || fail "hidden ordinary repository warning"
+grep -q 'docs/benchmark.md' "$S/hidden.err" || fail "hidden docs pointer"
+! grep -q 'bench_attach' "$S/hidden.err" || fail "hidden refusal prints a repair command"
+! grep -q 'mv -T' "$S/hidden.err" || fail "hidden refusal prints move command"
+! grep -q 'rm -rf' "$S/hidden.err" || fail "hidden refusal mentions rm -rf"
+! grep -q 'reset --hard' "$S/hidden.err" || fail "hidden refusal prints reset command"
+grep -q 'edited after hide' "$WT2/scripts/bench-loop-check.sh" || fail "hidden edited file changed"
+[ -f "$WT2/wip.txt" ] || fail "hidden new file removed"
+rm -rf "$WT2"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hidden >/dev/null 2>&1 || true
 
-# 8. repeated hide keeps the third line even when the saved link is gone (link_text is initialised),
-# and a hidden checkout with no saved link gives recovery advice that does not call git worktree remove.
+# 8. repeated hide keeps the third line even when the saved link is gone (link_text is initialised).
 WT3="$LOOPROOT/worktrees/hide-twice"
 rm -rf "$WT3"
 git -C "$LOOPROOT" worktree add -q -B ws-hide-twice "$WT3" main || fail "hide-twice worktree"
@@ -365,6 +358,8 @@ rm -rf "$WT3"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hide-twice >/dev/null 2>&1 || true
 
+# 9. hidden checkout with no saved link: refusal says no link, mentions another BENCH_GITLINK_DIR,
+# and leaves the folder untouched.
 WT4="$LOOPROOT/worktrees/hidden-no-link"
 rm -rf "$WT4"
 git -C "$LOOPROOT" worktree add -q -B ws-hidden-no-link "$WT4" main || fail "hidden-no-link worktree"
@@ -383,32 +378,23 @@ if (cd "$LOOPROOT" && BENCH_ROOT="$WT4" BENCH_GITLINK_DIR="$S/gl-hidden-no-link"
     > "$S/hidden-no-link.out" 2> "$S/hidden-no-link.err"); then
   fail "baseline suite accepted a hidden checkout without a saved link"
 fi
-grep -q 'No stashed git link was found' "$S/hidden-no-link.err" ||
-  fail "hidden no-link message"
-grep -q 'worktree add --detach' "$S/hidden-no-link.err" ||
-  fail "hidden no-link fallback lacks --detach advice"
-! grep -q 'rm -rf' "$S/hidden-no-link.err" || fail "hidden no-link advice mentions rm -rf"
-grep -q 'another BENCH_GITLINK_DIR' "$S/hidden-no-link.err" ||
-  fail "hidden no-link advice does not mention another BENCH_GITLINK_DIR"
-no_link_advice=$(grep '^  mv -T -- ' "$S/hidden-no-link.err" | head -1 | sed 's/^  //')
-no_link_tail=" && git -C $LOOPROOT worktree prune && git -C $LOOPROOT worktree add --detach $WT4 main"
-case "$no_link_advice" in
-  "mv -T -- $WT4 $WT4.hidden-"*"$no_link_tail") ;;
-  *) fail "hidden no-link advice differs: $no_link_advice" ;;
-esac
-eval "$no_link_advice" || fail "hidden no-link printed advice failed"
-no_link_backup=$(ls -d "$WT4.hidden-"* 2>/dev/null | head -1)
-[ -n "$no_link_backup" ] && [ -d "$no_link_backup" ] || fail "no-link checkout was not moved aside"
-grep -q 'edited no-link' "$no_link_backup/scripts/bench-loop-check.sh" || fail "no-link edited file lost"
-[ -f "$no_link_backup/wip.txt" ] || fail "no-link new file lost"
-[ -f "$WT4/.git" ] && [ -d "$WT4/harness/missions" ] || fail "printed advice did not recreate the worktree"
-[ -z "$(git -C "$WT4" status --porcelain 2>/dev/null | head -1)" ] || fail "recreated no-link worktree not clean"
-git -C "$LOOPROOT" worktree remove --force "$WT4" >/dev/null 2>&1 || rm -rf "$WT4"
-rm -rf "$no_link_backup"
+grep -qF "refusing to run on folder $WT4" "$S/hidden-no-link.err" || fail "no-link refusal names folder"
+grep -q 'own .git: yes (directory)' "$S/hidden-no-link.err" || fail "no-link own .git finding"
+grep -q 'saved link: none found' "$S/hidden-no-link.err" || fail "no-link saved link finding"
+grep -q 'another BENCH_GITLINK_DIR' "$S/hidden-no-link.err" || fail "no-link mentions another BENCH_GITLINK_DIR"
+grep -q 'uncommitted changes: yes' "$S/hidden-no-link.err" || fail "no-link uncommitted changes finding"
+grep -q 'may be an ordinary repository' "$S/hidden-no-link.err" || fail "no-link ordinary repository warning"
+grep -q 'docs/benchmark.md' "$S/hidden-no-link.err" || fail "no-link docs pointer"
+! grep -q 'mv -T' "$S/hidden-no-link.err" || fail "no-link refusal prints move command"
+! grep -q 'worktree add' "$S/hidden-no-link.err" || fail "no-link refusal prints worktree command"
+! grep -q 'rm -rf' "$S/hidden-no-link.err" || fail "no-link refusal mentions rm -rf"
+grep -q 'edited no-link' "$WT4/scripts/bench-loop-check.sh" || fail "no-link edited file changed"
+[ -f "$WT4/wip.txt" ] || fail "no-link new file removed"
+rm -rf "$WT4"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hidden-no-link >/dev/null 2>&1 || true
 
-# 9. a saved link under another BENCH_GITLINK_DIR is found and blocks removal.
+# 10. a saved link under another BENCH_GITLINK_DIR is reported when BENCH_ROOT is relative with a slash.
 WT5="$LOOPROOT/worktrees/hidden-other-gl"
 rm -rf "$WT5"
 git -C "$LOOPROOT" worktree add -q -B ws-hidden-other-gl "$WT5" main || fail "hidden-other-gl worktree"
@@ -424,15 +410,15 @@ if (cd "$LOOPROOT" && BENCH_ROOT="worktrees/hidden-other-gl/" BENCH_GITLINK_DIR=
     > "$S/hidden-other-gl.out" 2> "$S/hidden-other-gl.err"); then
   fail "baseline suite accepted a hidden checkout with another gitlink dir"
 fi
-grep -q 'different BENCH_GITLINK_DIR' "$S/hidden-other-gl.err" ||
-  fail "hidden other-gl message"
-grep -qF "$S/gl-hide-A" "$S/hidden-other-gl.err" || fail "hidden other-gl names the saved dir"
-! grep -q 'rm -rf' "$S/hidden-other-gl.err" || fail "hidden other-gl advises removal"
+grep -qF "refusing to run on folder $WT5" "$S/hidden-other-gl.err" || fail "other-gl names absolute folder"
+grep -qF "$S/gl-hide-A/" "$S/hidden-other-gl.err" || fail "other-gl reports saved link location"
+grep -q 'under another BENCH_GITLINK_DIR' "$S/hidden-other-gl.err" || fail "other-gl names other dir"
+! grep -q 'mv -T' "$S/hidden-other-gl.err" || fail "other-gl prints move command"
 rm -rf "$WT5"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hidden-other-gl >/dev/null 2>&1 || true
 
-# 10. a random directory with .git and no harness/missions is refused without removal advice.
+# 11. a random directory with .git and no harness/missions is reported as possibly ordinary.
 BAD="$S/not-baseline"
 mkdir -p "$BAD"
 git -C "$BAD" init -q -b main
@@ -444,9 +430,42 @@ if (cd "$LOOPROOT" && BENCH_ROOT="$BAD" PATH="$S/stub:$PATH" \
     > "$S/not-baseline.out" 2> "$S/not-baseline.err"); then
   fail "baseline suite accepted a non-hidden .git directory"
 fi
-grep -q 'already hidden' "$S/not-baseline.err" ||
-  fail "non-baseline guard message"
-grep -q 'mv -T --' "$S/not-baseline.err" || fail "non-baseline guard gives move-aside advice"
-! grep -q 'rm -rf' "$S/not-baseline.err" || fail "non-baseline guard advises removal"
+grep -qF "refusing to run on folder $BAD" "$S/not-baseline.err" || fail "ordinary repo names folder"
+grep -q 'own .git: yes (directory)' "$S/not-baseline.err" || fail "ordinary repo own .git finding"
+grep -q 'may be an ordinary repository' "$S/not-baseline.err" || fail "ordinary repo warning"
+grep -q 'docs/benchmark.md' "$S/not-baseline.err" || fail "ordinary repo docs pointer"
+! grep -q 'mv -T' "$S/not-baseline.err" || fail "ordinary repo prints move command"
 
-echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + hidden guard)"
+# 12. before the cleanup trap: missing own .git or scripts/bench-lib.sh is refused and an
+# uncommitted edit in the shared repository survives.
+MAIN_DOC="$LOOPROOT/docs/benchmark.md"
+cp "$MAIN_DOC" "$S/main-doc.backup"
+echo "UNCOMMITTED_MAIN_EDIT" >> "$MAIN_DOC"
+EMPTY="$LOOPROOT/empty-recovery"
+mkdir -p "$EMPTY"
+NOGIT="$LOOPROOT/no-own-git"
+mkdir -p "$NOGIT/scripts" "$NOGIT/harness/missions"
+cp "$LOOPROOT/scripts/bench-lib.sh" "$NOGIT/scripts/bench-lib.sh"
+NOSCRIPT="$LOOPROOT/own-git-no-scripts"
+mkdir -p "$NOSCRIPT"
+git -C "$NOSCRIPT" init -q -b main
+for bad in "$EMPTY" "$NOGIT" "$NOSCRIPT"; do
+  if (cd "$LOOPROOT" && BENCH_ROOT="$bad" PATH="$S/stub:$PATH" \
+      timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+      > "$S/ownership.out" 2> "$S/ownership.err"); then
+    fail "baseline suite accepted non-checkout $bad"
+  fi
+  grep -qF "refusing to run on folder $bad" "$S/ownership.err" ||
+    fail "ownership refusal names $bad"
+  grep -q 'may be an ordinary repository' "$S/ownership.err" || fail "ownership ordinary warning"
+  grep -q 'docs/benchmark.md' "$S/ownership.err" || fail "ownership docs pointer"
+  case "$bad" in
+    "$NOSCRIPT") grep -q 'own .git: yes (directory)' "$S/ownership.err" || fail "own-git finding for scripts-missing folder" ;;
+    *) grep -q 'own .git: no' "$S/ownership.err" || fail "no-own-git finding for $bad" ;;
+  esac
+  grep -q 'UNCOMMITTED_MAIN_EDIT' "$MAIN_DOC" || fail "shared repository edit lost for $bad"
+done
+cp "$S/main-doc.backup" "$MAIN_DOC"
+rm -rf "$EMPTY" "$NOGIT" "$NOSCRIPT"
+
+echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + hidden/ownership guard)"
