@@ -440,7 +440,7 @@ defmodule Harness.Mission.Catalogue do
   defp criteria(key, ticket, parsed, check) do
     [
       parsed.expect != [] &&
-        criterion(key, "AC-answer", "The answer names: #{Enum.join(parsed.expect, ", ")}.", [
+        criterion(key, "AC-answer", "The answer responds completely to the ticket's question.", [
           %{"type" => "locator", "expected" => parsed.expect}
         ]),
       check &&

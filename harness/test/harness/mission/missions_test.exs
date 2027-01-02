@@ -77,7 +77,7 @@ defmodule Harness.Mission.MissionsTest do
   @locator %{
     "id" => "SYNTHETIC-1/AC-answer",
     "version" => 1,
-    "wording" => "The answer names Harness.Daemons.Pool and 4100.",
+    "wording" => "The answer responds completely to the ticket's question.",
     "observe" => [%{"type" => "locator", "expected" => ["Harness.Daemons.Pool", "4100"]}]
   }
 
@@ -107,6 +107,8 @@ defmodule Harness.Mission.MissionsTest do
       assert {:ok, :queued} = step(run)
       assert %{self_checked?: true, verdict: nil} = reload(run)
       assert last_text(run) =~ "SYNTHETIC-1/AC-answer"
+      refute last_text(run) =~ "Harness.Daemons.Pool"
+      refute last_text(run) =~ "4100"
 
       assert {:ok, :completed} = step(run)
 
@@ -132,8 +134,17 @@ defmodule Harness.Mission.MissionsTest do
       assert {:ok, :queued} = step(run)
 
       repaired = reload(run)
-      assert %{repair_count: 1, verdict: %{"verdict" => "not_met"}} = repaired
+
+      assert %{repair_count: 1, verdict: %{"verdict" => "not_met", "criteria" => failed}} =
+               repaired
+
       assert last_text(run) =~ "SYNTHETIC-1/AC-answer"
+      refute last_text(run) =~ "Harness.Daemons.Pool"
+      refute last_text(run) =~ "4100"
+      refute last_text(run) =~ "missing"
+
+      assert %{"reasons" => [reason]} = Enum.find(failed, &(&1["id"] == "SYNTHETIC-1/AC-answer"))
+      assert reason =~ "respond"
 
       assert {:ok, :completed} = step(run)
       assert %{verdict: %{"verdict" => "met"}} = reload(run)
