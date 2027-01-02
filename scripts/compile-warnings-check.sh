@@ -8,9 +8,21 @@
 set -euo pipefail
 
 non_vendor_hits() {
-  local log=$1
-  grep -E '(lib/harness/|lib/harness\.ex|test/harness/|config/|priv/)[^[:space:]]*:[0-9]+' "$log" |
-    grep -v -E '(deps|vendor)/' || true
+  local log=$1 hits allow patterns
+  allow="$(cd "$(dirname "$0")" && pwd)/compile-warnings-ignore.txt"
+  hits=$(grep -E '(lib/harness/|lib/harness\.ex|lib/mix/|test/|config/|priv/)[^[:space:]]*:[0-9]+' "$log" |
+    grep -v -E '(deps|vendor)/' || true)
+
+  if [ -n "$hits" ] && [ -r "$allow" ]; then
+    patterns=$(mktemp)
+    grep -vE '^[[:space:]]*(#|$)' "$allow" > "$patterns" || true
+    if [ -s "$patterns" ]; then
+      hits=$(printf '%s\n' "$hits" | grep -v -F -f "$patterns" || true)
+    fi
+    rm -f "$patterns"
+  fi
+
+  printf '%s\n' "$hits"
 }
 
 check() {

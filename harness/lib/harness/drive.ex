@@ -1468,27 +1468,29 @@ defmodule Harness.Drive do
     end
   end
 
-  @max_refusal_chars 240
+  @max_exception_chars 240
 
   # A refusal names its reasons ("not_resumable: not parked, or ..."), not the Ash
   # error's class render ("Invalid Error", "Bread Crumbs", file/line frames).
   # Wrapped causes are walked: a node with no message field of its own (a Splode
   # error around a database exception, a nested error list) names its cause, so
-  # a real failure is never hidden behind a bare "refused". Reasons and the final
-  # text are capped: a database error keeps only its code, message and constraint,
-  # never SQL, row values, file/line metadata or an unknown term's inspect.
+  # a real failure is never hidden behind a bare "refused". Only exception-derived
+  # text is capped and sanitized; the harness's own refusals (a failed setup tail,
+  # say) pass through unchanged. A database exception keeps only its PostgreSQL
+  # code, code name and constraint name, never its message, SQL, row values,
+  # file/line metadata or an unknown term's inspect.
   defp format(%{errors: errors}) when is_list(errors) do
     errors
     |> Enum.flat_map(&reasons/1)
     |> Enum.uniq()
     |> case do
       [] -> "refused"
-      reasons -> reasons |> Enum.join("; ") |> cap()
+      reasons -> Enum.join(reasons, "; ")
     end
   end
 
   defp format(%{__exception__: true} = error), do: exception_reason(error)
-  defp format(other) when is_binary(other), do: cap(other)
+  defp format(other) when is_binary(other), do: safe_binary_reason(other)
   defp format(other) when is_atom(other), do: inspect(other)
   defp format(_other), do: "refused"
 
@@ -1511,7 +1513,7 @@ defmodule Harness.Drive do
     end
   end
 
-  defp own_reason(%{message: m}) when is_binary(m) and m != "", do: m
+  defp own_reason(%{message: m}) when is_binary(m) and m != "", do: safe_binary_reason(m)
   defp own_reason(%{field: f, message: m}) when is_binary(m) and m == "", do: to_string(f)
   defp own_reason(_), do: nil
 
@@ -1521,37 +1523,72 @@ defmodule Harness.Drive do
   defp cause_reasons(%{error: %{__exception__: true} = error}), do: [exception_reason(error)]
 
   defp cause_reasons(%{error: message}) when is_binary(message) and message != "",
-    do: [cap(message)]
+    do: [safe_binary_reason(message)]
 
   defp cause_reasons(%{__exception__: true} = error), do: [exception_reason(error)]
   defp cause_reasons(_), do: []
 
-  # A database error may carry SQL, row values and host paths in its fields and
-  # Exception.message/1. Keep only the PostgreSQL code, message and constraint.
+  # Ash can render a Postgrex exception to a "** (Postgrex.Error) ..." string before
+  # it reaches us. Parse that text for the PostgreSQL code, code name and constraint
+  # only; never pass PostgreSQL's message on, and treat any other "** (" text as an
+  # unknown exception.
+  defp safe_binary_reason(message) when is_binary(message) do
+    if String.starts_with?(message, "** (") do
+      formatted_exception_reason(message)
+    else
+      message
+    end
+  end
+
+  defp formatted_exception_reason("** (Postgrex.Error)" <> _ = text) do
+    line = text |> String.split("\n", parts: 2) |> hd()
+
+    case Regex.run(
+           ~r/^\*\* \(Postgrex\.Error\)\s+[A-Z]+\s+([0-9A-Z]{5})\s+\(([a-z0-9_]+)\)/,
+           line
+         ) do
+      [_, code, name] ->
+        cap(database_error_reason(code, name, constraint_from_text(text)))
+
+      _ ->
+        "database error"
+    end
+  end
+
+  defp formatted_exception_reason("** (" <> _), do: "unknown exception"
+
+  defp constraint_from_text(text) do
+    case Regex.run(~r/^\s*constraint:\s*([^\r\n]+)$/m, text) do
+      [_, value] ->
+        value = value |> String.trim() |> String.trim("\"")
+
+        if Regex.match?(~r/^[A-Za-z0-9_.$-]+$/, value), do: value, else: nil
+
+      _ ->
+        nil
+    end
+  end
+
   defp exception_reason(%Postgrex.Error{postgres: postgres}) when is_map(postgres) do
-    pg_code = pg_text(postgres, :pg_code)
-    code_name = pg_text(postgres, :code)
-    message = pg_text(postgres, :message)
-    constraint = pg_text(postgres, :constraint)
-
-    header =
-      ["database error", pg_code, if(code_name && code_name != pg_code, do: "(#{code_name})")]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.join(" ")
-
-    text =
-      header <>
-        if(message, do: ": " <> message, else: "") <>
-        if(constraint, do: " (constraint #{constraint})", else: "")
-
-    cap(text)
+    cap(
+      database_error_reason(
+        pg_text(postgres, :pg_code),
+        pg_text(postgres, :code),
+        pg_text(postgres, :constraint)
+      )
+    )
   end
 
   defp exception_reason(%Postgrex.Error{}), do: "database error"
 
   defp exception_reason(%Ash.Error.Unknown.UnknownError{error: message})
-       when is_binary(message) and message != "",
-       do: cap(message)
+       when is_binary(message) and message != "" do
+    if String.starts_with?(message, "** (") do
+      formatted_exception_reason(message)
+    else
+      cap(message)
+    end
+  end
 
   defp exception_reason(%Ash.Error.Unknown.UnknownError{}), do: "refused"
 
@@ -1561,6 +1598,19 @@ defmodule Harness.Drive do
     _ -> "refused"
   catch
     _, _ -> "refused"
+  end
+
+  defp database_error_reason(pg_code, code_name, constraint) do
+    header =
+      case {pg_code, code_name} do
+        {nil, nil} -> "database error"
+        {code, nil} -> "database error #{code}"
+        {nil, name} -> "database error (#{name})"
+        {code, name} when code == name -> "database error #{code}"
+        {code, name} -> "database error #{code} (#{name})"
+      end
+
+    if constraint, do: header <> " (constraint #{constraint})", else: header
   end
 
   defp pg_text(map, key) do
@@ -1574,10 +1624,10 @@ defmodule Harness.Drive do
   end
 
   defp cap(text) when is_binary(text) do
-    if String.length(text) <= @max_refusal_chars do
+    if String.length(text) <= @max_exception_chars do
       text
     else
-      String.slice(text, 0, @max_refusal_chars - 3) <> "..."
+      String.slice(text, 0, @max_exception_chars - 3) <> "..."
     end
   end
 

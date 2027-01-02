@@ -3,16 +3,53 @@ defmodule Harness.Drive.RefusalFormatTest do
   A refusal names the reason a caller can act on. An Ash error wrapping a
   database exception, a Splode error with no message field, or a nested error
   list is walked to its cause instead of collapsing to a bare "refused".
+  Database error text is reduced to the PostgreSQL code, its name and the
+  constraint; the harness's own refusal text is never capped here.
   """
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
+  alias Ecto.Adapters.SQL
   alias Harness.Drive
+  alias Harness.Repo
 
   defmodule WrappedCause do
     defexception [:cause]
 
     @impl true
     def message(%{cause: cause}), do: "wrapped: #{cause}"
+  end
+
+  setup do
+    suffix = System.unique_integer([:positive])
+    table = "format_probe_#{suffix}"
+    fun = "format_probe_fn_#{suffix}"
+
+    SQL.query!(Repo, "CREATE TABLE #{table} (id integer PRIMARY KEY, value text)")
+    SQL.query!(Repo, "INSERT INTO #{table} (id, value) VALUES (1, 'first')")
+
+    SQL.query!(Repo, """
+    CREATE FUNCTION #{fun}() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.id >= 2 THEN
+        RAISE EXCEPTION 'probe secret %', NEW.value;
+      END IF;
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+    """)
+
+    SQL.query!(
+      Repo,
+      "CREATE TRIGGER #{table}_trg BEFORE INSERT OR UPDATE ON #{table} " <>
+        "FOR EACH ROW EXECUTE FUNCTION #{fun}()"
+    )
+
+    on_exit(fn ->
+      SQL.query!(Repo, "DROP TABLE IF EXISTS #{table} CASCADE")
+      SQL.query!(Repo, "DROP FUNCTION IF EXISTS #{fun}() CASCADE")
+    end)
+
+    %{table: table}
   end
 
   test "a message field on the error element is the reason" do
@@ -59,7 +96,7 @@ defmodule Harness.Drive.RefusalFormatTest do
     assert Drive.format_refusal(:boom) == ":boom"
   end
 
-  test "a wrapped database error keeps code, message and constraint only, capped" do
+  test "a wrapped database error keeps code, its name and constraint only" do
     postgres = %Postgrex.Error{
       postgres: %{
         severity: "ERROR",
@@ -77,31 +114,62 @@ defmodule Harness.Drive.RefusalFormatTest do
     error = %Ash.Error.Unknown{errors: [%Ash.Error.Unknown.UnknownError{error: postgres}]}
     reason = Drive.format_refusal(error)
 
-    assert reason =~ "23505"
-    assert reason =~ "unique_violation"
-    assert reason =~ "duplicate key value violates unique constraint"
-    assert reason =~ "runs_pkey"
+    assert reason == "database error 23505 (unique_violation) (constraint runs_pkey)"
+    refute reason =~ "duplicate key"
     refute reason =~ "local/path"
     refute reason =~ "INSERT"
     refute reason =~ "nbtinsert"
     assert String.length(reason) <= 240
   end
 
-  test "a long database message is capped without inspecting fields" do
-    postgres = %Postgrex.Error{
-      postgres: %{
-        pg_code: "23505",
-        code: :unique_violation,
-        message: String.duplicate("x", 500),
-        constraint: "runs_pkey",
-        detail: "must not appear"
-      }
+  test "a formatted exception string is parsed, never passed through", %{table: table} do
+    error = failed_sql!("INSERT INTO #{table} (id, value) VALUES (1, 'SECRET-INSERT')")
+    formatted = Ash.Error.to_ash_error(error)
+    reason = Drive.format_refusal(formatted)
+
+    assert reason == "database error 23505 (unique_violation) (constraint #{table}_pkey)"
+    refute reason =~ "duplicate key"
+    refute reason =~ "Key (id)"
+    refute reason =~ "SECRET-INSERT"
+  end
+
+  test "a real missing column keeps only its code and name", %{table: table} do
+    error = failed_sql!("SELECT missing_column FROM #{table}")
+    reason = Drive.format_refusal(Ash.Error.to_ash_error(error))
+
+    assert reason == "database error 42703 (undefined_column)"
+    refute reason =~ "missing_column"
+  end
+
+  test "a real trigger RAISE keeps only its code and name", %{table: table} do
+    error = failed_sql!("INSERT INTO #{table} (id, value) VALUES (2, 'SECRET-RAISE')")
+    reason = Drive.format_refusal(Ash.Error.to_ash_error(error))
+
+    assert reason == "database error P0001 (raise_exception)"
+    refute reason =~ "probe secret"
+    refute reason =~ "SECRET-RAISE"
+  end
+
+  test "an unknown formatted exception is not passed through" do
+    error = %Ash.Error.Unknown{
+      errors: [
+        %Ash.Error.Unknown.UnknownError{error: "** (RuntimeError) boom SECRET-VALUE"}
+      ]
     }
 
-    reason = Drive.format_refusal(%{errors: [postgres]})
+    assert Drive.format_refusal(error) == "unknown exception"
+  end
+
+  test "the harness's own long refusal is not capped" do
+    long = "setup exited 1: mix test\n" <> String.duplicate("tail output ", 300)
+    assert Drive.format_refusal(long) == long
+    assert Drive.format_refusal(%{errors: [%{message: long}]}) == long
+  end
+
+  test "a long exception message is capped" do
+    long = %WrappedCause{cause: String.duplicate("x", 500)}
+    reason = Drive.format_refusal(long)
     assert String.length(reason) <= 240
-    assert reason =~ "database error"
-    refute reason =~ "must not appear"
   end
 
   test "an unknown error term is not inspected" do
@@ -111,5 +179,12 @@ defmodule Harness.Drive.RefusalFormatTest do
              "refused"
 
     assert Drive.format_refusal(%{errors: [%{error: {:secret, "value"}}]}) == "refused"
+  end
+
+  defp failed_sql!(sql) do
+    case SQL.query(Repo, sql) do
+      {:error, error} -> error
+      {:ok, _} -> flunk("expected the query to fail: #{sql}")
+    end
   end
 end
