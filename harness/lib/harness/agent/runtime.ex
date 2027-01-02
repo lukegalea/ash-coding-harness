@@ -452,7 +452,7 @@ defmodule Harness.AgentRuntime do
           fetch_agent_limits(run)
       end
 
-    Map.new(limits || %{}, fn {key, value} -> {to_string(key), value} end)
+    Map.new(limits, fn {key, value} -> {to_string(key), value} end)
   end
 
   defp fetch_agent_limits(run) do
