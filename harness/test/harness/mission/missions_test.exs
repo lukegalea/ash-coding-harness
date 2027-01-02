@@ -214,6 +214,51 @@ defmodule Harness.Mission.MissionsTest do
     end
 
     @tag :needs_bench_dir
+    test "a failed hidden ticket-check keeps its output out of the repair reasons", ctx do
+      repo = git_repo!()
+      File.write!(Path.join(repo, "lib/new.ex"), "# SYNTHETIC\n")
+
+      {:ok, workspace} =
+        Ash.create(Harness.Mission.Workspace, %{path: repo}, action: :provision, actor: @owner)
+
+      Application.put_env(:harness, Harness.Mission.DoneCondition,
+        checks: fn _path, _specs ->
+          [
+            %{
+              "id" => "ticket-check",
+              "kind" => "probe",
+              "exit" => 1,
+              "output" => "HIDDEN-SCRIPT-OUTPUT"
+            }
+          ]
+        end
+      )
+
+      {:ok, item} = Harness.Mission.Catalogue.item("m1-ash-bench/f1-note-priority")
+      check = Enum.find(item.criteria, &String.ends_with?(&1["id"], "/AC-check"))
+
+      ScriptedModel.script!(["SYNTHETIC: added lib/new.ex.", "SYNTHETIC: added lib/new.ex."])
+
+      mission =
+        mission!(ctx, [check], %{goal_item: "m1-ash-bench/f1-note-priority"})
+
+      run =
+        start!(mission, ctx.key, %{
+          subject_type: "Harness.Mission.Workspace",
+          subject_id: workspace.id
+        })
+
+      assert {:ok, :queued} = step(run)
+      assert {:ok, :queued} = step(run)
+
+      assert %{"verdict" => "not_met", "criteria" => criteria} = reload(run).verdict
+      reasons = Enum.flat_map(criteria, &(&1["reasons"] || []))
+      assert Enum.any?(reasons, &(&1 =~ "probe ticket-check exited 1"))
+      refute Enum.any?(reasons, &(&1 =~ "HIDDEN-SCRIPT-OUTPUT"))
+      refute last_text(run) =~ "HIDDEN-SCRIPT-OUTPUT"
+    end
+
+    @tag :needs_bench_dir
     test "the workspace's checks and changes are the evidence", ctx do
       repo = git_repo!()
       File.write!(Path.join(repo, "lib/new.ex"), "# SYNTHETIC\n")

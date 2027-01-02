@@ -88,10 +88,18 @@ defmodule Harness.Mission.Evidence do
   @spec agent_run_checks([map()]) :: [map()]
   def agent_run_checks(checks) do
     Enum.map(checks, fn
-      %{"kind" => "sandbox"} = check -> Map.put(check, "kind", "probe")
-      check -> check
+      %{"kind" => "sandbox"} = check ->
+        check |> Map.put("kind", "probe") |> hide_output()
+
+      check ->
+        hide_output(check)
     end)
   end
+
+  # Hidden checks are judged by exit status only; their output stays in the evidence row
+  # but must not reach the acceptance reasons shown to the agent in a repair turn.
+  defp hide_output(%{"hidden" => true} = check), do: Map.delete(check, "output")
+  defp hide_output(check), do: check
 
   @doc """
   The tree the checks ran on: `tree` (the worktree's HEAD) when `clean?`, else

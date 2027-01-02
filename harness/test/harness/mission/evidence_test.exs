@@ -32,6 +32,23 @@ defmodule Harness.Mission.EvidenceTest do
     end
   end
 
+  test "hidden checks lose their output before the acceptance reasons; visible checks keep it" do
+    hidden = %{
+      "id" => "ticket-check",
+      "kind" => "probe",
+      "exit" => 1,
+      "output" => "SECRET",
+      "hidden" => true
+    }
+
+    visible = %{"id" => "other", "kind" => "probe", "exit" => 1, "output" => "shown"}
+
+    assert [%{"id" => "ticket-check"} = hidden_out, %{"output" => "shown"}] =
+             Evidence.agent_run_checks([hidden, visible])
+
+    refute Map.has_key?(hidden_out, "output")
+  end
+
   test "a stamped check is still not attested: no CI job ran it" do
     [stamped] = Evidence.stamp([@check])
 

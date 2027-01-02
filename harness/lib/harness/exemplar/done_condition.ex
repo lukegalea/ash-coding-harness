@@ -7,10 +7,9 @@ defmodule Harness.Exemplar.DoneCondition do
 
     * `evidence_opts/3`: the world the run worked in as checks, changes and records
       (`Harness.Exemplar.Evidence`), where a coding mission reads a worktree;
-    * `enrich/3`: a failed probe's *reason* carries the probe's output. The package's
-      reason for a failed probe is "probe X exited 1, expected 0", which tells the agent's
-      repair turn nothing about which line was wrong, so the failing criterion's entry is
-      extended with the check's own account of what it found;
+    * `enrich/3`: a failed probe whose output the judge view withheld gets the probe's
+      output appended to its reason; the package already carries the output where the
+      judge view kept it (`rejection-dossier`), so that one is not duplicated.
     * `lease_for/2`: the judged stage calls a model per atom, so the done-condition gets a
       longer lease than the package's default.
   """
@@ -33,7 +32,7 @@ defmodule Harness.Exemplar.DoneCondition do
   @spec lease_for() :: pos_integer()
   def lease_for, do: @lease_ms
 
-  @doc "`verdict` with each `not_met` probe criterion's reasons extended by the probe's output."
+  @doc "`verdict` with each `not_met` probe criterion's reasons extended by its output when withheld."
   @spec enrich(map(), map(), map()) :: map()
   def enrich(%{"criteria" => entries} = verdict, run, mission) do
     if Enum.any?(entries, &(&1["verdict"] == "not_met")) do
@@ -54,7 +53,12 @@ defmodule Harness.Exemplar.DoneCondition do
           with "not_met" <- entry["verdict"],
                %{"observe" => observe} <- by_id[entry["id"]],
                [_ | _] = details <-
-                 for(%{"type" => "probe", "check" => id} <- observe, outputs[id], do: outputs[id]) do
+                 for(
+                   %{"type" => "probe", "check" => id} <- observe,
+                   id != "rejection-dossier",
+                   outputs[id],
+                   do: outputs[id]
+                 ) do
             Map.update!(entry, "reasons", &(&1 ++ ["found: " <> Enum.join(details, " | ")]))
           else
             _other -> entry

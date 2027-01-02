@@ -474,7 +474,14 @@ defmodule Harness.Mission.Catalogue do
 
   defp checks(ticket, check) do
     [
-      check && %{"id" => "ticket-check", "kind" => "probe", "script" => check, "db" => true},
+      check &&
+        %{
+          "id" => "ticket-check",
+          "kind" => "probe",
+          "script" => check,
+          "db" => true,
+          "hidden" => true
+        },
       code?(ticket) && %{"id" => "suite", "kind" => "test", "argv" => []}
     ]
     |> Enum.filter(&is_map/1)
