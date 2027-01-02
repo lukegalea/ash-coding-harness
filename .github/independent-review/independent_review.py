@@ -15,10 +15,17 @@ What follows the first line is free text.
 The status of the head commit is
   - failure, when a "changes needed" for it was written or edited after the newest "pass";
   - success, when there is a "pass" for it;
-  - success, when the pull request is Dependabot's and so is every commit in it, signed by
-    GitHub. One commit by anyone else and it needs a review like any other;
+  - success, when the pull request is Dependabot's and so is every commit in it, committed and
+    signed by GitHub. One commit by anyone else and it needs a review like any other;
   - pending otherwise, so also after every push;
-  - error, when this script failed.
+  - error, when this script failed. When it could not even read the pull request it sets
+    nothing, and its run fails.
+
+A commit this never ran for has no status: one on a fork's pull request, or on one with a
+merge conflict, until there is a comment. A required check then waits, as it does for pending.
+
+The status belongs to the commit, not to the branch it would be merged into: a pull request
+moved to another base branch keeps it, and needs a new review all the same.
 
 It stops accidents, not someone determined: whoever can write comments as the owner can
 record a review that never happened.
@@ -26,15 +33,21 @@ record a review that never happened.
 Run by .github/workflows/independent-review.yml, tested by test_independent_review.py.
 """
 
+import http.client
 import json
 import os
 import re
 import sys
+import time
 import urllib.request
 
 CONTEXT = "independent-review"
 RECORD = re.compile(r"Independent review at ([0-9a-f]{40}): (pass|changes needed)")
 DEPENDABOT = "dependabot[bot]"
+# The committer of every commit GitHub makes itself, Dependabot's among them.
+GITHUB_COMMITTER = "web-flow"
+# Seconds before each new try of a failed request.
+RETRY_AFTER = (1, 3, 9)
 
 
 def recorded(body):
@@ -55,7 +68,9 @@ def from_dependabot(pull, commits, sha):
         and len(commits) == pull["commits"]
         and commits[-1]["sha"] == sha
         and all(
-            login(c["author"]) == DEPENDABOT and c["commit"]["verification"]["verified"]
+            login(c["author"]) == DEPENDABOT
+            and login(c["committer"]) == GITHUB_COMMITTER
+            and c["commit"]["verification"]["verified"]
             for c in commits
         )
     )
@@ -98,8 +113,16 @@ class GitHub:
                 "X-GitHub-Api-Version": "2022-11-28",
             },
         )
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.load(response)
+        # Every request here reads, or sets the same status again, so each may be repeated.
+        for delay in (*RETRY_AFTER, None):
+            try:
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    return json.load(response)
+            except (OSError, http.client.HTTPException, ValueError) as error:
+                if delay is None:
+                    raise
+                print(f"{request.get_method()} {path} failed ({error}): again in {delay}s")
+                time.sleep(delay)
 
     def all(self, path):
         items, page = [], 1
@@ -126,7 +149,14 @@ def main(env):
         print(f"{CONTEXT} on {sha} (#{number}): {state}. {description}")
 
     # The head now, not the event's: a run can wait, or be run again, after a push.
-    pull = github.request(f"/pulls/{number}")
+    try:
+        pull = github.request(f"/pulls/{number}")
+    except Exception:
+        print(
+            f"::error title={CONTEXT}::Pull request #{number} could not be read, so no status "
+            "was set and an older one may still stand. Run this again."
+        )
+        raise
     sha = pull["head"]["sha"]
     try:
         comments = github.all(f"/issues/{number}/comments")

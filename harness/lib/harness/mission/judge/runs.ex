@@ -30,10 +30,12 @@ defmodule Harness.Mission.Judge.Runs do
     {:ok, %{}}
   end
 
-  @doc "Binds `run_id` to the calling process until `delete/0`."
-  @spec put(String.t()) :: :ok
-  def put(run_id) when is_binary(run_id) do
-    if :ets.whereis(@table) != :undefined, do: :ets.insert(@table, {self(), run_id})
+  @doc "Binds `run_id` (and an optional journal scope) to the calling process until `delete/0`."
+  @spec put(String.t() | nil, String.t() | nil) :: :ok
+  def put(run_id, scope \\ nil) when is_binary(run_id) or is_nil(run_id) do
+    if :ets.whereis(@table) != :undefined,
+      do: :ets.insert(@table, {self(), {run_id, scope}})
+
     :ok
   end
 
@@ -50,6 +52,22 @@ defmodule Harness.Mission.Judge.Runs do
   """
   @spec lookup() :: String.t() | nil
   def lookup do
+    case lookup_binding() do
+      {run_id, _scope} when is_binary(run_id) -> run_id
+      _other -> nil
+    end
+  end
+
+  @doc "The journal scope bound with the run id (for example `\"repeat\"` or `\"control\"`), or nil."
+  @spec scope() :: String.t() | nil
+  def scope do
+    case lookup_binding() do
+      {_run_id, scope} when is_binary(scope) -> scope
+      _other -> nil
+    end
+  end
+
+  defp lookup_binding do
     if :ets.whereis(@table) == :undefined do
       nil
     else
@@ -57,7 +75,8 @@ defmodule Harness.Mission.Judge.Runs do
 
       Enum.find_value(pids, fn pid ->
         case :ets.lookup(@table, pid) do
-          [{^pid, run_id}] when is_binary(run_id) -> run_id
+          [{^pid, {run_id, scope}}] -> {run_id, scope}
+          [{^pid, run_id}] when is_binary(run_id) -> {run_id, nil}
           _none -> nil
         end
       end)
