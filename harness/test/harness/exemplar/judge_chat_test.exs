@@ -195,7 +195,8 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
     Chat.await_journal()
 
-    rows = Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+    rows =
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
 
     assert [_ | _] = rows
     assert Enum.all?(rows, &(&1.caller in ["judge.decision", "judge.verdict"]))
@@ -214,7 +215,9 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
     Chat.await_journal()
 
-    rows = Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+    rows =
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+
     assert [_ | _] = rows
     assert Enum.all?(rows, &(&1.status == :completed))
     assert Enum.all?(rows, &(&1.cost_micro_usd == nil))
@@ -226,10 +229,15 @@ defmodule Harness.Exemplar.JudgeChatTest do
     end)
 
     run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
-    assert %{"verdict" => "insufficient"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+
+    assert %{"verdict" => "insufficient"} =
+             Judge.verdict(@criterion, run, evidence: {:ok, record()})
+
     Chat.await_journal()
 
-    rows = Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+    rows =
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+
     assert [_ | _] = rows
     assert Enum.all?(rows, &(&1.status == :failed))
     assert Enum.all?(rows, &(&1.error == "http 500"))
