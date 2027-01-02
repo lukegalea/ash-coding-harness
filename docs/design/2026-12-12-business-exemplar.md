@@ -167,6 +167,11 @@ acknowledgement (`HARNESS_CLOUD_APPROVED`); the judge refuses to load without th
 The key reaches both only through the process environment. The run uses its own database and starts no
 daemon, so it shares neither the bench's database nor its daemon port range.
 
+The runner reports the run's own verdict calls separately from `judge_repeats_calls` and
+`judge_controls_calls` (each with its row count, list-price cost and number of unknown-cost
+calls). Runs recorded before judge calls carried a journal scope keep their old model-call
+figures, where repeats and controls could not be separated from the verdict.
+
 Per run the script records: the run (status, verdict, repairs, model calls, tokens, wall, cost), each
 criterion's verdict and stage, the judge's reading three more times over the same evidence, the judge over
 deliberately wrong dossiers (negative controls), the proposal, the gate probes (each must refuse), the
