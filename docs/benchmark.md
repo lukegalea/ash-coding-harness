@@ -23,6 +23,6 @@ exercises the same validation path end to end without a fire.
 The `harness-patterns` arm runs the `harness` arm with `HARNESS_SUCCESS_PATTERNS=1`
 and the template set named by `HARNESS_PATTERNS_SET` (default
 `acceptance/ab/success-patterns-set-v1.json`) injected as `:success_patterns_set`;
-with no set file the arm is refused. A protected-paths file supports `!`
-negation lines: the last matching line decides, so a ticket can exempt one file
-under a protected prefix.
+with no usable set file the arm is refused. A protected-paths file supports `!`
+negation lines: an exemption names one exact file, and the last matching line
+decides, so a ticket can exempt one file under a protected prefix.
