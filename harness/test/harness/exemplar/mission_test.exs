@@ -178,6 +178,43 @@ defmodule Harness.Exemplar.MissionTest do
     |> Ash.create!()
   end
 
+  defp lock_model_calls_writes do
+    parent = self()
+
+    task =
+      Task.async(fn ->
+        Harness.Repo.transaction(fn ->
+          Ecto.Adapters.SQL.query!(Harness.Repo, "LOCK TABLE model_calls IN SHARE MODE")
+          send(parent, {:model_calls_locked, self()})
+
+          receive do
+            :release -> :ok
+          end
+        end)
+      end)
+
+    assert_receive {:model_calls_locked, pid}, 1_000
+    {task, pid}
+  end
+
+  defp await_after_release(task, {lock, lock_pid}, label, wait_ms \\ 1_000) do
+    case Task.yield(task, wait_ms) do
+      nil ->
+        send(lock_pid, :release)
+        Task.await(lock, 2_000)
+        Task.await(task, 2_000)
+
+      other ->
+        send(lock_pid, :release)
+        Task.await(lock, 2_000)
+        _ = Task.yield(task, 0)
+
+        flunk(
+          "#{label} figures were read before the journal lock was released: #{inspect(other)}"
+        )
+    end
+  end
+
   defp check(run, mission),
     do: DoneCondition.check(run, mission, %{"value" => "SYNTHETIC summary"}, [])
 
@@ -272,6 +309,60 @@ defmodule Harness.Exemplar.MissionTest do
                )
                |> Ash.update()
     end
+  end
+
+  defp configure_chat_judge do
+    model = "deepseek/deepseek-v4.1-flash-1017"
+
+    usage = %{
+      "prompt_tokens" => 1_000,
+      "completion_tokens" => 500,
+      "prompt_tokens_details" => %{"cached_tokens" => 0}
+    }
+
+    http = fn request ->
+      content =
+        case request.json["response_format"]["json_schema"]["name"] do
+          "decision" ->
+            Jason.encode!(%{"answer" => "supports", "confidence" => 0.9})
+
+          "verdict" ->
+            ids =
+              request.json["response_format"]["json_schema"]["schema"]["properties"]["cited_ids"][
+                "items"
+              ]["enum"]
+
+            Jason.encode!(%{
+              "reason" => "the dossier cites it",
+              "cited_ids" => Enum.take(ids, 1),
+              "verdict" => "supports"
+            })
+        end
+
+      {:ok,
+       %{
+         status: 200,
+         body: %{
+           "choices" => [%{"message" => %{"content" => content}}],
+           "usage" => usage,
+           "model" => model
+         }
+       }}
+    end
+
+    chat = {Harness.Exemplar.Judge.Chat, model: model, api_key_env: "PATH", http: http}
+
+    Application.put_env(:harness, Judge,
+      judge: [
+        embedder: {Harness.Exemplar.Judge.HashEmbedder, []},
+        reranker: {Harness.Mission.Judge.LexicalReranker, []},
+        decider: chat,
+        verdicter: chat,
+        ledger: {Harness.Mission.Judge.SpanLedger, []}
+      ]
+    )
+
+    Judge.reset()
   end
 
   describe "the done-condition over a run" do
@@ -391,6 +482,155 @@ defmodule Harness.Exemplar.MissionTest do
 
       assert {:ok, verdict} = check(ctx.run, ctx.mission)
       assert %{"verdict" => "not_met"} = entries(verdict)["AC-scope"]
+    end
+
+    test "the runner reports repeats and controls separately with repeats on", ctx do
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+
+      assert {:ok, _verdict} = check(ctx.run, ctx.mission)
+      Harness.Exemplar.Judge.Chat.await_journal()
+      own = Harness.Exemplar.Runner.model_calls(ctx.run)
+      assert own["rows"] > 0
+
+      extras = Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 1)
+
+      assert length(extras["judge_repeats"]) == 1
+      assert length(extras["judge_controls"]) == 2
+      assert extras["judge_repeats_calls"]["rows"] > 0
+      assert extras["judge_controls_calls"]["rows"] > 0
+      assert extras["judge_repeats_calls"]["cost_micro_usd"] > 0
+      assert extras["judge_controls_calls"]["cost_micro_usd"] > 0
+
+      # The run's own verdict figure stays the verdict calls only.
+      assert Harness.Exemplar.Runner.model_calls(ctx.run)["rows"] == own["rows"]
+
+      assert Harness.Exemplar.Runner.model_calls(ctx.run, :repeat)["rows"] ==
+               extras["judge_repeats_calls"]["rows"]
+
+      assert Harness.Exemplar.Runner.model_calls(ctx.run, :control)["rows"] ==
+               extras["judge_controls_calls"]["rows"]
+    end
+
+    test "the runner waits for judge journal writes before reading verdict, repeat and control figures",
+         ctx do
+      # Keep the promotion seam from asking its own bounded wait; each figure
+      # read starts only after the judging call has returned.
+      saved_promotion = Application.get_env(:harness, Harness.Promotion.Judged)
+      Application.put_env(:harness, Harness.Promotion.Judged, enabled: false)
+
+      on_exit(fn ->
+        if saved_promotion,
+          do: Application.put_env(:harness, Harness.Promotion.Judged, saved_promotion),
+          else: Application.delete_env(:harness, Harness.Promotion.Judged)
+      end)
+
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+      assert {:ok, _judge} = Judge.fetch()
+      Harness.Exemplar.Judge.Chat.await_journal()
+
+      judged = Enum.find(ctx.mission.criteria, &(&1["id"] in Criteria.judged_ids()))
+
+      {:ok, record} =
+        DoneCondition.evidence(ctx.run, ctx.mission, %{"value" => "SYNTHETIC summary"}, [])
+
+      # Verdict figures wait for the verdict's pending journal writes.
+      lock = lock_model_calls_writes()
+      assert %{} = Judge.verdict(judged, ctx.run, evidence: {:ok, record})
+      task = Task.async(fn -> Harness.Exemplar.Runner.verdict_calls(ctx.run) end)
+      own = await_after_release(task, lock, "verdict")
+      assert own["rows"] > 0
+
+      # Repeat figures wait for a pending repeat write.
+      lock = lock_model_calls_writes()
+
+      assert %{} =
+               Judge.verdict(judged, ctx.run, evidence: {:ok, record}, journal_scope: "repeat")
+
+      task = Task.async(fn -> Harness.Exemplar.Runner.repeat_calls(ctx.run) end)
+      repeat_calls = await_after_release(task, lock, "repeat")
+      assert repeat_calls["rows"] > 0
+
+      # Control figures wait for a pending control write after judging returned.
+      lock = lock_model_calls_writes()
+
+      assert %{} =
+               Judge.verdict(judged, ctx.run, evidence: {:ok, record}, journal_scope: "control")
+
+      task = Task.async(fn -> Harness.Exemplar.Runner.control_calls(ctx.run) end)
+      control_calls = await_after_release(task, lock, "control")
+      assert control_calls["rows"] > 0
+    end
+
+    test "judge_extras waits for pending repeat and control journal writes before reading its figures",
+         ctx do
+      saved_promotion = Application.get_env(:harness, Harness.Promotion.Judged)
+      Application.put_env(:harness, Harness.Promotion.Judged, enabled: false)
+
+      on_exit(fn ->
+        if saved_promotion,
+          do: Application.put_env(:harness, Harness.Promotion.Judged, saved_promotion),
+          else: Application.delete_env(:harness, Harness.Promotion.Judged)
+      end)
+
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+      assert {:ok, _verdict} = check(ctx.run, ctx.mission)
+      Harness.Exemplar.Judge.Chat.await_journal()
+
+      # The repeat figure inside judge_extras must wait for a pending repeat write.
+      lock = lock_model_calls_writes()
+
+      task =
+        Task.async(fn ->
+          Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 0)
+        end)
+
+      repeats = await_after_release(task, lock, "judge_extras repeat")
+      assert repeats["judge_repeats_calls"]["rows"] > 0
+
+      # The control figure inside judge_extras must wait for a pending control child
+      # without using database connections.
+      parent = self()
+
+      judge_fun = fn _criterion, _run, _opts ->
+        {:ok, pid} =
+          Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fn ->
+            send(parent, {:control_child_started, self()})
+
+            receive do
+              :release -> :ok
+            end
+          end)
+
+        send(parent, {:control_child_spawned, pid})
+
+        %{"verdict" => "insufficient", "judged" => [%{}], "reasons" => []}
+      end
+
+      Application.put_env(:harness, Harness.Promotion.Judged,
+        enabled: false,
+        judge_fun: judge_fun
+      )
+
+      task =
+        Task.async(fn ->
+          Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 0, 1)
+        end)
+
+      assert_receive {:control_child_started, child1}, 5_000
+      assert_receive {:control_child_spawned, _pid1}, 5_000
+      assert_receive {:control_child_started, child2}, 5_000
+      assert_receive {:control_child_spawned, _pid2}, 5_000
+      assert Task.yield(task, 300) == nil
+
+      send(child1, :release)
+      send(child2, :release)
+
+      controls = Task.await(task, 5_000)
+      assert is_list(controls["judge_controls"])
+      assert Enum.all?(controls["judge_controls"], &(&1["verdict"] == "insufficient"))
     end
 
     test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",

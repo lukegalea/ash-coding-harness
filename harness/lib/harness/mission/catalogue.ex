@@ -285,6 +285,65 @@ defmodule Harness.Mission.Catalogue do
     end
   end
 
+  @neutral_answer_wording "The answer responds completely to the ticket's question."
+
+  @doc "The neutral wording shown to an agent for a locator (answer) criterion."
+  @spec neutral_answer_wording() :: String.t()
+  def neutral_answer_wording, do: @neutral_answer_wording
+
+  @doc """
+  The observations of `criterion` that carry expected text (`expected` or
+  `matches`), or are a locator observation: the ones whose text must not be
+  shown to an agent (answer criteria, whatever their observation type says).
+  Each is `%{"type", "index", "expected", "matches"}`.
+  """
+  @spec sensitive_observations(map()) :: [map()]
+  def sensitive_observations(criterion) when is_map(criterion) do
+    c = Criterion.normalize(criterion)
+
+    direct =
+      if Map.has_key?(c, "expected") or Map.has_key?(c, "matches"),
+        do: [
+          %{
+            "type" => c["type"],
+            "index" => nil,
+            "expected" => List.wrap(c["expected"]),
+            "matches" => c["matches"]
+          }
+        ],
+        else: []
+
+    observed =
+      c
+      |> Map.get("observe")
+      |> List.wrap()
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {o, index} ->
+        if is_map(o) and
+             (o["type"] == "locator" or Map.has_key?(o, "expected") or
+                Map.has_key?(o, "matches")) do
+          [
+            %{
+              "type" => o["type"],
+              "index" => index,
+              "expected" => List.wrap(o["expected"]),
+              "matches" => o["matches"]
+            }
+          ]
+        else
+          []
+        end
+      end)
+
+    direct ++ observed
+  end
+
+  def sensitive_observations(_), do: []
+
+  @doc "Whether `criterion` has an observation that carries expected text (an answer criterion)."
+  @spec locator_criterion?(map()) :: boolean()
+  def locator_criterion?(criterion), do: sensitive_observations(criterion) != []
+
   @self_check_clauses [
     check_each: "Before you finish, check your work against each acceptance criterion below.",
     keep_working_or_finish:
@@ -322,7 +381,8 @@ defmodule Harness.Mission.Catalogue do
     lines =
       Enum.map_join(criteria, "\n", fn c ->
         c = Criterion.normalize(c)
-        "- #{c["id"]}: #{c["wording"]}"
+        wording = if locator_criterion?(c), do: @neutral_answer_wording, else: c["wording"]
+        "- #{c["id"]}: #{wording}"
       end)
 
     instructions =
@@ -440,12 +500,18 @@ defmodule Harness.Mission.Catalogue do
   defp criteria(key, ticket, parsed, check) do
     [
       parsed.expect != [] &&
-        criterion(key, "AC-answer", "The answer names: #{Enum.join(parsed.expect, ", ")}.", [
-          %{"type" => "locator", "expected" => parsed.expect}
-        ]),
+        criterion(
+          key,
+          "AC-answer",
+          @neutral_answer_wording,
+          [
+            %{"type" => "locator", "expected" => parsed.expect}
+          ],
+          2
+        ),
       check &&
         criterion(key, "AC-check", "The ticket's check script passes on the result.", [
-          %{"type" => "probe", "check" => "ticket-check"}
+          %{"type" => "probe", "check" => "ticket-check", "withhold_output" => true}
         ]),
       code?(ticket) &&
         criterion(key, "AC-suite", "The test suite passes on the result.", [
@@ -463,10 +529,10 @@ defmodule Harness.Mission.Catalogue do
     |> Enum.filter(&is_map/1)
   end
 
-  defp criterion(key, ac, wording, observe),
+  defp criterion(key, ac, wording, observe, version \\ 1),
     do: %{
       "id" => "#{key}/#{ac}",
-      "version" => 1,
+      "version" => version,
       "item" => key,
       "wording" => wording,
       "observe" => observe
@@ -474,7 +540,14 @@ defmodule Harness.Mission.Catalogue do
 
   defp checks(ticket, check) do
     [
-      check && %{"id" => "ticket-check", "kind" => "probe", "script" => check, "db" => true},
+      check &&
+        %{
+          "id" => "ticket-check",
+          "kind" => "probe",
+          "script" => check,
+          "db" => true,
+          "hidden" => true
+        },
       code?(ticket) && %{"id" => "suite", "kind" => "test", "argv" => []}
     ]
     |> Enum.filter(&is_map/1)

@@ -87,6 +87,7 @@ defmodule Harness.Loop.CallsLeftTest do
       refute CallsLeft.enabled?(%{variables: %{"_harness_calls_left" => "off"}})
       refute CallsLeft.enabled?(%{variables: %{}})
       refute CallsLeft.enabled?(nil)
+      refute CallsLeft.enabled?(:run)
     end
   end
 

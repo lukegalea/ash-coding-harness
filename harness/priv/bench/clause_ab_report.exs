@@ -24,24 +24,78 @@ table = Evidence.read(path)
 # un-repaired behaviour, and every extra row is a repair pass. The stamp
 # (the bench run a row belongs to) keeps passes from mixing across runs;
 # older files without stamps read as one run.
-raw_rows =
+decoded_rows =
   File.stream!(path)
   |> Enum.flat_map(fn line ->
-    with {:ok, row} <- Jason.decode(line),
-         {:ok, clauses, case, outcome} <- Evidence.parse(row) do
+    case Jason.decode(line) do
+      {:ok, row} when is_map(row) -> [row]
+      _unreadable -> []
+    end
+  end)
+
+newest_versions =
+  Enum.reduce(decoded_rows, %{}, fn row, acc ->
+    case Map.get(row, "case") do
+      case_id when is_binary(case_id) ->
+        Map.update(
+          acc,
+          case_id,
+          Evidence.criterion_version(row),
+          &max(&1, Evidence.criterion_version(row))
+        )
+
+      _other ->
+        acc
+    end
+  end)
+
+dropped_cases =
+  decoded_rows
+  |> Enum.filter(fn row ->
+    case_id = Map.get(row, "case")
+    is_binary(case_id) and Evidence.criterion_version(row) < Map.get(newest_versions, case_id, 1)
+  end)
+  |> Enum.map(&Map.get(&1, "case"))
+  |> Enum.uniq()
+  |> Enum.sort()
+
+raw_rows =
+  Evidence.newest_rows(decoded_rows)
+  |> Enum.flat_map(fn row ->
+    with {:ok, clauses, case, outcome} <- Evidence.parse(row) do
       [
         {clauses, case, outcome,
          %{
            stamp: Map.get(row, "stamp", ""),
            stage: Map.get(row, "stage"),
            citation: Map.get(row, "citation"),
-           repairs: Map.get(row, "repairs")
+           repairs: Map.get(row, "repairs"),
+           criterion_version: Evidence.criterion_version(row)
          }}
       ]
     else
       _unreadable -> []
     end
   end)
+
+newest_case_rows = Evidence.newest_rows(decoded_rows)
+
+all_clause_sets = Evidence.clause_sets(path)
+needed_sets = max(2, length(all_clause_sets))
+
+comparison_sets =
+  newest_case_rows
+  |> Enum.map(&Map.get(&1, "case"))
+  |> Enum.filter(&is_binary/1)
+  |> Enum.uniq()
+  |> Enum.filter(fn case_id ->
+    clauses =
+      for {clauses, ^case_id, _outcome, _meta} <- raw_rows,
+          do: clauses
+
+    clauses |> Enum.uniq() |> length() < needed_sets
+  end)
+  |> Enum.sort()
 
 pass_stats =
   raw_rows
@@ -89,19 +143,30 @@ case map_size(table) do
   n -> Logger.info("recorded outcomes: #{n}")
 end
 
-run =
-  Stream.iterate(1, &(&1 + 1))
-  |> Enum.find_value(fn n ->
-    case Evidence.propose(path,
-           seed: 7,
-           split: [salt: "clause-ab-#{n}", minimum_held_out: 1]
-         ) do
-      {:ok, %{partition: %{optimise: optimise}} = run} when optimise != [] -> run
-      _ -> nil
-    end
-  end)
+first = Evidence.propose(path, seed: 7, split: [salt: "clause-ab-1", minimum_held_out: 1])
 
-run || raise("no salt draws a usable split for the recorded cases")
+run =
+  case first do
+    {:error, reason} when reason in [:no_paired_cases, :fewer_than_two_clause_sets] ->
+      raise("no comparable clause sets: #{reason}")
+
+    _first ->
+      Enum.find_value(1..100, fn n ->
+        case Evidence.propose(path,
+               seed: 7,
+               split: [salt: "clause-ab-#{n}", minimum_held_out: 1]
+             ) do
+          {:ok, %{partition: %{optimise: optimise}} = run} when optimise != [] -> run
+          _ -> nil
+        end
+      end)
+  end
+
+run ||
+  raise(
+    "no salt draws a usable split after 100 tries " <>
+      "(#{length(all_clause_sets)} clause sets, #{length(comparison_sets)} cases without a comparison)"
+  )
 
 IO.puts("")
 
@@ -157,6 +222,14 @@ for {clauses, stats} <- Enum.sort(pass_stats) do
       "repair rows #{stats.repairs}"
   )
 end
+
+IO.puts("")
+
+dropped_label = if dropped_cases == [], do: "none", else: Enum.join(dropped_cases, ", ")
+IO.puts("cases with older criterion versions dropped: #{dropped_label}")
+
+comparison_label = if comparison_sets == [], do: "none", else: Enum.join(comparison_sets, ", ")
+IO.puts("cases left without a comparison after version filtering: #{comparison_label}")
 
 IO.puts("")
 

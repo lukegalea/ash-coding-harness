@@ -33,6 +33,11 @@ defmodule Harness.Faults do
       `complete_external`) has not committed. Stopped here, the effect ran and the row says
       unknown: the successor must settle it the way the sweep and a person do (the vendor's
       `complete_external` is a callback on a final row, so the double arrival is harmless).
+    * `:after_mission_verdict` - a mission run's final step has evaluated its done-condition
+      (`Harness.Mission.DoneCondition.check/4`) and the verdict is in hand; the run's terminal
+      write with that verdict has not committed. Stopped here, the mission's work and its
+      evidence row exist and the run is still `running` on its lease: the successor must
+      re-evaluate and land the same verdict once.
 
   `arm/2` is called inside the child BEAM (`:peer.call/4`); `action:` is `:halt` (the default)
   or `{:send, pid}` for the module's own tests, which prove each point fires at its location
@@ -46,7 +51,8 @@ defmodule Harness.Faults do
     :mid_execute,
     :after_invocation_commit_before_wake,
     :inside_scheduler_job,
-    :after_tool_result_before_settlement
+    :after_tool_result_before_settlement,
+    :after_mission_verdict
   ]
 
   @doc "Every named kill point."
@@ -107,6 +113,8 @@ defmodule Harness.Faults do
 
   defp events(:after_tool_result_before_settlement),
     do: [{[:harness, :fault, :after_tool_result_before_settlement], :point}]
+
+  defp events(:after_mission_verdict), do: [{[:harness, :fault, :after_mission_verdict], :point}]
 
   defp events(:mid_execute), do: [{[:ash_agent, :invocation, :execute, :start], :span}]
 

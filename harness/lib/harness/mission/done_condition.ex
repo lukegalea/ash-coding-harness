@@ -62,13 +62,108 @@ defmodule Harness.Mission.DoneCondition do
         Keyword.put(opts, :journey_criteria, journeys)
       )
 
-    verdict =
-      if Exemplar.exemplar?(mission),
-        do: Exemplar.enrich(verdict, run, mission),
-        else: verdict
+    answer_observations =
+      for c <- criteria, Catalogue.locator_criterion?(c), into: %{} do
+        {c["id"], Catalogue.sensitive_observations(c)}
+      end
 
-    {:ok, submodule_guard(verdict, run)}
+    verdict =
+      verdict
+      |> neutral_answer_reasons(answer_observations)
+      |> then(fn verdict ->
+        if Exemplar.exemplar?(mission),
+          do: Exemplar.enrich(verdict, run, mission),
+          else: verdict
+      end)
+
+    verdict = submodule_guard(verdict, run)
+    # The verdict is decided and the stepper has not written the run's terminal state: a
+    # kill point here is the mission mid-flight (Harness.Faults).
+    Harness.Faults.point(:after_mission_verdict, %{verdict: verdict["verdict"]})
+    {:ok, verdict}
   end
+
+  # An answer criterion's observation carries the expected texts for grading;
+  # its verdict reason must not show them to the agent in a repair turn. Other
+  # observations in the same criterion keep their reasons.
+  @doc false
+  def neutral_answer_reasons(%{"criteria" => entries} = verdict, answer_specs)
+      when is_list(entries) do
+    specs =
+      if is_map(answer_specs) do
+        answer_specs
+      else
+        Map.new(List.wrap(answer_specs), &{&1, nil})
+      end
+
+    entries =
+      Enum.map(entries, fn
+        %{"id" => id} = entry when is_binary(id) ->
+          case Map.fetch(specs, id) do
+            {:ok, observations} ->
+              original = List.wrap(entry["reasons"])
+              reasons = neutral_reasons(original, Map.get(entry, "verdict"), observations)
+
+              entry
+              |> Map.put("detail", original)
+              |> Map.put("reasons", reasons)
+
+            :error ->
+              entry
+          end
+
+        entry ->
+          entry
+      end)
+
+    Map.put(verdict, "criteria", entries)
+  end
+
+  def neutral_answer_reasons(verdict, _answer_specs), do: verdict
+
+  defp neutral_reasons(reasons, verdict, observations) when is_list(observations) do
+    prefixes =
+      for %{"type" => type, "index" => index} <- observations,
+          is_binary(type),
+          is_integer(index),
+          do: "#{type} (#{index}) "
+
+    expected =
+      for o <- observations,
+          text <- List.wrap(o["expected"]),
+          is_binary(text),
+          do: text
+
+    patterns =
+      for o <- observations,
+          pattern <- [o["matches"]],
+          is_binary(pattern),
+          do: pattern
+
+    sensitive? = fn reason ->
+      is_binary(reason) and
+        (Enum.any?(prefixes, &String.starts_with?(reason, &1)) or
+           Enum.any?(expected, &String.contains?(reason, &1)) or
+           Enum.any?(patterns, &String.contains?(reason, &1)))
+    end
+
+    {sensitive, other} = Enum.split_with(reasons, sensitive?)
+
+    cond do
+      sensitive != [] -> [answer_reason(verdict) | other]
+      other != [] -> other
+      true -> [answer_reason(verdict)]
+    end
+  end
+
+  defp neutral_reasons(_reasons, verdict, _observations), do: [answer_reason(verdict)]
+
+  defp answer_reason("met"), do: "the answer responds completely to the ticket's question."
+
+  defp answer_reason("not_met"),
+    do: "the answer does not yet respond completely to the ticket's question."
+
+  defp answer_reason(_), do: "the answer could not be checked."
 
   defp submodule_guard(verdict, run) do
     case workspace(run) do
@@ -209,7 +304,16 @@ defmodule Harness.Mission.DoneCondition do
             if closed?, do: Map.put(spec, "__closed_view", "closed"), else: spec
           end)
 
-        checks = Evidence.stamp(runner().(workspace.path, specs))
+        hidden_ids = for %{"hidden" => true, "id" => id} <- specs, into: MapSet.new(), do: id
+
+        checks =
+          runner().(workspace.path, specs)
+          |> Enum.map(fn check ->
+            if MapSet.member?(hidden_ids, check["id"]),
+              do: Map.put(check, "hidden", true),
+              else: check
+          end)
+          |> Evidence.stamp()
 
         # Recorded before the verdict uses it, so the run's trace holds what it
         # was decided on (`Harness.Mission.Evidence`). A failed write loses only

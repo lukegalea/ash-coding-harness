@@ -9,10 +9,10 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `c8f363b` | `main` (merge of #134, 2026-12-31: delegate amounts say leaving one out gives the most and refusals say how to ask again; the provide seam (#130/#131), usage-rules check (#132) and docs (#133) are included) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `1ed8dd0822370b820867fce92d162f4b1a62dcf6` | `main` (2027-01-02: #153 a run can be repaired on a host that encrypts its output; includes #152 unfinished checks, a basis set on a create and a route that exits, #151 a done-condition that ends its step is tried three times then a person decides, #150 exact approval basis comparison, #149 review check for Dependabot changes, #148 done-condition follow-ups, and #147 an approval basis that was retired still loads and is never written; earlier #146 review status, #145 naming what a judge, route or recorder raised by its type, #144 named `done_condition` looked up in the host's `done_conditions`, #143 independent-review status, #142 mission-level `done_condition`, #141 a judge's account safely stored, #140 cited atoms and results, #134 delegate amounts, provide seam #130/#131, usage-rules check #132 and docs #133) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
-| `ash_acceptance` | `6f7bbc6c30166ad34058c5ae92310fb98bafbdf7` | `main` (head after #61, 2026-12-31: an ExUnit observation on agent runs decides one test by `file::test name` or `ac` tag through `AshAcceptance.Checks`; the formatter records a passing test as passed) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_acceptance` | `f3ad3e9d20c363fd1316ea2bdc596bf43c29bfe9` | `main` (merge of #77, 2027-01-02: bind a band table to its instrument and read only whole chat answers in range; includes #76 review-status trigger fix, #75 ChatCompletions adapter (now usable; it gives no verdict confidence, so its results stay review), #74 independent-review status and #71 quote/bound/withhold probe output; #70 and #69 were already in the previous pin `a9388fe`. For an adapter that names an instrument (the mission judge's adapter names none at this pin), irrelevant atoms are no longer dropped unless a table covers the instrument, so exemplar results before and after are not directly comparable; the exemplar judge instrument is "harness-chat") | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 | `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
@@ -24,6 +24,22 @@ the upstream issue it closes and shows the harness gate (`mix test`, the lint te
 checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
 
 ## Pin log
+
+2027-01-02: `ash_agent` `d23e0886` → `1ed8dd08` — `ash_agent#153` lets a run be repaired on a host that encrypts its output; the range since `d23e0886` also includes `#152` unfinished checks, a basis set on a create and a route that exits; `#151` a done-condition that ends its step is tried three times then a person decides; `#150` an exact stored approval basis comparison; `#149` a review check for Dependabot changes; `#148` done-condition follow-ups (a judge that exits, an unusable lease, the list checked at compile time, a blank name); and `#147` an approval basis that was retired still loads and is never written. Upstream: lukegalea/ash_agent#153, CI green.
+
+2027-01-02: `ash_acceptance` `a9388fe` → `f3ad3e9d` and `ash_agent` `32dfc3a` → `d23e0886` — `ash_acceptance#77` binds a certified band table to the instrument named in the judge components' identities and reads only whole chat answers with a confidence in 0..1; it includes `#76` (review-status trigger fix), `#75` (the ChatCompletions adapter, now usable), `#74` (independent-review status) and `#71` (`"withhold_output" => true` on a probe observation). `#70` and `#69` were already in the previous pin `a9388fe`. The ChatCompletions adapter gives no verdict confidence, so its results stay `review`. For an adapter that names an instrument (the mission judge's adapter names none at this pin), irrelevant atoms are no longer dropped unless a table covers the instrument, so exemplar results before and after are not directly comparable; the exemplar judge instrument is "harness-chat". The harness sets `"withhold_output" => true` on newly built ticket-check probes and keeps its stripping for old rows. `ash_agent#144` lets a mission name `done_condition` only when the harness lists it in `done_conditions`; `#145` names what a judge, route or recorder raised by its type; `#146` fixes the review status trigger. The range also includes `#143` (independent-review status), `#142` (mission-level `done_condition`, already pinned at `32dfc3a`) and `#141` (a judge's account safely stored and cleaned steps of a verdict).
+
+2027-01-02: `ash_agent` `5a84d8e` → `32dfc3a` — the mission-level done-condition (ash_agent#137, #142): a mission's `done_condition` attribute decides its runs, validated and bound by the approval only when set; the stepper uses it over the run resource's. The harness maps need no change.
+
+2027-01-02: `ash_acceptance` `6f7bbc6` → `a9388fe` and `ash_agent` `c8f363b` → `5a84d8e` — the
+BusinessExemplar's engine gaps that were small: `#69` a failed probe's reason carries the tail of its
+output (ash_acceptance#66); `#70` the verdict system text follows the evidence source (#68); `#140` a
+judged criterion's entry keeps the judge's cited atoms and results (ash_agent#139). The range also
+includes `ash_agent` `#135` (loop guards restart after each user turn) and `ash_acceptance` `#64`
+(text observations check every list). The range includes changes that alter existing behaviour
+(the loop guard count, stricter text observations, and the probe-output reason); the contract pin
+for ash_agent moves with the table. Upstream: lukegalea/ash_acceptance#69, #70, #64 and lukegalea/ash_agent#140, #135,
+CI green.
 
 2027-01-01: `ash_agent` `87abaf6` → `c8f363b` — `#134`: delegate's amount descriptions say
 that leaving a meter out gives the most and a refusal says how to ask again; the lead

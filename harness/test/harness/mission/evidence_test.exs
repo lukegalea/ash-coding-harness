@@ -32,6 +32,61 @@ defmodule Harness.Mission.EvidenceTest do
     end
   end
 
+  test "a hidden check under another id loses output and command" do
+    hidden = %{
+      "id" => "private-check",
+      "kind" => "probe",
+      "command" => "echo OTHER_SECRET",
+      "exit" => 1,
+      "output" => "OTHER_SECRET",
+      "hidden" => true
+    }
+
+    assert [out] = Evidence.agent_run_checks([hidden])
+    assert out["id"] == "private-check"
+    assert out["exit"] == 1
+    refute Map.has_key?(out, "output")
+    refute Map.has_key?(out, "command")
+  end
+
+  test "hidden checks lose output and command before acceptance reasons; old rows are covered too" do
+    hidden = %{
+      "id" => "ticket-check",
+      "kind" => "probe",
+      "exit" => 1,
+      "output" => "SECRET",
+      "command" => "mix run priv/check.exs",
+      "hidden" => true
+    }
+
+    old = %{
+      "id" => "ticket-check",
+      "kind" => "probe",
+      "exit" => 1,
+      "output" => "SECRET OLD",
+      "command" => "mix run old_check.exs"
+    }
+
+    visible = %{
+      "id" => "other",
+      "kind" => "probe",
+      "exit" => 1,
+      "output" => "shown",
+      "command" => "mix run visible.exs"
+    }
+
+    assert [
+             %{"id" => "ticket-check"} = hidden_out,
+             %{"id" => "ticket-check"} = old_out,
+             %{"output" => "shown", "command" => "mix run visible.exs"}
+           ] = Evidence.agent_run_checks([hidden, old, visible])
+
+    refute Map.has_key?(hidden_out, "output")
+    refute Map.has_key?(hidden_out, "command")
+    refute Map.has_key?(old_out, "output")
+    refute Map.has_key?(old_out, "command")
+  end
+
   test "a stamped check is still not attested: no CI job ran it" do
     [stamped] = Evidence.stamp([@check])
 

@@ -29,10 +29,20 @@ defmodule Harness.Mission.Judge do
   alias AshAcceptance.AgentRun.Judged
   alias AshAcceptance.Judge, as: AcceptanceJudge
   alias AshAgent.Mission.DoneCondition
+  alias Harness.Mission.Judge.Runs
 
-  @doc "The verdict entry of `criterion` over the run's evidence (see the moduledoc)."
-  @spec verdict(map(), Ash.Resource.record(), keyword()) :: map()
-  def verdict(criterion, _run, opts) do
+  @doc """
+  The verdict entry of `criterion` over the run's evidence (see the moduledoc).
+
+  The run's id is bound for the judge's duration (`Harness.Mission.Judge.Runs`),
+  so the judge's model calls are journaled against the run and the run's cost
+  surface includes judging.
+  """
+  @spec verdict(map(), Ash.Resource.record() | nil, keyword()) :: map()
+  def verdict(criterion, run, opts) do
+    # Load and ready the judge before binding the run id: its start-up canary
+    # calls are not the run's verdict and must not be charged to it. The
+    # judge is cached after the first call.
     case fetch() do
       :off ->
         DoneCondition.unjudged(criterion)
@@ -41,9 +51,25 @@ defmodule Harness.Mission.Judge do
         insufficient(criterion, "the judge is unavailable: #{reason}")
 
       {:ok, judge} ->
-        judge_over(judge, criterion, opts)
+        id = run_id(run)
+        scope = Keyword.get(opts, :journal_scope)
+
+        if id || scope do
+          Runs.put(id, scope)
+
+          try do
+            judge_over(judge, criterion, opts)
+          after
+            Runs.delete()
+          end
+        else
+          judge_over(judge, criterion, opts)
+        end
     end
   end
+
+  defp run_id(%{id: id}) when is_binary(id), do: id
+  defp run_id(_none), do: nil
 
   defp judge_over(judge, criterion, opts) do
     case opts[:evidence] do

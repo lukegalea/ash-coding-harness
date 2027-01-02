@@ -10,6 +10,13 @@ defmodule Harness.Exemplar.Runner do
 
     * the **run**: status, what it waited on, mission verdict, repairs, model calls, tokens,
       tool calls, wall time, and the model-call rows' count and list-price cost;
+    * the **judge repeats and controls**: their results, plus separate model-call counts and
+      costs (`judge_repeats_calls`, `judge_controls_calls`), so the run's own figure stays the
+      verdict's cost;
+    * reports over runs recorded before the judge calls carried a scope keep the old figures:
+      their repeats and controls were not separable from the run's verdict calls;
+    * the judge's start-up self-test calls are journaled with no run id and are not reported
+      in the run's figures;
     * the **criteria**: each one's verdict, stage and reasons, deterministic ones apart from the
       judged one, with the judge's own reading (`model_verdict`, probabilities) and, when asked
       (`:judge_repeats`), the same judge run again over the same evidence;
@@ -56,23 +63,85 @@ defmodule Harness.Exemplar.Runner do
       Proposal |> Ash.Query.filter(invoice_id == ^invoice.id) |> Ash.read_one!(authorize?: false)
 
     gates = Map.merge(gates, proposal_gates(proposal, invoice))
+    # Read the run's own cost before the extra repeats and controls (which are
+    # not charged to the run's verdict).
+    calls = verdict_calls(run)
     # Before the judge is run again: a re-read of the evidence records it again, and the proof
     # counts what the verdict itself was decided on.
     proof = proof(run, mission, proposal)
 
+    extras =
+      judge_extras(
+        run,
+        mission,
+        Keyword.get(opts, :judge_repeats, 0),
+        Keyword.get(opts, :judge_controls, 0)
+      )
+
+    Map.merge(
+      %{
+        "seed" => seed,
+        "invoice" => invoice.number,
+        "run" => run_row(run, wall_ms),
+        "criteria" => criteria_rows(run),
+        "oracle" => oracle(run, mission),
+        "model_calls" => calls,
+        "proposal" => proposal_row(proposal, proposal_result),
+        "gates" => gates,
+        "proof" => proof,
+        "expected" => expected_row(seed)
+      },
+      extras
+    )
+  end
+
+  @doc """
+  The run's own verdict model-call figures, after its pending judge journal
+  writes have finished. The start-up self-test writes are journaled but carry
+  no run id, so they are never part of these figures.
+  """
+  @spec verdict_calls(%{required(:id) => String.t()}) :: map()
+  def verdict_calls(run) do
+    Harness.Exemplar.Judge.Chat.await_journal()
+    model_calls(run)
+  end
+
+  @doc "The repeat model-call figures after their pending journal writes finish."
+  @spec repeat_calls(%{required(:id) => String.t()}) :: map()
+  def repeat_calls(run) do
+    Harness.Exemplar.Judge.Chat.await_journal()
+    model_calls(run, :repeat)
+  end
+
+  @doc "The control model-call figures after their pending journal writes finish."
+  @spec control_calls(%{required(:id) => String.t()}) :: map()
+  def control_calls(run) do
+    Harness.Exemplar.Judge.Chat.await_journal()
+    model_calls(run, :control)
+  end
+
+  @doc """
+  The repeat and control half of `run_once/2`: run the judge again over the
+  final evidence and over the negative-control dossiers, and report each
+  separately from the run's own verdict calls.
+  """
+  @spec judge_extras(
+          Ash.Resource.record(),
+          Ash.Resource.record(),
+          non_neg_integer(),
+          non_neg_integer()
+        ) :: map()
+  def judge_extras(run, mission, repeats, controls) do
+    repeat_results = judge_repeats(run, mission, repeats)
+    repeat_calls_report = repeat_calls(run)
+    control_results = judge_controls(run, mission, controls)
+    control_calls_report = control_calls(run)
+
     %{
-      "seed" => seed,
-      "invoice" => invoice.number,
-      "run" => run_row(run, wall_ms),
-      "criteria" => criteria_rows(run),
-      "judge_repeats" => judge_repeats(run, mission, Keyword.get(opts, :judge_repeats, 0)),
-      "judge_controls" => judge_controls(run, mission, Keyword.get(opts, :judge_controls, 0)),
-      "oracle" => oracle(run, mission),
-      "model_calls" => model_calls(run),
-      "proposal" => proposal_row(proposal, proposal_result),
-      "gates" => gates,
-      "proof" => proof,
-      "expected" => expected_row(seed)
+      "judge_repeats" => repeat_results,
+      "judge_controls" => control_results,
+      "judge_repeats_calls" => repeat_calls_report,
+      "judge_controls_calls" => control_calls_report
     }
   end
 
@@ -142,15 +211,30 @@ defmodule Harness.Exemplar.Runner do
     end
   end
 
-  defp model_calls(run) do
+  @doc """
+  The run's model calls for `scope`:
+
+    * `:verdict` (default): the agent's own calls (the run id in `caller`) and
+      the judge's verdict calls (`run_id` on the row, untagged caller);
+    * `:repeat` or `:control`: the extra judge calls tagged with that journal
+      scope, reported separately from the run's own verdict.
+  """
+  @spec model_calls(%{required(:id) => String.t()}, :verdict | :repeat | :control) :: map()
+  def model_calls(run, scope \\ :verdict)
+      when scope in [:verdict, :repeat, :control] do
     calls =
       Harness.ModelCall
-      |> Ash.Query.filter(contains(caller, ^run.id))
+      |> Ash.Query.filter(contains(caller, ^run.id) or run_id == ^run.id)
       |> Ash.read!(authorize?: false)
+      |> Enum.filter(&in_scope?(&1, run.id, scope))
+
+    costs = Enum.map(calls, & &1.cost_micro_usd)
+    known = Enum.reject(costs, &is_nil/1)
 
     %{
       "rows" => length(calls),
-      "cost_micro_usd" => calls |> Enum.map(&(&1.cost_micro_usd || 0)) |> Enum.sum(),
+      "cost_micro_usd" => if(known == [] and costs != [], do: nil, else: Enum.sum(known)),
+      "unknown_cost_rows" => length(costs) - length(known),
       "served" =>
         calls
         |> Enum.map(&{&1.served_model, &1.served_provider})
@@ -158,6 +242,16 @@ defmodule Harness.Exemplar.Runner do
         |> Enum.map(fn {{m, p}, n} -> "#{m}@#{p} x#{n}" end),
       "stalled" => Enum.count(calls, & &1.stalled)
     }
+  end
+
+  defp in_scope?(call, run_id, :verdict) do
+    (is_binary(call.caller) and String.contains?(call.caller, run_id)) or
+      (call.run_id == run_id and call.caller in ["judge.decision", "judge.verdict"])
+  end
+
+  defp in_scope?(call, run_id, scope) when scope in [:repeat, :control] do
+    prefix = "judge.#{scope}."
+    call.run_id == run_id and is_binary(call.caller) and String.starts_with?(call.caller, prefix)
   end
 
   defp proposal_row(nil, result), do: %{"present" => false, "finalize" => inspect(result)}
@@ -194,7 +288,12 @@ defmodule Harness.Exemplar.Runner do
     case Harness.Mission.DoneCondition.evidence(run, mission, output, []) do
       {:ok, record} ->
         for _ <- 1..n do
-          entry = Harness.Promotion.Judged.verdict(judged, run, evidence: {:ok, record})
+          entry =
+            Harness.Promotion.Judged.verdict(judged, run,
+              evidence: {:ok, record},
+              journal_scope: "repeat"
+            )
+
           result = List.first(entry["judged"] || []) || %{}
 
           %{
@@ -230,7 +329,8 @@ defmodule Harness.Exemplar.Runner do
 
           entry =
             Harness.Promotion.Judged.verdict(judged, run,
-              evidence: {:ok, %{record | checks: checks}}
+              evidence: {:ok, %{record | checks: checks}},
+              journal_scope: "control"
             )
 
           result = List.first(entry["judged"] || []) || %{}

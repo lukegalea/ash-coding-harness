@@ -851,11 +851,6 @@ defmodule Harness.Action.Catalog do
   defp tokens("port.act", p),
     do: ["bin/p2p", p["verb"]] ++ positional_tokens(p) ++ params_token(p["params"])
 
-  defp positional_tokens(p), do: p["positional"] || []
-
-  defp params_token(nil), do: []
-  defp params_token(json) when is_binary(json), do: [json]
-
   defp tokens("fs.ls", p), do: (p["path"] in [nil, ".", ""] && ["ls"]) || ["ls", p["path"]]
 
   defp tokens("fs.grep", p),
@@ -866,6 +861,11 @@ defmodule Harness.Action.Catalog do
         bool_token(p["count"], "-c") ++
         after_context(p["after_context"]) ++
         pattern_token(p["pattern"]) ++ p["paths"]
+
+  defp positional_tokens(p), do: p["positional"] || []
+
+  defp params_token(nil), do: []
+  defp params_token(json) when is_binary(json), do: [json]
 
   defp env_tokens(nil), do: []
   defp env_tokens(env), do: ["MIX_ENV=" <> env]

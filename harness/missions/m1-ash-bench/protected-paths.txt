@@ -1,6 +1,7 @@
 harness/lib/harness/mission/
 harness/missions/
 harness/priv/bench/
+harness/docs/
 scripts/
 docs/
 AGENTS.md

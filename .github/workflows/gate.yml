@@ -38,6 +38,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: The independent-review script's tests
+        run: python3 -B -m unittest discover -s .github/independent-review
+
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: "28"
@@ -58,15 +61,16 @@ jobs:
       # reports its warnings as `lib/...` relative to the dependency (jason's charlist
       # deprecations on Elixir 1.20, when the deps cache misses), which the old broad
       # `lib/` filter wrongly counted as the harness's. The harness's own paths are
-      # lib/harness/**, lib/harness.ex, test/harness/**, config/** and priv/**.
+      # lib/harness/**, lib/harness.ex, lib/mix/**, test/**, config/** and priv/**.
       - name: Compile with no non-vendor warnings
         working-directory: harness
         run: |
+          set -o pipefail
+          bash ../scripts/compile-warnings-check.sh --self-test
+          mix deps.compile
           mix compile --force 2>&1 | tee "$RUNNER_TEMP/compile.log"
-          if grep -A2 '^warning:' "$RUNNER_TEMP/compile.log" | grep -E '(lib/harness/|lib/harness\.ex|test/harness/|config/|priv/)' | grep -v -E '(deps|vendor)/'; then
-            echo "non-vendor compile warnings above" >&2
-            exit 1
-          fi
+          mix test --no-start --only compile_warning_probe 2>&1 | tee -a "$RUNNER_TEMP/compile.log"
+          bash ../scripts/compile-warnings-check.sh "$RUNNER_TEMP/compile.log"
 
       - name: Database
         working-directory: harness

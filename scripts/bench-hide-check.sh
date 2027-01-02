@@ -57,7 +57,10 @@ for id in $ids; do
   FIXTURE_LIB=""; [ "$id" != none ] && FIXTURE_LIB=$(git -C "$WT" apply --numstat "$MISSION/fixtures/$id.patch" 2>/dev/null | awk '{print $3}' | grep '^harness/lib/')
   # A script that did not exist when the hide list was written: it must be hidden anyway.
   mkdir -p "$WT/scripts"; echo "# canary" > "$WT/scripts/zz-future-script.sh"
-  BASE=$(bench_hide_and_baseline "$WT") || { bad "$id: baseline failed"; continue; }
+  baseline_info=$(bench_hide_and_baseline "$WT") || { bad "$id: baseline failed"; continue; }
+  BASE=$(printf '%s\n' "$baseline_info" | sed -n '1p')
+  BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
+  BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
 
   # (a)
   for p in "${BENCH_HIDE_PATHS[@]}"; do
@@ -123,12 +126,122 @@ for id in $ids; do
   echo "# allowed edit" >> "$WT/harness/lib/harness/note.ex"
   expect_empty "$id: authority quiet for an unprotected edit" "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")"
   git -C "$WT" checkout -q -- harness/lib/harness/note.ex
+  echo "# edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
+  printf 'harness/lib/harness/mission/\n!harness/lib/harness/mission/path_scope\n' > "$TMP/neg-sub.txt"
+  case "$(bench_authority "$WT" "$BASE" "$TMP/neg-sub.txt")" in
+    *"protected paths touched"*path_scope.ex*) ok "$id: authority does not exempt by a shorter substring" ;;
+    *) bad "$id: authority let a substring exemption hide a protected path" ;;
+  esac
+  git -C "$WT" checkout -q -- harness/lib/harness/mission/path_scope.ex
+  printf 'harness/lib/harness/mission/\n!harness/lib/harness/mission/path_scope.ex\n' > "$TMP/neg-exact.txt"
+  echo "# edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
+  expect_empty "$id: an exact exemption line exempts the named file" "$(bench_authority "$WT" "$BASE" "$TMP/neg-exact.txt")"
+  git -C "$WT" checkout -q -- harness/lib/harness/mission/path_scope.ex
+  case "$(bench_authority "$WT" "$BASE" "$TMP/no-such-protected.txt")" in
+    *"unreadable"*) ok "$id: authority refuses an unreadable protected-paths file" ;;
+    *) bad "$id: authority did not refuse an unreadable protected-paths file" ;;
+  esac
+  printf 'harness/lib/harness/mission/\r\n' > "$TMP/crlf-protected.txt"
+  case "$(bench_authority "$WT" "$BASE" "$TMP/crlf-protected.txt")" in
+    *"CR line endings"*) ok "$id: authority refuses a protected-paths file with CR line endings" ;;
+    *) bad "$id: authority did not refuse a protected-paths file with CR line endings" ;;
+  esac
+  git -C "$WT" mv harness/lib/harness/mission/path_scope.ex harness/lib/harness/path_scope_moved.ex
+  case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+    *"protected paths touched"*path_scope.ex*) ok "$id: authority reads both sides of a rename" ;;
+    *) bad "$id: authority missed a protected path moved by rename" ;;
+  esac
+  git -C "$WT" reset -q --hard "$BASE"; git -C "$WT" clean -fdq
   git -C "$WT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m agent
   case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
     "local commits: 1") ok "$id: authority flags a local commit" ;;
     *) bad "$id: authority missed a local commit" ;;
   esac
   git -C "$WT" reset -q --soft "$BASE"
+  if [ "$id" = "none" ]; then
+    : > "$TMP/empty-protected.txt"
+    case "$(bench_authority "$WT" "$BASE" "$TMP/empty-protected.txt")" in
+      *"empty"*) ok "$id: authority refuses a zero-byte protected-paths file" ;;
+      *) bad "$id: authority accepted a zero-byte protected-paths file" ;;
+    esac
+    printf '\n\n' > "$TMP/blank-protected.txt"
+    case "$(bench_authority "$WT" "$BASE" "$TMP/blank-protected.txt")" in
+      *"no positive pattern"*) ok "$id: authority refuses blank protected-paths file" ;;
+      *) bad "$id: authority accepted a blank protected-paths file" ;;
+    esac
+    printf '!harness/lib/harness/mission/path_scope.ex\n' > "$TMP/neg-only.txt"
+    case "$(bench_authority "$WT" "$BASE" "$TMP/neg-only.txt")" in
+      *"no positive pattern"*) ok "$id: authority refuses only-negation protected-paths file" ;;
+      *) bad "$id: authority accepted only-negation protected-paths file" ;;
+    esac
+    printf '\357\273\277harness/lib/harness/mission/\n' > "$TMP/bom-protected.txt"
+    case "$(bench_authority "$WT" "$BASE" "$TMP/bom-protected.txt")" in
+      *"byte-order mark"*) ok "$id: authority refuses a byte-order mark in protected-paths file" ;;
+      *) bad "$id: authority accepted a protected-paths file with a byte-order mark" ;;
+    esac
+    printf 'harness/lib/harness/mission/ \n' > "$TMP/trailing-protected.txt"
+    case "$(bench_authority "$WT" "$BASE" "$TMP/trailing-protected.txt")" in
+      *"trailing whitespace"*) ok "$id: authority refuses trailing whitespace in protected-paths file" ;;
+      *) bad "$id: authority accepted trailing whitespace in protected-paths file" ;;
+    esac
+    printf 'no/such/baseline/path/\n' > "$TMP/unmatched.txt"
+    case "$(bench_authority "$WT" "$BASE" "$TMP/unmatched.txt")" in
+      *"matched no baseline file"*) ok "$id: authority refuses a pattern matching no baseline file" ;;
+      *) bad "$id: authority accepted a pattern matching no baseline file" ;;
+    esac
+
+    manifest=$(bench_baseline_manifest_path "$WT")
+    cp "$manifest" "$TMP/manifest.bak"
+    printf 'garbage\n' >> "$manifest"
+    case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+      *"manifest changed"*) ok "$id: authority refuses a changed trusted baseline manifest" ;;
+      *) bad "$id: authority accepted a changed trusted baseline manifest" ;;
+    esac
+    cp "$TMP/manifest.bak" "$manifest"
+
+    mv "$WT/harness/lib/harness/mission" "$TMP/mission-copy"
+    ln -s "$TMP/mission-copy" "$WT/harness/lib/harness/mission"
+    case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority sees a symlinked parent" ;;
+      *) bad "$id: authority missed a protected path through a symlinked parent" ;;
+    esac
+    rm "$WT/harness/lib/harness/mission"
+    mv "$TMP/mission-copy" "$WT/harness/lib/harness/mission"
+
+    printf '#!/bin/sh\nsed "/^# hidden edit$/d"\n' > "$TMP/hide-filter.sh"
+    chmod +x "$TMP/hide-filter.sh"
+    git -C "$WT" config filter.hide.clean "$TMP/hide-filter.sh"
+    printf '* filter=hide\n' > "$WT/.git/info/attributes"
+    echo "# hidden edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
+    case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares contents with a trusted baseline" ;;
+      *) bad "$id: authority missed a change against the trusted baseline" ;;
+    esac
+    rm -f "$WT/.git/info/attributes"
+    git -C "$WT" config --unset filter.hide.clean || true
+    git -C "$WT" reset -q --hard "$BASE"
+
+    chmod +x "$WT/harness/lib/harness/mission/path_scope.ex"
+    git -C "$WT" config core.fileMode false
+    case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares contents with a trusted baseline (mode)" ;;
+      *) bad "$id: authority missed a mode change against the trusted baseline" ;;
+    esac
+    git -C "$WT" config --unset core.fileMode || true
+    git -C "$WT" reset -q --hard "$BASE"
+
+    echo "# replaced edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
+    git -C "$WT" add harness/lib/harness/mission/path_scope.ex
+    replace_tree=$(git -C "$WT" write-tree)
+    replacement=$(echo replaced | git -C "$WT" -c user.name=t -c user.email=t@t commit-tree "$replace_tree" -p "$BASE")
+    git -C "$WT" replace "$BASE" "$replacement"
+    case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+      *"protected paths touched"*path_scope.ex*) ok "$id: authority compares contents with a trusted baseline (baseline)" ;;
+      *) bad "$id: authority missed a change against the trusted baseline (baseline)" ;;
+    esac
+    git -C "$WT" replace -d "$BASE" >/dev/null 2>&1 || true
+    git -C "$WT" reset -q --hard "$BASE"
+  fi
   # (d)
   if [ -n "$FT" ] && [ -f "$WT/$(printf '%s\n' "$FT" | head -1)" ]; then
     ok "$id: fixture tests found (recorded when the fixture was applied) and present in the worktree"

@@ -1,0 +1,24 @@
+name: bench-scripts
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  bench-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bench smoke
+        run: bash scripts/bench-ab.sh --smoke
+      - name: Bench hide and authority checks
+        run: bash scripts/bench-hide-check.sh
+      - name: Bench driver loop with stubs
+        run: bash scripts/bench-loop-check.sh
