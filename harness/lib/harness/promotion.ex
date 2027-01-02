@@ -57,7 +57,7 @@ defmodule Harness.Promotion do
     Allows the scheduled sweeps' reads with no actor: the trim sweep worker
     (`AshPromotion.Slot.AshOban.Worker.SweepTrim`) and the AshOban scheduler
     reads of slots that carry only the private `ash_oban?` marker, no job, and
-    were not loaded through a relationship (`accessing_from` is set). Another
+    were not loaded through a relationship (`accessing_from` is not set). Another
     worker's job, even with the scheduler marker, and any actor other than an
     owner are refused.
     """
