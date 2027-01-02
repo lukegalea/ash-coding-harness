@@ -340,6 +340,29 @@ defmodule Harness.Mission.Catalogue do
 
   def sensitive_observations(_), do: []
 
+  @doc """
+  Whether `criterion` is the read-only mark: its id ends in `AC-read-only` (a
+  footprint of at most zero files).
+  """
+  @spec read_only_criterion?(map()) :: boolean()
+  def read_only_criterion?(criterion) do
+    criterion = Criterion.normalize(criterion)
+    is_binary(criterion["id"]) and String.ends_with?(criterion["id"], "/AC-read-only")
+  end
+
+  @doc """
+  Whether a mission or item is a read-only question: one of its criteria is
+  `AC-read-only` (a footprint of at most zero files). A read-only question may
+  also carry answer or check criteria; every child of a split read-only item
+  carries the mark.
+  """
+  @spec read_only_mission?(map() | nil) :: boolean()
+  def read_only_mission?(%{criteria: criteria}) when is_list(criteria) do
+    Enum.any?(criteria, &read_only_criterion?/1)
+  end
+
+  def read_only_mission?(_other), do: false
+
   @doc "Whether `criterion` has an observation that carries expected text (an answer criterion)."
   @spec locator_criterion?(map()) :: boolean()
   def locator_criterion?(criterion), do: sensitive_observations(criterion) != []

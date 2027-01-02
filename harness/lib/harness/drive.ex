@@ -50,7 +50,7 @@ defmodule Harness.Drive do
   }
 
   alias Harness.Execution.{AgentVersion, Identity, Roles, Run, RunMission, RunReadings}
-  alias Harness.Mission.{Missions, Workspace}
+  alias Harness.Mission.{Catalogue, Missions, Workspace}
   alias Harness.Model.Registry
 
   @blocked_on ~w(review approval limit model_unavailable deadline stuck none)
@@ -884,6 +884,7 @@ defmodule Harness.Drive do
        %{
          run_id: run.id,
          verdict: verdict["verdict"],
+         reasons: verdict["reasons"] || [],
          criteria:
            for c <- verdict["criteria"] || [] do
              %{
@@ -936,7 +937,8 @@ defmodule Harness.Drive do
     with {:ok, _actor} <- accept_actor(opts),
          {:ok, run} <- fetch(run_id),
          {:ok, workspace} <- run_workspace(run),
-         {:ok, accepted_tree} <- bound_to_diff(run, opts[:digest]),
+         {:ok, accepted} <- bound_to_diff(run, opts[:digest]),
+         :ok <- acceptance_gate(run, accepted),
          :ok <- no_submodule_changes(workspace),
          # The signature verifies first and the row is written only after the
          # vendor's accept succeeded: a refused accept leaves no acceptance row
@@ -947,7 +949,7 @@ defmodule Harness.Drive do
          {:ok, decided} <- accept(run, opts[:note], opts),
          {:ok, decided} <-
            record_signed(run, workspace, opts[:digest], fingerprint, opts, decided) do
-      result = commit_accepted(run, decided, accepted_tree)
+      result = commit_accepted(run, decided, accepted.tree)
       Formatting.record_run(run.id)
       result
     end
@@ -1177,9 +1179,70 @@ defmodule Harness.Drive do
   defp bound_to_diff(_run, nil), do: {:error, :digest_required}
 
   defp bound_to_diff(run, digest) do
-    with {:ok, %{digest: current, tree: tree}} <- diff(run.id) do
-      if current == digest, do: {:ok, tree}, else: {:error, {:diff_changed, current}}
+    with {:ok, %{digest: current, tree: tree, base_tree: base_tree, files: files}} <-
+           diff(run.id) do
+      if current == digest,
+        do: {:ok, %{tree: tree, base_tree: base_tree, files: files}},
+        else: {:error, {:diff_changed, current}}
     end
+  end
+
+  @doc false
+  def acceptance_gate(run, %{files: files, tree: tree, base_tree: base_tree})
+      when is_list(files) do
+    with :ok <- refuse_hidden_change_rows(files),
+         :ok <- no_files_changed(run, tree, base_tree) do
+      :ok
+    end
+  end
+
+  def acceptance_gate(_run, _diff), do: {:error, {:unreadable_diff, "the diff could not be read"}}
+
+  # A non-read-only change whose candidate tree equals its base tree is never signed or
+  # accepted: a documentation/refactoring task's visible check can have passed on the base
+  # already. A read-only question is expected to change nothing. The mission is resolved
+  # through the root run so a delegated child sees the same rule.
+  defp no_files_changed(run, tree, base_tree)
+       when is_binary(tree) and is_binary(base_tree) do
+    if String.trim(tree) == String.trim(base_tree) do
+      read_only? =
+        case RunMission.for_run(run) do
+          {:ok, mission} -> Catalogue.read_only_mission?(mission)
+          _error -> false
+        end
+
+      if read_only? do
+        :ok
+      else
+        {:error, {:no_files_changed, no_files_message()}}
+      end
+    else
+      :ok
+    end
+  end
+
+  defp no_files_changed(_run, _tree, _base_tree), do: :ok
+
+  defp refuse_hidden_change_rows(files) do
+    hidden =
+      Enum.filter(files, fn
+        %{"path" => path} when is_binary(path) -> String.starts_with?(path, ".git/tampered")
+        _other -> false
+      end)
+
+    case hidden do
+      [] ->
+        :ok
+
+      rows ->
+        paths = Enum.map(rows, & &1["path"])
+        {:error, {:tampered, "the diff reports a hidden change: " <> Enum.join(paths, ", ")}}
+    end
+  end
+
+  defp no_files_message do
+    "no files changed: a non-read-only task must change at least one file; " <>
+      "a task that rightly needs no edit must be marked read_only: true"
   end
 
   defp apply_decision(run, decision, note) do

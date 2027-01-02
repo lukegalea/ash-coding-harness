@@ -563,6 +563,7 @@ defmodule Harness.DriveTest do
     end
 
     test "records the starting-tree check and shows it in status, runs and the verdict", %{
+      repo: repo,
       workspace: workspace,
       key: key
     } do
@@ -619,6 +620,8 @@ defmodule Harness.DriveTest do
                   override: %{kind: "refactoring", reason: "tidy the greeting helper"}
                 }
               }} = Drive.verdict(passed_id)
+
+      File.write!(Path.join(repo, "lib/drift.txt"), "a change to sign\n")
 
       {_stdout, stderr} =
         capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", passed_id]) end)
@@ -2755,7 +2758,7 @@ defmodule Harness.DriveTest do
 
       test "a declared sandbox check, record #{mode}: lands or refuses by the sandbox record",
            %{repo: repo, key: key, worktrees: wts} do
-        mode = @mode
+        mode = String.to_atom(Atom.to_string(@mode))
         sandbox_checks!(mode)
 
         task =
@@ -3492,7 +3495,7 @@ defmodule Harness.DriveTest do
       assert {:ok, %{status: :completed}} =
                Drive.decide(run_id, :accept, digest: digest, signature: sig, actor: @owner)
 
-      assert {:ok, %{commit: sha, branch: "main"}} = Drive.land(run_id, task: @task)
+      assert {:ok, %{commit: _sha, branch: "main"}} = Drive.land(run_id, task: @task)
       assert git!(repo, ["ls-tree", "-r", "--name-only", "main"]) =~ "lib/kept.txt"
 
       refute String.contains?(
@@ -3502,7 +3505,7 @@ defmodule Harness.DriveTest do
     end
 
     test "a multi-commit branch protects the owner's ignored file at an added path (review re-test 2)",
-         %{repo: repo, key: key, worktrees: worktrees} do
+         %{key: key, worktrees: worktrees} do
       second = git_repo!()
       File.mkdir_p!(Path.join(second, "lib/local"))
       File.write!(Path.join(second, ".gitignore"), "lib/local/kept.txt\n")

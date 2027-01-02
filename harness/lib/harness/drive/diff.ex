@@ -54,14 +54,14 @@ defmodule Harness.Drive.Diff do
           {:ok, candidate} ->
             with {:ok, patch} <- tree_patch(worktree, base_tree, candidate),
                  {:ok, entries} <- tree_entries(worktree, base_tree, candidate) do
-              result(worktree, entries, sub_changes, patch, candidate, opts)
+              result(worktree, entries, sub_changes, patch, candidate, base_tree, opts)
             end
 
           {:error, _reason} ->
             # The candidate tree cannot be built (for example a nested
             # repository with no commit yet), but the submodule change must
             # still be named in the diff.
-            result(worktree, [], sub_changes, "", nil, opts)
+            result(worktree, [], sub_changes, "", nil, base_tree, opts)
         end
       else
         {:error, reason} = error ->
@@ -71,7 +71,7 @@ defmodule Harness.Drive.Diff do
     end
   end
 
-  defp result(worktree, entries, sub_changes, patch, candidate, opts) do
+  defp result(worktree, entries, sub_changes, patch, candidate, base_tree, opts) do
     files =
       entries
       |> Enum.map(fn {path, op} -> %{"path" => path, "op" => op} end)
@@ -95,7 +95,7 @@ defmodule Harness.Drive.Diff do
       |> :crypto.hash(Jason.encode!(files) <> <<0>> <> patch)
       |> Base.encode16(case: :lower)
 
-    {:ok, %{files: files, patch: patch, digest: digest, tree: candidate}}
+    {:ok, %{files: files, patch: patch, digest: digest, tree: candidate, base_tree: base_tree}}
   end
 
   defp submodule_patch([]), do: ""

@@ -91,6 +91,11 @@ change. `model` is optional and must match the model the runtime runs; the runti
 The mission judged is two criteria: the test command exits 0 (the command is part of the criterion, so
 part of the approved lock), and nothing outside `scope` changed.
 
+A file-changing run that ends with no files changed (including edits reverted) waits for review with
+reason "no files changed"; `accept` refuses it with `no_files_changed`, and a task that rightly needs
+no edit must be marked `read_only: true`. A mode change or a deletion counts as a change; a diff that
+cannot be read is neither empty nor acceptable.
+
 ### A task over data
 
 A task can name a dataset it reads, a command to run once before the run, its own envelope and the

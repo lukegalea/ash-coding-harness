@@ -38,10 +38,12 @@ defmodule Harness.Mission.Delegation do
   @doc """
   The child item for one group of a parent item's criteria: the parent's goal, prompt,
   checks and write scope; `criteria` filtered to `criteria_ids` (parent order kept,
-  unknown ids refused) with a fresh lock over just those entries; the additive meters
-  split across `n_groups` in proportion to `weights` (a list of `n_groups` positive integers;
-  equal when nil), `index` (0-based) taking the division's remainder. Pure —
-  `Catalogue.item/1` is the caller's when it has a key.
+  unknown ids refused) with a fresh lock over just those entries; the parent's
+  `AC-read-only` criterion is carried into every child, so a split question stays
+  read-only in every part; the additive meters split across `n_groups` in proportion
+  to `weights` (a list of `n_groups` positive integers; equal when nil), `index`
+  (0-based) taking the division's remainder. Pure — `Catalogue.item/1` is the caller's
+  when it has a key.
   """
   @spec child_item(
           map(),
@@ -61,6 +63,14 @@ defmodule Harness.Mission.Delegation do
     case Enum.reject(criteria_ids, &(&1 in known)) do
       [] ->
         criteria = Enum.map(criteria_ids, &Map.fetch!(by_id, &1))
+
+        read_only =
+          parent.criteria
+          |> Enum.map(&Criterion.normalize/1)
+          |> Enum.filter(&Catalogue.read_only_criterion?/1)
+          |> Enum.reject(&(&1["id"] in criteria_ids))
+
+        criteria = criteria ++ read_only
 
         {:ok,
          parent

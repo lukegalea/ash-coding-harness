@@ -77,6 +77,7 @@ defmodule Harness.Mission.DoneCondition do
       end)
 
     verdict = submodule_guard(verdict, run)
+    verdict = no_files_guard(verdict, run, mission)
     # The verdict is decided and the stepper has not written the run's terminal state: a
     # kill point here is the mission mid-flight (Harness.Faults).
     Harness.Faults.point(:after_mission_verdict, %{verdict: verdict["verdict"]})
@@ -204,6 +205,90 @@ defmodule Harness.Mission.DoneCondition do
       _ ->
         verdict
     end
+  end
+
+  # A file-changing run whose candidate tree equals its base tree cannot complete as met:
+  # its checks do not show work for an empty tree (a documentation/refactoring override's
+  # check already passed on the base). While repair turns remain a not_met verdict keeps
+  # its repair turn; otherwise the run waits for review. An unreadable diff is not empty
+  # and is refused at acceptance instead; a read-only question is expected to change
+  # nothing.
+  defp no_files_guard(verdict, run, mission) do
+    if Catalogue.read_only_mission?(mission) do
+      verdict
+    else
+      case empty_diff?(run) do
+        {:ok, true} ->
+          if verdict["verdict"] == "not_met" and repairs_remaining?(run) do
+            entry = %{
+              "id" => "no-files",
+              "version" => 1,
+              "stage" => "observed",
+              "verdict" => "not_met",
+              "reasons" => ["no files changed"]
+            }
+
+            Map.update(verdict, "criteria", [entry], fn criteria ->
+              List.wrap(criteria) ++ [entry]
+            end)
+          else
+            entry = %{
+              "id" => "no-files",
+              "version" => 1,
+              "stage" => "observed",
+              "verdict" => "review",
+              "reasons" => ["no files changed"]
+            }
+
+            verdict
+            |> Map.put("verdict", "review")
+            |> Map.put("reasons", ["no files changed"])
+            |> Map.update("criteria", [entry], fn criteria -> List.wrap(criteria) ++ [entry] end)
+          end
+
+        _changed_or_unreadable ->
+          verdict
+      end
+    end
+  end
+
+  defp empty_diff?(run) do
+    case workspace(run) do
+      %{path: path, base: base} = workspace when is_binary(path) and is_binary(base) ->
+        try do
+          case Harness.Drive.Diff.read(path, base,
+                 warm_exclude: Map.get(workspace, :warm_exclude) || []
+               ) do
+            {:ok, %{tree: tree, base_tree: base_tree}}
+            when is_binary(tree) and is_binary(base_tree) ->
+              {:ok, String.trim(tree) == String.trim(base_tree)}
+
+            _unreadable ->
+              :unreadable
+          end
+        rescue
+          _ -> :unreadable
+        catch
+          _, _ -> :unreadable
+        end
+
+      _other ->
+        :unreadable
+    end
+  end
+
+  defp repairs_remaining?(run) do
+    max =
+      with id when is_binary(id) <- Map.get(run, :agent_version_id),
+           {:ok, version} <-
+             Ash.get(Harness.Execution.AgentVersion, id, authorize?: false) do
+        limits = Map.new(version.limits || %{}, fn {key, value} -> {to_string(key), value} end)
+        limits["max_repairs"] || 0
+      else
+        _ -> 0
+      end
+
+    (Map.get(run, :repair_count) || 0) < max
   end
 
   @impl true

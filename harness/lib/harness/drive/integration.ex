@@ -302,6 +302,7 @@ defmodule Harness.Drive.Integration do
     with :ok <- refuse_dirty(workspace),
          {:ok, accepted} <- accepted_commit(workspace),
          :ok <- accepted_head_matches(run, accepted),
+         :ok <- refuse_empty_change(workspace, accepted),
          {:ok, fresh} <- fresh_base(workspace, landing_branch),
          :ok <- judging_test_unchanged(run, task),
          {:ok, common} <- common_dir(workspace),
@@ -592,6 +593,19 @@ defmodule Harness.Drive.Integration do
          "#{String.trim(stored)}) — a commit was added or the history changed after " <>
          "acceptance; acceptance is once per run, so start a new run for the current " <>
          "change (a continuation run exists only after a landing conflict)"}
+    end
+  end
+
+  defp refuse_empty_change(workspace, accepted) do
+    with {:ok, accepted_tree} <- landing_tree(workspace, accepted),
+         {:ok, base_tree} <- landing_tree(workspace, workspace.base) do
+      if String.trim(accepted_tree) == String.trim(base_tree) do
+        {:error, "no files changed: the accepted change has an empty tree and cannot land"}
+      else
+        :ok
+      end
+    else
+      {:error, reason} -> {:error, reason}
     end
   end
 
