@@ -351,9 +351,18 @@ defmodule Harness.Exemplar.Judge.Chat do
     end)
   end
 
+  @instrument "harness-chat"
+
   @impl AshAcceptance.Judge.Component
-  def identity(conf),
-    do: {:ok, %{"model" => conf.model, "digest" => nil, "runtime" => "chat-completions"}}
+  def identity(conf) do
+    {:ok,
+     %{
+       "model" => conf.model,
+       "digest" => nil,
+       "runtime" => "chat-completions",
+       "instrument" => @instrument
+     }}
+  end
 
   @impl AshAcceptance.Judge.Decider
   def decide(conf, request, candidates) do
@@ -427,19 +436,29 @@ defmodule Harness.Exemplar.Judge.Chat do
     end
   end
 
-  @doc "Reads a decision response into `%{answer:, probabilities:}` (see the moduledoc)."
+  @doc """
+  Reads a decision response into `%{answer:, probabilities:}` (see the moduledoc).
+  A stated confidence is the chosen option's probability; one that is not a number
+  from 0 to 1 is a bad response, never clamped.
+  """
   @spec parse_decision(term(), [String.t()]) :: {:ok, map()} | {:error, {atom(), String.t()}}
   def parse_decision(%{"choices" => [%{"message" => %{"content" => content}} | _]}, ids)
       when is_binary(content) do
     with {:ok, %{"answer" => answer, "confidence" => confidence}} <- Jason.decode(content),
-         true <- answer in ids and is_number(confidence) do
-      p = min(max(confidence * 1.0, 1 / length(ids)), 0.99)
-      rest = (1.0 - p) / (length(ids) - 1)
+         true <- answer in ids,
+         p when p != nil <- AshAcceptance.Bands.confidence(confidence) do
+      rest = (1.0 - p) / max(length(ids) - 1, 1)
 
       {:ok,
-       %{answer: answer, probabilities: Map.new(ids, &{&1, if(&1 == answer, do: p, else: rest)})}}
+       %{
+         answer: answer,
+         probabilities: Map.new(ids, &{&1, if(&1 == answer, do: p * 1.0, else: rest)})
+       }}
     else
-      _ -> {:error, {:bad_response, "the decision is not the JSON the schema asks for"}}
+      _other ->
+        {:error,
+         {:bad_response,
+          "the decision is not the JSON the schema asks for, with a confidence from 0 to 1"}}
     end
   end
 

@@ -473,7 +473,7 @@ defmodule Harness.Mission.Catalogue do
         ),
       check &&
         criterion(key, "AC-check", "The ticket's check script passes on the result.", [
-          %{"type" => "probe", "check" => "ticket-check"}
+          %{"type" => "probe", "check" => "ticket-check", "withhold_output" => true}
         ]),
       code?(ticket) &&
         criterion(key, "AC-suite", "The test suite passes on the result.", [
