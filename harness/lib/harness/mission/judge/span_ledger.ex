@@ -46,11 +46,42 @@ defmodule Harness.Mission.Judge.SpanLedger do
         :ok
 
       {:error, error} ->
-        Logger.warning(
-          "acceptance judge ledger: could not record span: #{inspect(error, limit: 20)}"
-        )
-
+        Logger.warning("acceptance judge ledger: could not record span (#{error_cause(error)})")
         {:error, error}
+    end
+  end
+
+  @doc false
+  @spec error_cause(term()) :: String.t()
+  def error_cause(error) do
+    type =
+      case error do
+        %{__struct__: module} when is_atom(module) -> inspect(module)
+        _other -> "unknown"
+      end
+
+    case postgres_code(error) do
+      nil -> "type=#{type}"
+      code -> "type=#{type} postgres_code=#{code}"
+    end
+  end
+
+  defp postgres_code(%{postgres: %{pg_code: code}}) when is_binary(code), do: code
+  defp postgres_code(%{postgres: %{code: code}}) when is_binary(code), do: code
+
+  defp postgres_code(%{errors: errors}) when is_list(errors),
+    do: Enum.find_value(errors, &postgres_code/1)
+
+  defp postgres_code(%{error: message}) when is_binary(message),
+    do: postgres_code_from_text(message)
+
+  defp postgres_code(text) when is_binary(text), do: postgres_code_from_text(text)
+  defp postgres_code(_other), do: nil
+
+  defp postgres_code_from_text(text) do
+    case Regex.run(~r/\(Postgrex\.Error\) ERROR ([0-9A-Za-z]+)/, text) do
+      [_, code] -> code
+      _other -> nil
     end
   end
 
