@@ -86,22 +86,15 @@ defmodule Harness.Work.Import.Plane do
     plane =
       cond do
         is_map(all) -> Map.get(all, "plane") || Map.get(all, :plane)
-        is_list(all) -> find_plane_config(all)
+        is_list(all) -> Keyword.get(all, "plane") || Keyword.get(all, :plane)
         true -> nil
       end
 
     case plane do
       m when is_map(m) -> Map.new(m, fn {k, v} -> {to_string(k), v} end)
-      l when is_list(l) -> Map.new(l, fn {k, v} -> {to_string(k), v} end)
+      l when is_list(l) and not is_map(l) -> Map.new(l, fn {k, v} -> {to_string(k), v} end)
       _ -> %{}
     end
-  end
-
-  defp find_plane_config(list) do
-    Enum.find_value(list, fn
-      {key, value} when key in ["plane", :plane] -> value
-      _ -> nil
-    end)
   end
 
   # --- reads ---------------------------------------------------------------

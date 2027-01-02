@@ -314,7 +314,7 @@ defmodule Harness.Execution.WorkspaceGit do
   """
   @spec command_prefix(String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def command_prefix(path) do
-    with {:ok, %{mode: mode, git_dir: git_dir}} <- resolve(path) do
+    with {:ok, %{mode: mode, git_dir: git_dir} = record} <- resolve(path) do
       extra =
         if mode == :worktree, do: ["--work-tree", Path.expand(path)], else: []
 

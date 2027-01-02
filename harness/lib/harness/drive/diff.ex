@@ -206,6 +206,7 @@ defmodule Harness.Drive.Diff do
       end
     else
       {:error, reason} -> {:error, reason}
+      other -> {:error, inspect(other)}
     end
   end
 

@@ -416,9 +416,9 @@ defmodule Harness.Mission.Sandbox do
             {:error, inspect(e)}
         end
 
-      {:error, reason} ->
+      {out, _} ->
         File.rm(file)
-        {:error, "git bundle failed: #{reason}"}
+        {:error, "git bundle failed: #{String.trim(out)}"}
     end
   end
 

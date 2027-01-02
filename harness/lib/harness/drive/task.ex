@@ -738,6 +738,8 @@ defmodule Harness.Drive.Task do
     ]
   end
 
+  defp put_override(nil, _task), do: nil
+
   defp put_override(criterion, task) do
     case Map.get(task, :check_already_passes) do
       %{kind: kind, reason: reason} ->

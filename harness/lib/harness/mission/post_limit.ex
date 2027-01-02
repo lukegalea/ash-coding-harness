@@ -15,6 +15,8 @@ defmodule Harness.Mission.PostLimit do
   run the checks a second time.
   """
 
+  require Ash.Query
+
   alias Harness.Execution.{Mission, Run}
   alias Harness.Mission.{Checks, DoneCondition}
 
@@ -56,7 +58,7 @@ defmodule Harness.Mission.PostLimit do
     with {:ok, mission} <- mission(run),
          %{} = workspace <- DoneCondition.workspace(run),
          specs = exunit_specs(mission, workspace.base),
-         [_ | _] <- specs do
+         true <- specs != [] do
       checks =
         workspace.path
         |> Checks.run(specs)
@@ -71,7 +73,9 @@ defmodule Harness.Mission.PostLimit do
 
       Harness.Mission.Evidence.record(run, checks, tree)
     else
+      [] -> :skip
       _no_mission_or_workspace -> :skip
+      {:error, _reason} -> :skip
     end
   end
 
