@@ -651,6 +651,47 @@ defmodule Harness.DriveTest do
       assert StartingCheck.view(%{variables: %{}}) |> Map.get(:result) == "not_known"
     end
 
+    test "a regressed gate is declared, not run before the change, and still runs at acceptance",
+         %{workspace: workspace, key: key} do
+      gate_task =
+        @task
+        |> String.replace("test -f lib/greeting.txt", "test -f lib/keep.txt")
+        |> String.replace(
+          "title: Add a greeting",
+          "title: Add a greeting\ncheck_already_passes: regression: the repository gate is the done check; a person accepts the diff"
+        )
+
+      assert {:ok, %{run_id: regression_id}} =
+               Drive.submit(gate_task, workspace: workspace.id, agent: key)
+
+      assert {:ok,
+              %{
+                starting_check: %{
+                  result: "not_run",
+                  message:
+                    "this check was not run before the change; the task declares that it already passes",
+                  override: %{
+                    kind: "regression",
+                    reason: "the repository gate is the done check; a person accepts the diff"
+                  }
+                }
+              }} = Drive.status(regression_id)
+
+      assert {:ok,
+              %{
+                starting_check: %{
+                  result: "not_run",
+                  override: %{kind: "regression"}
+                }
+              }} = Drive.verdict(regression_id)
+
+      {_stdout, stderr} =
+        capture_both(fn -> Mix.Tasks.Harness.Acceptance.run(["text", regression_id]) end)
+
+      assert stderr =~ "# starting check: this check was not run before the change"
+      assert stderr =~ "# override declared: regression: the repository gate is the done check"
+    end
+
     test "a run the checks cannot decide waits for review; accept is bound to the diff the person read",
          %{repo: repo, key: key, workspace: workspace} do
       # No check records: the test criterion is unknown, and unknown never passes.

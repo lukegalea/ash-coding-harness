@@ -154,6 +154,16 @@ defmodule Harness.Drive do
     end
   end
 
+  defp check_starting_check(task, %{"result" => "not_run"}) do
+    case Map.get(task, :check_already_passes) do
+      %{kind: "regression", reason: reason} when is_binary(reason) and reason != "" ->
+        :ok
+
+      _ ->
+        {:error, StartingCheck.not_run_message()}
+    end
+  end
+
   defp check_starting_check(_task, _starting_check), do: :ok
 
   defp parse(%{goal: _} = task), do: {:ok, task}

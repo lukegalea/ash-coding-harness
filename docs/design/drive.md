@@ -82,9 +82,12 @@ A task that changes files needs a `test` command and a `scope`; without them "do
 agent's own word, so it is refused. A submit is also refused when the task's visible check already
 passes on the starting tree: it cannot show that the change works. A documentation or refactoring
 task may override that in the front matter with a written reason,
-`check_already_passes: refactoring: <why>` (or `documentation: <why>`); an empty reason or another
-kind is refused, and the override is part of the approved criterion and shown in status, the
-verdict and the acceptance text. A question is `read_only: true`: it takes neither, and no file may
+`check_already_passes: refactoring: <why>` (or `documentation: <why>`). A `regression` task — its
+visible check is the repository's existing gate, which passes before the change by design, and a
+person accepts the diff — declares `check_already_passes: regression: <why>` and is not run
+through the starting-tree check at all: it is recorded as `not_run` and still runs in full at
+acceptance. An empty reason or another kind is refused, and the override is part of the approved
+criterion and shown in status, the verdict and the acceptance text. A question is `read_only: true`: it takes neither, and no file may
 change. `model` is optional and must match the model the runtime runs; the runtime picks the model
 (`HARNESS_MODEL_KEY`, a cloud model only with its approval variable, checked when it boots).
 
