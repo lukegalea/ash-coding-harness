@@ -7,11 +7,14 @@ set -uo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)
 S=$(mktemp -d "${TMPDIR:-/tmp}/bench-loop-XXXXXX")
 [ -z "${BENCH_LOOP_KEEP:-}" ] || echo "scratch: $S"
+DAEMON_PID_FILE="$S/daemon.pid"
+DAEMON_LOG_FILE="$S/daemon.log"
+export BENCH_DAEMON_PID="$DAEMON_PID_FILE"
+export BENCH_DAEMON_LOG="$DAEMON_LOG_FILE"
 cleanup() {
-  if [ -s /tmp/harness-daemon-4197.pid ]; then
-    kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null || true
+  if [ -s "$DAEMON_PID_FILE" ]; then
+    kill "$(cat "$DAEMON_PID_FILE" 2>/dev/null)" 2>/dev/null || true
   fi
-  rm -f /tmp/harness-daemon-4197.pid
   [ -n "${BENCH_LOOP_KEEP:-}" ] || rm -rf "$S"
 }
 trap cleanup EXIT
@@ -64,6 +67,9 @@ case "$a" in
       > "$HARNESS_BENCH_RESULTS/2027-01-02-$HARNESS_MODEL.tsv"
     exit "${AGENT_RC:-0}"
     ;;
+  test|test\ *)
+    echo "Result: 1 passed"
+    ;;
   *evaluate.exs*)
     echo "EVAL $5 resolved=true suite=pass detail=\"stub\""
     ;;
@@ -90,7 +96,7 @@ STUB
 
 cat > "$S/stub/curl" <<'STUB'
 #!/bin/sh
-[ -s /tmp/harness-daemon-4197.pid ] && kill -0 "$(cat /tmp/harness-daemon-4197.pid)" 2>/dev/null
+[ -s "$BENCH_DAEMON_PID" ] && kill -0 "$(cat "$BENCH_DAEMON_PID")" 2>/dev/null
 STUB
 
 for name in createdb dropdb psql; do
@@ -115,13 +121,14 @@ cp "$LOOPROOT/scripts/bench-ab.sh" "$S/driver.sh"
 CALLS="$S/calls"; ENVOUT="$S/envout"
 run_case() { # <label> <rep> <arms> [VAR=VALUE ...]
   local label=$1 rep=$2 arms=$3; shift 3
-  : > "$CALLS"; : > "$ENVOUT"; rm -f "$ENVOUT".* /tmp/harness-daemon-4197.pid
+  : > "$CALLS"; : > "$ENVOUT"; rm -f "$ENVOUT".* "$DAEMON_PID_FILE" "$DAEMON_LOG_FILE"
   (
     cd "$LOOPROOT" || exit 99
     export LOOPROOT CALLS ENVOUT BENCH_GITLINK_DIR="$S/gl-$label"
     export PATH="$S/stub:$PATH"
     export AB_OMP_PROFILES_DIR="$S/prof" AB_OMP_PROFILE=ash-smoke AB_OMP_MODEL=smoke/m
     export OMP_BIN="$S/stub/omp"
+    export BENCH_DAEMON_PID="$DAEMON_PID_FILE" BENCH_DAEMON_LOG="$DAEMON_LOG_FILE"
     unset HARNESS_MODEL HARNESS_MODEL_KEY
     env AB_TICKETS=f1-note-priority "$@" timeout 150 bash "$S/driver.sh" "$rep" "$arms" \
       > "$S/$label.out" 2> "$S/$label.err"
@@ -136,7 +143,7 @@ check_clean() {
   local left
   left=$(find "$LOOPROOT/worktrees" -mindepth 1 -maxdepth 1 2>/dev/null | head -1)
   [ -z "$left" ] || fail "$label left worktree: $left"
-  [ ! -e /tmp/harness-daemon-4197.pid ] || fail "$label left daemon pidfile"
+  [ ! -e "$DAEMON_PID_FILE" ] || fail "$label left daemon pidfile"
   ! grep -q 'TEARDOWN FAILED' "$CALLS" || fail "$label teardown failed"
 }
 
@@ -190,4 +197,36 @@ if ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-rogue" bash -c '
   fail "rogue gitdir accepted"
 fi
 
-echo "BENCH LOOP OK (4 scenarios + rogue gitdir)"
+# 6. bench-baseline-suite: two tickets through the real hide/attach path; the
+# second ticket must still find the shared repository after the first hid the
+# worktree, and the link must be back at the end.
+WT="$LOOPROOT/worktrees/baseline-wt"
+rm -rf "$WT"
+git -C "$LOOPROOT" worktree add -q -B ws-baseline "$WT" main || fail "baseline worktree"
+# Work from the working tree's bench scripts (as the driver copy above does).
+cp -a "$REPO/scripts/." "$WT/scripts/"
+cp "$REPO/harness/missions/m1-ash-bench/protected-paths.txt" "$WT/harness/missions/m1-ash-bench/protected-paths.txt"
+rm -f "$DAEMON_PID_FILE" "$DAEMON_LOG_FILE"
+(
+  cd "$LOOPROOT" || exit 99
+  export LOOPROOT CALLS ENVOUT BENCH_GITLINK_DIR="$S/gl-baseline" BENCH_ROOT="$WT"
+  export PATH="$S/stub:$PATH"
+  export BENCH_DAEMON_PID="$DAEMON_PID_FILE" BENCH_DAEMON_LOG="$DAEMON_LOG_FILE"
+  timeout 150 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" c1 none \
+    > "$S/baseline.out" 2> "$S/baseline.err"
+)
+RC=$?
+if [ "$RC" -ne 0 ]; then
+  cat "$S/baseline.out" "$S/baseline.err" >&2
+  fail "bench-baseline-suite exit $RC"
+fi
+grep -q '^ok.*c1' "$S/baseline.out" || { cat "$S/baseline.out"; fail "baseline c1 row"; }
+grep -q '^ok.*none' "$S/baseline.out" || { cat "$S/baseline.out"; fail "baseline none row"; }
+[ -f "$WT/.git" ] && grep -q '^gitdir: .*/worktrees/' "$WT/.git" || fail "baseline worktree link not back"
+[ -d "$WT/harness/missions/m1-ash-bench" ] || fail "baseline worktree still hidden"
+git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 || fail "baseline worktree git broken"
+[ -z "$(git -C "$WT" status --porcelain 2>/dev/null | head -1)" ] || fail "baseline worktree dirty"
+git -C "$LOOPROOT" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
+git -C "$LOOPROOT" branch -D ws-baseline >/dev/null 2>&1 || true
+
+echo "BENCH LOOP OK (4 scenarios + rogue gitdir + baseline suite)"

@@ -254,17 +254,29 @@ bench_hide_scripts() {
 # bench_attach <worktree>: puts the original `.git` link back (idempotent; a no-op when the
 # worktree is still attached). Needed before any `git -C <wt>` that names a commit of the
 # shared repository (the per-ticket reset to the pre-fixture commit) and before teardown.
+BENCH_SHARED_WORKTREES_DIR="${BENCH_SHARED_WORKTREES_DIR:-}"
+
 bench_shared_worktrees_dir() {
-  local root=${ROOT:-} common
-  [ -n "$root" ] || return 1
-  common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || return 1
-  case "$common" in
-    /*) ;;
-    *) common="$root/$common" ;;
-  esac
-  common=$(cd "$common" 2>/dev/null && pwd -P) || return 1
-  printf '%s/worktrees\n' "$common"
+  if [ -z "$BENCH_SHARED_WORKTREES_DIR" ]; then
+    local root=${ROOT:-} common
+    [ -n "$root" ] || return 1
+    common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || return 1
+    case "$common" in
+      /*) ;;
+      *) common="$root/$common" ;;
+    esac
+    common=$(cd "$common" 2>/dev/null && pwd -P) || return 1
+    BENCH_SHARED_WORKTREES_DIR="$common/worktrees"
+  fi
+  printf '%s\n' "$BENCH_SHARED_WORKTREES_DIR"
 }
+
+# Resolve the shared worktrees directory while ROOT is still attached; hiding a
+# worktree replaces its .git with a standalone repository, so a later lookup
+# through ROOT would name that repository instead of the shared one.
+if [ -n "${ROOT:-}" ] && [ -z "$BENCH_SHARED_WORKTREES_DIR" ]; then
+  BENCH_SHARED_WORKTREES_DIR=$(bench_shared_worktrees_dir 2>/dev/null || true)
+fi
 
 bench_gitlink_ok() { # <worktree> <link text>: the target must be the shared repository's own worktrees/
   local wt=$1 text=$2 target wtdir abs
@@ -336,7 +348,7 @@ bench_attach() {
 # bench_hide_and_baseline <worktree> -> prints the baseline commit sha (a commit of the
 # worktree's own, standalone repository).
 bench_hide_and_baseline() {
-  local wt=$1 p q link sha manifest_hash link_text
+  local wt=$1 p q link sha manifest_hash link_text=""
   for p in "${BENCH_HIDE_PATHS[@]}"; do
     if [[ "$p" == *[\*\?\[]* ]]; then
       for q in "${wt:?}"/$p; do

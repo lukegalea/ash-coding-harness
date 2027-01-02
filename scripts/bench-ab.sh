@@ -89,6 +89,9 @@ OMP_MODEL="${AB_OMP_MODEL:-local-coder/qwen3.8-27b}"
 OMP_PROFILE="${AB_OMP_PROFILE:-ash-local}"
 OMP_CONFIG="${AB_OMP_CONFIG:-$ROOT/harness/priv/bench/omp-bench.yml}"
 OMP_WB_DIR="${AB_OMP_WB_DIR:-/workspace/omp-elixir-workbench}"
+DAEMON_PID_FILE="${BENCH_DAEMON_PID:-/tmp/harness-daemon-4197.pid}"
+DAEMON_LOG_FILE="${BENCH_DAEMON_LOG:-/tmp/ab-daemon-4197.log}"
+export BENCH_DAEMON_PID="$DAEMON_PID_FILE"
  # The seeded arm's person-recorded template set: HARNESS_PATTERNS_SET names an
  # override, else the shipped success-patterns-set-v1.json. One rule, two consumers — the
  # fire-time refusal in arm_prepare and --smoke's standing self-test — so they cannot drift.
@@ -426,8 +429,8 @@ tsv_arm_rows() { # <arm>: how many rows this arm has written
 arm_stop_backends() { # <base>: stop the daemon and drop the database for this arm
   case "$1" in
     omp-wb)
-      kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null
-      rm -f /tmp/harness-daemon-4197.pid
+      kill "$(cat "$DAEMON_PID_FILE" 2>/dev/null)" 2>/dev/null
+      rm -f "$DAEMON_PID_FILE"
       dropdb --if-exists "$OMPDB" 2>/dev/null
       ;;
     omp-plain)
@@ -626,10 +629,10 @@ INJECT
       if [ "$base" = omp-wb ]; then
         mkdir -p "$wt/.omp"
         printf 'extensions:\n  - %s\n' "$OMP_WB_DIR" > "$wt/.omp/config.yml"
-        rm -f /tmp/harness-daemon-4197.pid
+        rm -f "$DAEMON_PID_FILE"
         (cd "$wt/harness" && PGDATABASE="$OMPDB" nohup sh -c \
-          'echo $$ > /tmp/harness-daemon-4197.pid && exec mix ash_agent.serve --port 4197 --no-watch' \
-          > /tmp/ab-daemon-4197.log 2>&1 &)
+          'echo $$ > "$BENCH_DAEMON_PID" && exec mix ash_agent.serve --port 4197 --no-watch' \
+          > "$DAEMON_LOG_FILE" 2>&1 &)
         local waited=0 up=0
         while [ $waited -lt 1200 ]; do
           if curl -s -o /dev/null --max-time 5 http://127.0.0.1:4197/; then up=1; break; fi
@@ -637,7 +640,7 @@ INJECT
         done
         if [ "$up" != 1 ]; then
           echo "env_blocked: worktree daemon (4197) not up in 20 min"
-          kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null
+          kill "$(cat "$DAEMON_PID_FILE" 2>/dev/null)" 2>/dev/null
           git worktree remove --force "$wt" 2>/dev/null; git branch -D "ws-$(basename "$wt")" 2>/dev/null; dropdb --if-exists "$OMPDB"
           return 1
         fi
@@ -690,7 +693,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
     echo "-- ticket $id"
     auth_pre=""
     if [ "$base" = omp-wb ]; then
-      dpid=$(cat /tmp/harness-daemon-4197.pid 2>/dev/null || true)
+      dpid=$(cat "$DAEMON_PID_FILE" 2>/dev/null || true)
       if [ -z "$dpid" ] || ! kill -0 "$dpid" 2>/dev/null || ! curl -s -o /dev/null --max-time 5 http://127.0.0.1:4197/; then
         append_row "$arm" "$id" env_blocked false 0 0 0 na na "worktree daemon down before ticket"
         continue
