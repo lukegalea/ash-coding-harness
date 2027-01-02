@@ -25,15 +25,18 @@ defmodule Harness.Loop.CallsLeft do
 
   @doc "Whether the run carries the recorded setting."
   @spec enabled?(map() | nil) :: boolean()
-  def enabled?(run) do
-    variables =
-      Map.get(run || %{}, :variables) || Map.get(run || %{}, "variables") || %{}
+  def enabled?(%{} = run) do
+    variables = Map.get(run, :variables) || Map.get(run, "variables") || %{}
 
     case Map.get(variables, @setting) || Map.get(variables, String.to_atom(@setting)) do
       value when value in [true, "on", "true", "1"] -> true
       _ -> false
     end
   end
+
+  # A caller without a run record (a stand-in, a conversation prepared outside a
+  # run) carries no setting.
+  def enabled?(_), do: false
 
   @doc """
   Append the remaining-calls note to the newest `:tool` message when `used`
