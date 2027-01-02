@@ -125,6 +125,36 @@ defmodule Harness.Exemplar.JudgeChatTest do
 
     assert {:error, {:bad_response, _}} =
              Chat.parse_decision(bad, ["supports", "contradicts", "irrelevant"])
+
+    for outside <- ["1.01", "-0.1", "95", ~s("0.8")] do
+      response = %{
+        "choices" => [
+          %{"message" => %{"content" => ~s({"answer":"contradicts","confidence":#{outside}})}}
+        ]
+      }
+
+      assert {:error, {:bad_response, _}} =
+               Chat.parse_decision(response, ["supports", "contradicts", "irrelevant"])
+    end
+
+    for {stated, expected} <- [{"0", 0.0}, {"1", 1.0}] do
+      response = %{
+        "choices" => [
+          %{"message" => %{"content" => ~s({"answer":"contradicts","confidence":#{stated}})}}
+        ]
+      }
+
+      assert {:ok, %{answer: "contradicts", probabilities: p}} =
+               Chat.parse_decision(response, ["supports", "contradicts", "irrelevant"])
+
+      assert p["contradicts"] === expected
+      assert_in_delta Enum.sum(Map.values(p)), 1.0, 1.0e-9
+    end
+  end
+
+  test "the chat judge's identity names the stated-confidence instrument" do
+    {:ok, conf} = Chat.configure(model: "m", api_key_env: "PATH", http: stub())
+    assert {:ok, %{"instrument" => "chat-completions"}} = Chat.identity(conf)
   end
 
   test "with no certified band the model's supports is review, with the model's reading in the reasons" do
@@ -141,6 +171,7 @@ defmodule Harness.Exemplar.JudgeChatTest do
     band = %AshAcceptance.Bands{
       version: "synthetic-bt-1",
       certified_by: "a person",
+      instrument: "chat-completions",
       min_confidence: 0.5
     }
 
