@@ -398,8 +398,6 @@ defmodule Harness.Mission.Checks do
     end
   end
 
-  defp warm_exclude_lines(_opts), do: []
-
   # The directories whose untracked `.gitignore` files are not looked at: the ones the harness's
   # own setup fills (`WorkspaceOps.create_worktree/3` and `scripts/gate-worktree.sh` put the vendor
   # clones in `vendor/<name>/`, `deps_symlink/2` and `mix deps.get` fill `harness/deps/`, the build

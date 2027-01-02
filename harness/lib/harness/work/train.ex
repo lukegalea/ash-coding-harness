@@ -408,8 +408,6 @@ defmodule Harness.Work.Train do
     end)
   end
 
-  defp rules_required(_rules), do: {:error, "rules response was not a list"}
-
   defp parse_rule_checks(checks) do
     checks
     |> Enum.reduce_while({:ok, []}, fn
@@ -1217,9 +1215,6 @@ defmodule Harness.Work.Train do
     |> Enum.uniq()
     |> Enum.sort()
   end
-
-  defp integer_or_zero(value) when is_integer(value), do: value
-  defp integer_or_zero(_value), do: 0
 
   defp first_sha(pr, entry) do
     first_text(nested(pr, ["head", "sha"]), nested(entry, ["head", "sha"]))
