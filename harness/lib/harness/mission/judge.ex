@@ -30,20 +30,44 @@ defmodule Harness.Mission.Judge do
   alias AshAcceptance.Judge, as: AcceptanceJudge
   alias AshAgent.Mission.DoneCondition
 
-  @doc "The verdict entry of `criterion` over the run's evidence (see the moduledoc)."
-  @spec verdict(map(), Ash.Resource.record(), keyword()) :: map()
-  def verdict(criterion, _run, opts) do
-    case fetch() do
-      :off ->
-        DoneCondition.unjudged(criterion)
+  @doc """
+  The verdict entry of `criterion` over the run's evidence (see the moduledoc).
 
-      {:error, reason} ->
-        insufficient(criterion, "the judge is unavailable: #{reason}")
+  The run's id is bound for the judge's duration (the process dictionary, handed on to
+  the judge's decision tasks by `Harness.Exemplar.Judge.Chat`), so each judge call the
+  chat adapter makes is journaled as a `Harness.ModelCall` row in the run's caller
+  namespace and the run's cost surface includes judging.
+  """
+  @spec verdict(map(), Ash.Resource.record() | nil, keyword()) :: map()
+  def verdict(criterion, run, opts) do
+    with_judge_run(run, fn ->
+      case fetch() do
+        :off ->
+          DoneCondition.unjudged(criterion)
 
-      {:ok, judge} ->
-        judge_over(judge, criterion, opts)
+        {:error, reason} ->
+          insufficient(criterion, "the judge is unavailable: #{reason}")
+
+        {:ok, judge} ->
+          judge_over(judge, criterion, opts)
+      end
+    end)
+  end
+
+  defp with_judge_run(run, fun) do
+    previous = Process.put(:harness_judge_run, run_id(run))
+
+    try do
+      fun.()
+    after
+      if previous == nil,
+        do: Process.delete(:harness_judge_run),
+        else: Process.put(:harness_judge_run, previous)
     end
   end
+
+  defp run_id(%{id: id}) when is_binary(id), do: id
+  defp run_id(_none), do: nil
 
   defp judge_over(judge, criterion, opts) do
     case opts[:evidence] do
