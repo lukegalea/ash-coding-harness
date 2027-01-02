@@ -149,8 +149,40 @@ defmodule Harness.Mission.MissionsTest do
       assert detail =~ "missing"
       refute Enum.join(entry["reasons"], " ") =~ "4100"
 
+      assert {:ok, %{criteria: drive_criteria}} = Harness.Drive.verdict(run.id)
+      drive_entry = Enum.find(drive_criteria, &(&1.id == "SYNTHETIC-1/AC-answer"))
+      assert Enum.join(drive_entry.detail, " ") =~ "missing"
+      refute Enum.join(drive_entry.reasons, " ") =~ "4100"
+
       assert {:ok, :completed} = step(run)
       assert %{verdict: %{"verdict" => "met"}} = reload(run)
+    end
+
+    test "answer criteria are recognised by their observations, not the id suffix", ctx do
+      criterion = Map.put(@locator, "id", "SYNTHETIC-1/AC-other")
+
+      criterion =
+        Map.put(criterion, "observe", [%{"type" => "locator", "expected" => ["SECRET-ANSWER"]}])
+
+      ScriptedModel.script!([
+        "SYNTHETIC: not it.",
+        "SYNTHETIC: not it.",
+        "SYNTHETIC: still not it."
+      ])
+
+      run = ctx |> mission!([criterion]) |> start!(ctx.key)
+      assert {:ok, :queued} = step(run)
+      assert {:ok, :queued} = step(run)
+
+      repaired = reload(run)
+      entry = Enum.find(repaired.verdict["criteria"], &(&1["id"] == "SYNTHETIC-1/AC-other"))
+      refute Enum.join(entry["reasons"], " ") =~ "SECRET-ANSWER"
+      assert Enum.join(entry["detail"], " ") =~ "SECRET-ANSWER"
+      refute last_text(run) =~ "SECRET-ANSWER"
+
+      assert {:ok, %{criteria: drive_criteria}} = Harness.Drive.verdict(run.id)
+      drive_entry = Enum.find(drive_criteria, &(&1.id == "SYNTHETIC-1/AC-other"))
+      assert Enum.join(drive_entry.detail, " ") =~ "SECRET-ANSWER"
     end
 
     test "a journey criterion is decided in the journeys stage, never by the judge", ctx do
@@ -227,6 +259,175 @@ defmodule Harness.Mission.MissionsTest do
       assert %{status: :waiting, blocked_on: :limit, prompt_tokens_used: 40} = reload(run)
     end
 
+    test "a mission with a map observation or reserved ticket-check is refused at define", ctx do
+      base = %{
+        goal_item: "SYNTHETIC-1",
+        goal_version: 1,
+        criteria_lock: "lock",
+        agent_key: ctx.key,
+        agent_version_id: ctx.version.id
+      }
+
+      map_observe = %{
+        "id" => "SYNTHETIC-1/AC-answer",
+        "version" => 1,
+        "wording" => "w",
+        "observe" => %{"type" => "locator", "expected" => ["SECRET"]}
+      }
+
+      assert {:error, error} =
+               Mission
+               |> Ash.Changeset.for_create(:define, Map.put(base, :criteria, [map_observe]),
+                 actor: @owner
+               )
+               |> Ash.create()
+
+      assert Exception.message(error) =~ "observe must be a list"
+
+      reserved = %{
+        "id" => "SYNTHETIC-1/AC-check",
+        "version" => 1,
+        "wording" => "w",
+        "observe" => [
+          %{"type" => "probe", "check" => "ticket-check", "command" => "sh -c true"}
+        ]
+      }
+
+      assert {:error, error} =
+               Mission
+               |> Ash.Changeset.for_create(:define, Map.put(base, :criteria, [reserved]),
+                 actor: @owner
+               )
+               |> Ash.create()
+
+      assert Exception.message(error) =~ "ticket-check is reserved"
+    end
+
+    test "a stored mission with an invalid observation can still be revised, counted and retired",
+         ctx do
+      mission = mission!(ctx, [@locator])
+
+      legacy =
+        Ash.Seed.update!(mission, %{
+          criteria: [
+            %{
+              "id" => "SYNTHETIC-1/AC-answer",
+              "version" => 1,
+              "wording" => "w",
+              "observe" => %{"type" => "locator", "expected" => ["SECRET"]}
+            }
+          ]
+        })
+
+      assert {:ok, revised} =
+               legacy
+               |> Ash.Changeset.for_update(:revise, %{max_tool_calls: 11}, actor: @owner)
+               |> Ash.update()
+
+      assert revised.max_tool_calls == 11
+
+      assert {:ok, counted} =
+               Ash.Changeset.for_update(revised, :count_run, %{}, actor: @owner) |> Ash.update()
+
+      assert {:ok, retired} =
+               Ash.Changeset.for_update(counted, :retire, %{}, actor: @owner) |> Ash.update()
+
+      assert retired.status == :retired
+    end
+
+    test "a revision that changes criteria to an invalid observation is refused", ctx do
+      mission = mission!(ctx, [@locator])
+
+      bad = %{
+        "id" => "SYNTHETIC-1/AC-answer",
+        "version" => 1,
+        "wording" => "w",
+        "observe" => %{"type" => "locator", "expected" => ["SECRET"]}
+      }
+
+      assert {:error, error} =
+               mission
+               |> Ash.Changeset.for_update(:revise, %{criteria: [bad]}, actor: @owner)
+               |> Ash.update()
+
+      assert Exception.message(error) =~ "observe must be a list"
+    end
+
+    test "a catalogue goal cannot claim a hand-written ticket-check criterion", ctx do
+      {:ok, item} = Harness.Mission.Catalogue.item("m1-ash-bench/f1-note-priority")
+
+      custom = [
+        %{
+          "id" => "CUSTOM/AC-check",
+          "version" => 1,
+          "wording" => "w",
+          "observe" => [%{"type" => "probe", "check" => "ticket-check"}]
+        }
+      ]
+
+      attrs = %{
+        goal_item: item.goal_item,
+        goal_version: 1,
+        criteria: custom,
+        criteria_lock: Harness.Mission.Catalogue.criteria_lock(custom),
+        agent_key: ctx.key,
+        agent_version_id: ctx.version.id
+      }
+
+      assert {:error, error} =
+               Mission |> Ash.Changeset.for_create(:define, attrs, actor: @owner) |> Ash.create()
+
+      assert Exception.message(error) =~ "ticket-check is reserved"
+    end
+
+    test "a mission with a repeated criterion id is refused", ctx do
+      c = %{
+        "id" => "SYNTHETIC-1/AC-answer",
+        "version" => 1,
+        "wording" => "w",
+        "observe" => [%{"type" => "locator", "expected" => ["SECRET"]}]
+      }
+
+      attrs = %{
+        goal_item: "SYNTHETIC-1",
+        goal_version: 1,
+        criteria: [c, c],
+        criteria_lock: Harness.Mission.Catalogue.criteria_lock([c, c]),
+        agent_key: ctx.key,
+        agent_version_id: ctx.version.id
+      }
+
+      assert {:error, error} =
+               Mission |> Ash.Changeset.for_create(:define, attrs, actor: @owner) |> Ash.create()
+
+      assert Exception.message(error) =~ "repeated id"
+    end
+
+    test "a revise that changes only the goal item is validated", ctx do
+      {:ok, item} = Harness.Mission.Catalogue.item("m1-ash-bench/f1-note-priority")
+      mission = mission!(ctx, item.criteria, %{goal_item: item.goal_item})
+
+      assert {:error, error} =
+               mission
+               |> Ash.Changeset.for_update(:revise, %{goal_item: "SYNTHETIC-1"}, actor: @owner)
+               |> Ash.update()
+
+      assert Exception.message(error) =~ "ticket-check is reserved"
+    end
+
+    test "defining a mission without a goal item returns an error", ctx do
+      attrs = %{
+        goal_version: 1,
+        criteria: [@locator],
+        criteria_lock: "lock",
+        agent_key: ctx.key,
+        agent_version_id: ctx.version.id
+      }
+
+      assert {:error, _error} =
+               Mission |> Ash.Changeset.for_create(:define, attrs, actor: @owner) |> Ash.create()
+    end
+
     @tag :needs_bench_dir
     test "a failed hidden ticket-check keeps its output out of the repair reasons", ctx do
       repo = git_repo!()
@@ -249,12 +450,11 @@ defmodule Harness.Mission.MissionsTest do
       )
 
       {:ok, item} = Harness.Mission.Catalogue.item("m1-ash-bench/f1-note-priority")
-      check = Enum.find(item.criteria, &String.ends_with?(&1["id"], "/AC-check"))
 
       ScriptedModel.script!(["SYNTHETIC: added lib/new.ex.", "SYNTHETIC: added lib/new.ex."])
 
       mission =
-        mission!(ctx, [check], %{goal_item: "m1-ash-bench/f1-note-priority"})
+        mission!(ctx, item.criteria, %{goal_item: item.goal_item})
 
       run =
         start!(mission, ctx.key, %{

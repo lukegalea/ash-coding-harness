@@ -244,6 +244,127 @@ defmodule Harness.Mission.CatalogueTest do
     refute Verdict.repair_prompt(verdict) =~ "4100"
   end
 
+  test "recognition is by observation type or expected/matches keys, not the id suffix" do
+    weird = %{
+      "id" => "CUSTOM-1/not-an-answer-id",
+      "version" => 2,
+      "wording" => "The answer names: SECRET-ONE and SECRET-TWO.",
+      "observe" => [%{"type" => "output_matches", "expected" => ["SECRET-ONE"]}]
+    }
+
+    assert Catalogue.locator_criterion?(weird)
+    prompt = Catalogue.self_check_prompt([weird])
+    assert prompt =~ "The answer responds completely to the ticket's question."
+    refute prompt =~ "SECRET-ONE"
+
+    verdict =
+      DoneCondition.neutral_answer_reasons(
+        %{
+          "verdict" => "not_met",
+          "criteria" => [
+            %{
+              "id" => weird["id"],
+              "version" => 2,
+              "verdict" => "not_met",
+              "reasons" => ["output_matches (0) is out in run r: the answer holds SECRET-ONE"]
+            }
+          ]
+        },
+        %{weird["id"] => Catalogue.sensitive_observations(weird)}
+      )
+
+    [entry] = verdict["criteria"]
+    refute Enum.join(entry["reasons"], " ") =~ "SECRET-ONE"
+    assert Enum.join(entry["detail"], " ") =~ "SECRET-ONE"
+  end
+
+  test "expected or matches makes the self-check neutral whatever the observation type says" do
+    facts = %{
+      "id" => "M0/t2/AC-answer",
+      "version" => 2,
+      "wording" => "The answer names: base_url and mcp_base.",
+      "observe" => [%{"type" => "facts", "expected" => ["base_url", "mcp_base"]}]
+    }
+
+    assert Catalogue.locator_criterion?(facts)
+    prompt = Catalogue.self_check_prompt([facts])
+    assert prompt =~ "The answer responds completely to the ticket's question."
+    refute prompt =~ "base_url"
+    refute prompt =~ "mcp_base"
+  end
+
+  test "a right answer in a mixed criterion is not called incomplete when only another observation fails" do
+    mixed = %{
+      "id" => "MIX-2/AC-mixed",
+      "version" => 1,
+      "wording" => "The answer responds completely to the ticket's question.",
+      "observe" => [
+        %{"type" => "locator", "expected" => ["SECRET-ANSWER"]},
+        %{"type" => "footprint", "max_files" => 0}
+      ]
+    }
+
+    verdict =
+      DoneCondition.neutral_answer_reasons(
+        %{
+          "verdict" => "not_met",
+          "criteria" => [
+            %{
+              "id" => mixed["id"],
+              "version" => 1,
+              "verdict" => "not_met",
+              "reasons" => ["footprint (1) is out in run r: 1 file changed, expected 0"]
+            }
+          ]
+        },
+        %{mixed["id"] => Catalogue.sensitive_observations(mixed)}
+      )
+
+    [entry] = verdict["criteria"]
+    reasons = Enum.join(entry["reasons"], " ")
+    assert reasons =~ "footprint (1) is out"
+    refute reasons =~ "respond"
+    refute reasons =~ "incomplete"
+  end
+
+  test "a mixed criterion keeps another observation's reason in the repair turn" do
+    mixed = %{
+      "id" => "MIX-1/AC-mixed",
+      "version" => 1,
+      "wording" => "The answer responds completely to the ticket's question.",
+      "observe" => [
+        %{"type" => "locator", "expected" => ["SECRET-ANSWER"]},
+        %{"type" => "footprint", "max_files" => 0}
+      ]
+    }
+
+    verdict =
+      DoneCondition.neutral_answer_reasons(
+        %{
+          "verdict" => "not_met",
+          "criteria" => [
+            %{
+              "id" => mixed["id"],
+              "version" => 1,
+              "verdict" => "not_met",
+              "reasons" => [
+                "locator (0) is out in run r: the answer includes [\"SECRET-ANSWER\"] (missing [\"SECRET-ANSWER\"])",
+                "footprint (1) is out in run r: 1 file changed, expected 0"
+              ]
+            }
+          ]
+        },
+        %{mixed["id"] => Catalogue.sensitive_observations(mixed)}
+      )
+
+    [entry] = verdict["criteria"]
+    reasons = Enum.join(entry["reasons"], " ")
+    refute reasons =~ "SECRET-ANSWER"
+    assert reasons =~ "footprint (1) is out"
+    assert reasons =~ "expected 0"
+    assert Enum.join(entry["detail"], " ") =~ "SECRET-ANSWER"
+  end
+
   @tag :needs_bench_dir
   test "a question ticket is checked by its answer and changes nothing" do
     {:ok, item} = Catalogue.item("m1-ash-bench/l1-daemon-port-range")

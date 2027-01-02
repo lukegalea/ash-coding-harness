@@ -21,7 +21,8 @@ defmodule Harness.Mission.SelfCheck do
   `HARNESS_SELF_CHECK_EVIDENCE` environment variable there), every judged
   criterion is
   recorded there as one JSON line — `{"clauses": [...], "case": ...,
-  "outcome": ..., "stage": ..., "citation": ..., "stamp": ...}` — the
+  "outcome": ..., "criterion_version": ..., "stage": ..., "citation": ...,
+  "stamp": ...}` — the
   evidence table `Harness.Induction.JudgePrompts` learns from. The stage is
   the criterion's stage (`observed`, `journeys`, `judged`); a judged row
   also carries the acceptance judge's citation validity; the stamp is the
@@ -74,6 +75,7 @@ defmodule Harness.Mission.SelfCheck do
         "clauses" => clauses() |> Enum.map(&Atom.to_string/1),
         "case" => case_id,
         "outcome" => to_string(outcome),
+        "criterion_version" => nil,
         "stage" => "unspecified",
         "citation" => nil,
         "stamp" => System.get_env("HARNESS_BENCH_STAMP", "")
@@ -116,6 +118,7 @@ defmodule Harness.Mission.SelfCheck do
           "clauses" => clauses() |> Enum.map(&Atom.to_string/1),
           "case" => id,
           "outcome" => v,
+          "criterion_version" => Map.get(entry, "version"),
           "stage" => stage(entry),
           "citation" => citation(entry),
           "stamp" => System.get_env("HARNESS_BENCH_STAMP", ""),

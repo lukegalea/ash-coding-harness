@@ -133,11 +133,12 @@ defmodule Harness.Mission.SelfCheckTest do
     verdict = %{
       "verdict" => "not_met",
       "criteria" => [
-        %{"id" => "T/AC-1", "verdict" => "met", "stage" => "observed"},
-        %{"id" => "T/AC-2", "verdict" => "not_met", "stage" => "observed"},
-        %{"id" => "T/AC-3", "verdict" => "insufficient", "stage" => "judged"},
+        %{"id" => "T/AC-1", "version" => 1, "verdict" => "met", "stage" => "observed"},
+        %{"id" => "T/AC-2", "version" => 2, "verdict" => "not_met", "stage" => "observed"},
+        %{"id" => "T/AC-3", "version" => 1, "verdict" => "insufficient", "stage" => "judged"},
         %{
           "id" => "T/AC-4",
+          "version" => 2,
           "verdict" => "met",
           "kind" => "judged",
           "cited" => ["atom-1"],
@@ -145,6 +146,7 @@ defmodule Harness.Mission.SelfCheckTest do
         },
         %{
           "id" => "T/AC-5",
+          "version" => 1,
           "verdict" => "insufficient",
           "kind" => "judged",
           "judged" => [%{"citation_error" => "cited [:atom-9], outside the shortlist"}]
@@ -182,7 +184,126 @@ defmodule Harness.Mission.SelfCheckTest do
     assert Map.has_key?(by_id["T/AC-1"], "stamp")
     assert by_id["T/AC-1"]["repairs"] == 2
     assert by_id["T/AC-3"]["repairs"] == 2
+    assert by_id["T/AC-1"]["criterion_version"] == 1
+    assert by_id["T/AC-2"]["criterion_version"] == 2
 
+    File.rm(path)
+  end
+
+  test "newer criterion versions supersede older rows for the same case" do
+    path = Harness.TestTmp.dir("self-check-versioned") <> ".jsonl"
+
+    rows = [
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "not_met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "insufficient",
+        "criterion_version" => 1
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert Evidence.read(path) == %{{[:check_each], "T/AC-1"} => :met}
+    File.rm(path)
+  end
+
+  test "newest criterion version is chosen across clause sets and a missing version is 1" do
+    path = Harness.TestTmp.dir("self-check-versioned-clauses") <> ".jsonl"
+
+    rows = [
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      },
+      %{
+        "clauses" => ["check_each", "judged_by_hidden_checks"],
+        "case" => "T/AC-1",
+        "outcome" => "not_met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-2",
+        "outcome" => "not_met"
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-2",
+        "outcome" => "met",
+        "criterion_version" => 2
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+
+    assert Evidence.read(path) == %{
+             {[:check_each], "T/AC-1"} => :met,
+             {[:check_each], "T/AC-2"} => :met
+           }
+
+    assert Evidence.criterion_version(%{"case" => "x"}) == 1
+    File.rm(path)
+  end
+
+  test "two rows of the same version keep the last line per clause set and case" do
+    path = Harness.TestTmp.dir("self-check-same-version") <> ".jsonl"
+
+    rows = [
+      %{"clauses" => ["check_each"], "case" => "T/AC-1", "outcome" => "not_met"},
+      %{"clauses" => ["check_each"], "case" => "T/AC-1", "outcome" => "met"}
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert Evidence.read(path) == %{{[:check_each], "T/AC-1"} => :met}
+    File.rm(path)
+  end
+
+  test "newest_rows keeps the newest version for each case and its input order" do
+    rows = [
+      %{"case" => "A", "criterion_version" => 1, "outcome" => "not_met"},
+      %{"case" => "B", "outcome" => "met"},
+      %{"case" => "A", "criterion_version" => 2, "outcome" => "met"},
+      %{"case" => "B", "criterion_version" => 2, "outcome" => "not_met"}
+    ]
+
+    assert Evidence.newest_rows(rows) == [Enum.at(rows, 2), Enum.at(rows, 3)]
+  end
+
+  test "an unreadable newest row does not fall back to an older version" do
+    path = Harness.TestTmp.dir("self-check-unreadable-newest") <> ".jsonl"
+
+    rows = [
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "bogus",
+        "criterion_version" => 2
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert Evidence.read(path) == %{}
+    assert length(Evidence.newest_rows(Enum.map(rows, & &1))) == 1
     File.rm(path)
   end
 

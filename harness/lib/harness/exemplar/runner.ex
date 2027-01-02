@@ -15,6 +15,8 @@ defmodule Harness.Exemplar.Runner do
       verdict's cost;
     * reports over runs recorded before the judge calls carried a scope keep the old figures:
       their repeats and controls were not separable from the run's verdict calls;
+    * the judge's start-up self-test calls are journaled with no run id and are not reported
+      in the run's figures;
     * the **criteria**: each one's verdict, stage and reasons, deterministic ones apart from the
       judged one, with the judge's own reading (`model_verdict`, probabilities) and, when asked
       (`:judge_repeats`), the same judge run again over the same evidence;
@@ -61,11 +63,9 @@ defmodule Harness.Exemplar.Runner do
       Proposal |> Ash.Query.filter(invoice_id == ^invoice.id) |> Ash.read_one!(authorize?: false)
 
     gates = Map.merge(gates, proposal_gates(proposal, invoice))
-    # Wait for the verdict's judge journal writes before reading the run's
-    # cost, and read it before the extra repeats and controls (which are not
-    # charged to the run's own verdict).
-    Harness.Exemplar.Judge.Chat.await_journal()
-    calls = model_calls(run)
+    # Read the run's own cost before the extra repeats and controls (which are
+    # not charged to the run's verdict).
+    calls = verdict_calls(run)
     # Before the judge is run again: a re-read of the evidence records it again, and the proof
     # counts what the verdict itself was decided on.
     proof = proof(run, mission, proposal)
@@ -93,6 +93,17 @@ defmodule Harness.Exemplar.Runner do
       },
       extras
     )
+  end
+
+  @doc """
+  The run's own verdict model-call figures, after its pending judge journal
+  writes have finished. The start-up self-test writes are journaled but carry
+  no run id, so they are never part of these figures.
+  """
+  @spec verdict_calls(%{required(:id) => String.t()}) :: map()
+  def verdict_calls(run) do
+    Harness.Exemplar.Judge.Chat.await_journal()
+    model_calls(run)
   end
 
   @doc """

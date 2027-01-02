@@ -51,7 +51,7 @@ defmodule Harness.Mission.Judge do
         insufficient(criterion, "the judge is unavailable: #{reason}")
 
       {:ok, judge} ->
-        id = if Keyword.get(opts, :record_run_id, true), do: run_id(run), else: nil
+        id = run_id(run)
         scope = Keyword.get(opts, :journal_scope)
 
         if id || scope do
