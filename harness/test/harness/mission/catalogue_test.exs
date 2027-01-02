@@ -134,24 +134,33 @@ defmodule Harness.Mission.CatalogueTest do
     for {key, item, parsed} <- with_expect,
         clauses <- [[:check_each], Catalogue.self_check_clauses()] do
       self_check = Catalogue.self_check_prompt(item.criteria, clauses)
-      answer_id = Enum.find(item.criteria, &String.ends_with?(&1["id"], "/AC-answer"))["id"]
 
-      repair =
-        Verdict.repair_prompt(
-          DoneCondition.neutral_answer_reasons(%{
-            "verdict" => "not_met",
-            "criteria" => [
-              %{
-                "id" => answer_id,
-                "version" => 1,
-                "verdict" => "not_met",
-                "reasons" => [
-                  "the answer includes #{inspect(parsed.expect)} (missing #{inspect(parsed.expect)})"
-                ]
-              }
-            ]
-          })
+      answer =
+        Enum.find(item.criteria, fn c ->
+          String.ends_with?(c["id"], "/AC-answer")
+        end)
+
+      assert answer["wording"] == "The answer responds completely to the ticket's question."
+      assert answer["version"] == 2
+      answer_ids = for c <- item.criteria, Catalogue.locator_criterion?(c), do: c["id"]
+
+      entry = %{
+        "id" => answer["id"],
+        "version" => answer["version"],
+        "verdict" => "not_met",
+        "reasons" => [
+          "the answer includes #{inspect(parsed.expect)} (missing #{inspect(parsed.expect)})"
+        ]
+      }
+
+      neutral =
+        DoneCondition.neutral_answer_reasons(
+          %{"verdict" => "not_met", "criteria" => [entry]},
+          answer_ids
         )
+
+      [sanitized] = neutral["criteria"]
+      repair = Verdict.repair_prompt(neutral)
 
       for expected <- parsed.expect, not String.contains?(item.prompt, expected) do
         refute String.contains?(self_check, expected),
@@ -160,7 +169,48 @@ defmodule Harness.Mission.CatalogueTest do
         refute String.contains?(repair, expected),
                "#{key}: expected answer #{inspect(expected)} appears in the repair prompt"
       end
+
+      assert sanitized["detail"] == entry["reasons"]
     end
+  end
+
+  @tag :needs_bench_dir
+  test "an old stored answer wording is still rendered neutral and a person keeps the detail" do
+    old = %{
+      "id" => "m0-locator/t1-daemon-port-range/AC-answer",
+      "version" => 1,
+      "wording" => "The answer names: Harness.Daemons.Pool, 4100.",
+      "observe" => [%{"type" => "locator", "expected" => ["Harness.Daemons.Pool", "4100"]}]
+    }
+
+    assert Catalogue.locator_criterion?(old)
+    prompt = Catalogue.self_check_prompt([old])
+    assert prompt =~ "The answer responds completely to the ticket's question."
+    refute prompt =~ "Harness.Daemons.Pool"
+    refute prompt =~ "4100"
+
+    verdict =
+      DoneCondition.neutral_answer_reasons(
+        %{
+          "verdict" => "not_met",
+          "criteria" => [
+            %{
+              "id" => old["id"],
+              "version" => 1,
+              "verdict" => "not_met",
+              "reasons" => [
+                "the answer includes [\"Harness.Daemons.Pool\", \"4100\"] (missing [\"4100\"])"
+              ]
+            }
+          ]
+        },
+        [old["id"]]
+      )
+
+    [entry] = verdict["criteria"]
+    refute Enum.join(entry["reasons"], " ") =~ "4100"
+    assert Enum.join(entry["detail"], " ") =~ "missing [\"4100\"]"
+    refute Verdict.repair_prompt(verdict) =~ "4100"
   end
 
   @tag :needs_bench_dir

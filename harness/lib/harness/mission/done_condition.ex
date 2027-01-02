@@ -62,9 +62,12 @@ defmodule Harness.Mission.DoneCondition do
         Keyword.put(opts, :journey_criteria, journeys)
       )
 
+    answer_ids =
+      for c <- criteria, Catalogue.locator_criterion?(c), into: MapSet.new(), do: c["id"]
+
     verdict =
       verdict
-      |> neutral_answer_reasons()
+      |> neutral_answer_reasons(answer_ids)
       |> then(fn verdict ->
         if Exemplar.exemplar?(mission),
           do: Exemplar.enrich(verdict, run, mission),
@@ -81,12 +84,17 @@ defmodule Harness.Mission.DoneCondition do
   # An answer criterion's observation carries the expected texts for grading;
   # its verdict reason must not show them to the agent in a repair turn.
   @doc false
-  def neutral_answer_reasons(%{"criteria" => entries} = verdict) when is_list(entries) do
+  def neutral_answer_reasons(%{"criteria" => entries} = verdict, answer_ids)
+      when is_list(entries) do
+    ids = MapSet.new(answer_ids)
+
     entries =
       Enum.map(entries, fn
         %{"id" => id} = entry when is_binary(id) ->
-          if String.ends_with?(id, "/AC-answer") do
-            Map.put(entry, "reasons", [answer_reason(Map.get(entry, "verdict"))])
+          if MapSet.member?(ids, id) do
+            entry
+            |> Map.put("detail", List.wrap(entry["reasons"]))
+            |> Map.put("reasons", [answer_reason(Map.get(entry, "verdict"))])
           else
             entry
           end
@@ -98,7 +106,7 @@ defmodule Harness.Mission.DoneCondition do
     Map.put(verdict, "criteria", entries)
   end
 
-  def neutral_answer_reasons(verdict), do: verdict
+  def neutral_answer_reasons(verdict, _answer_ids), do: verdict
 
   defp answer_reason("met"), do: "the answer responds completely to the ticket's question."
 
