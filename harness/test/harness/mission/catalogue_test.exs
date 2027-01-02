@@ -8,7 +8,8 @@ defmodule Harness.Mission.CatalogueTest do
 
   alias AshAcceptance.AgentRun
   alias AshAcceptance.AgentRun.Criterion
-  alias Harness.Mission.{Catalogue, Checks}
+  alias AshAgent.Mission.Verdict
+  alias Harness.Mission.{Catalogue, Checks, DoneCondition}
 
   describe "the check of a ticket (one rule for the mission and the evaluator)" do
     setup do
@@ -112,6 +113,54 @@ defmodule Harness.Mission.CatalogueTest do
 
     assert String.ends_with?(script, "m1-ash-bench/checks/f1.exs")
     assert Catalogue.checks_for(item.checks, item.criteria) == item.checks
+  end
+
+  @tag :needs_bench_dir
+  test "no agent-readable ticket prompt names an expected answer the ticket prompt does not hold" do
+    with_expect =
+      for key <- Catalogue.keys(),
+          {:ok, item} = Catalogue.item(key),
+          key_split = String.split(key, "/", parts: 2),
+          [set, ticket] = key_split,
+          parsed =
+            Path.join([Catalogue.root(), set, "tickets", ticket <> ".md"])
+            |> File.read!()
+            |> Catalogue.parse_ticket(),
+          parsed.expect != [],
+          do: {key, item, parsed}
+
+    assert length(with_expect) == 9
+
+    for {key, item, parsed} <- with_expect,
+        clauses <- [[:check_each], Catalogue.self_check_clauses()] do
+      self_check = Catalogue.self_check_prompt(item.criteria, clauses)
+      answer_id = Enum.find(item.criteria, &String.ends_with?(&1["id"], "/AC-answer"))["id"]
+
+      repair =
+        Verdict.repair_prompt(
+          DoneCondition.neutral_answer_reasons(%{
+            "verdict" => "not_met",
+            "criteria" => [
+              %{
+                "id" => answer_id,
+                "version" => 1,
+                "verdict" => "not_met",
+                "reasons" => [
+                  "the answer includes #{inspect(parsed.expect)} (missing #{inspect(parsed.expect)})"
+                ]
+              }
+            ]
+          })
+        )
+
+      for expected <- parsed.expect, not String.contains?(item.prompt, expected) do
+        refute String.contains?(self_check, expected),
+               "#{key}: expected answer #{inspect(expected)} appears in the self-check prompt"
+
+        refute String.contains?(repair, expected),
+               "#{key}: expected answer #{inspect(expected)} appears in the repair prompt"
+      end
+    end
   end
 
   @tag :needs_bench_dir

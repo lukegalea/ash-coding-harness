@@ -63,9 +63,13 @@ defmodule Harness.Mission.DoneCondition do
       )
 
     verdict =
-      if Exemplar.exemplar?(mission),
-        do: Exemplar.enrich(verdict, run, mission),
-        else: verdict
+      verdict
+      |> neutral_answer_reasons()
+      |> then(fn verdict ->
+        if Exemplar.exemplar?(mission),
+          do: Exemplar.enrich(verdict, run, mission),
+          else: verdict
+      end)
 
     verdict = submodule_guard(verdict, run)
     # The verdict is decided and the stepper has not written the run's terminal state: a
@@ -73,6 +77,35 @@ defmodule Harness.Mission.DoneCondition do
     Harness.Faults.point(:after_mission_verdict, %{verdict: verdict["verdict"]})
     {:ok, verdict}
   end
+
+  # An answer criterion's observation carries the expected texts for grading;
+  # its verdict reason must not show them to the agent in a repair turn.
+  @doc false
+  def neutral_answer_reasons(%{"criteria" => entries} = verdict) when is_list(entries) do
+    entries =
+      Enum.map(entries, fn
+        %{"id" => id} = entry when is_binary(id) ->
+          if String.ends_with?(id, "/AC-answer") do
+            Map.put(entry, "reasons", [answer_reason(Map.get(entry, "verdict"))])
+          else
+            entry
+          end
+
+        entry ->
+          entry
+      end)
+
+    Map.put(verdict, "criteria", entries)
+  end
+
+  def neutral_answer_reasons(verdict), do: verdict
+
+  defp answer_reason("met"), do: "the answer responds completely to the ticket's question."
+
+  defp answer_reason("not_met"),
+    do: "the answer does not yet respond completely to the ticket's question."
+
+  defp answer_reason(_), do: "the answer could not be checked."
 
   defp submodule_guard(verdict, run) do
     case workspace(run) do
