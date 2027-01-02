@@ -213,7 +213,16 @@ defmodule Harness.Mission.DoneCondition do
             if closed?, do: Map.put(spec, "__closed_view", "closed"), else: spec
           end)
 
-        checks = Evidence.stamp(runner().(workspace.path, specs))
+        hidden_ids = for %{"hidden" => true, "id" => id} <- specs, into: MapSet.new(), do: id
+
+        checks =
+          runner().(workspace.path, specs)
+          |> Enum.map(fn check ->
+            if MapSet.member?(hidden_ids, check["id"]),
+              do: Map.put(check, "hidden", true),
+              else: check
+          end)
+          |> Evidence.stamp()
 
         # Recorded before the verdict uses it, so the run's trace holds what it
         # was decided on (`Harness.Mission.Evidence`). A failed write loses only

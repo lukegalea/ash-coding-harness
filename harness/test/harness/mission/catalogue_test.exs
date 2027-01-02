@@ -106,7 +106,10 @@ defmodule Harness.Mission.CatalogueTest do
            ]
 
     assert item.prompt =~ "priority"
-    assert [%{"id" => "ticket-check", "script" => script}, %{"id" => "suite"}] = item.checks
+
+    assert [%{"id" => "ticket-check", "script" => script, "hidden" => true}, %{"id" => "suite"}] =
+             item.checks
+
     assert String.ends_with?(script, "m1-ash-bench/checks/f1.exs")
     assert Catalogue.checks_for(item.checks, item.criteria) == item.checks
   end
