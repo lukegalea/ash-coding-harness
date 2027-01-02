@@ -96,10 +96,14 @@ defmodule Harness.Mission.Evidence do
     end)
   end
 
-  # Hidden checks are judged by exit status only; their output stays in the evidence row
-  # but must not reach the acceptance reasons shown to the agent in a repair turn.
-  defp hide_output(%{"hidden" => true} = check), do: Map.delete(check, "output")
+  # Hidden checks are judged by exit status only; their output and command stay in the
+  # evidence row but must not reach the acceptance reasons or judge evidence shown to the
+  # agent. The id fallback covers rows recorded before the "hidden" flag existed.
+  defp hide_output(%{"hidden" => true} = check), do: drop_hidden_fields(check)
+  defp hide_output(%{"id" => "ticket-check"} = check), do: drop_hidden_fields(check)
   defp hide_output(check), do: check
+
+  defp drop_hidden_fields(check), do: check |> Map.delete("output") |> Map.delete("command")
 
   @doc """
   The tree the checks ran on: `tree` (the worktree's HEAD) when `clean?`, else

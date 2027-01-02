@@ -890,7 +890,8 @@ defmodule Harness.Drive do
                id: c["id"],
                verdict: c["verdict"],
                stage: c["stage"],
-               reasons: c["reasons"] || []
+               reasons: c["reasons"] || [],
+               detail: c["detail"] || []
              }
            end,
          decision: verdict["decision"],

@@ -143,8 +143,11 @@ defmodule Harness.Mission.MissionsTest do
       refute last_text(run) =~ "4100"
       refute last_text(run) =~ "missing"
 
-      assert %{"reasons" => [reason]} = Enum.find(failed, &(&1["id"] == "SYNTHETIC-1/AC-answer"))
+      entry = Enum.find(failed, &(&1["id"] == "SYNTHETIC-1/AC-answer"))
+      assert %{"reasons" => [reason], "detail" => [detail]} = entry
       assert reason =~ "respond"
+      assert detail =~ "missing"
+      refute Enum.join(entry["reasons"], " ") =~ "4100"
 
       assert {:ok, :completed} = step(run)
       assert %{verdict: %{"verdict" => "met"}} = reload(run)
