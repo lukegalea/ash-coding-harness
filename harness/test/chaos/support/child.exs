@@ -130,6 +130,7 @@ defmodule Harness.Chaos.Fixture do
   def start_mission_run!(root) do
     key = "chaos-mission-#{System.unique_integer([:positive])}"
     version = publish!(key, "Harness.ToolCall.kit_glob")
+    git_checkout!(root)
     workspace_id = Ecto.UUID.generate()
 
     Ecto.Adapters.SQL.query!(
@@ -155,6 +156,20 @@ defmodule Harness.Chaos.Fixture do
       )
 
     run.id
+  end
+
+  # A mission workspace is a git checkout: the done-condition's tree and submodule checks
+  # read it, and a directory that is not one turns its verdict `not_met`.
+  defp git_checkout!(root) do
+    {_, 0} =
+      System.cmd("/bin/sh", [
+        "-c",
+        "cd '#{root}' && git init -q && " <>
+          "git -c user.email=chaos@example.invalid -c user.name=chaos add -A && " <>
+          "git -c user.email=chaos@example.invalid -c user.name=chaos commit -qm init"
+      ])
+
+    :ok
   end
 
   defp mission!(key, version) do
