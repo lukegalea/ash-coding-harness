@@ -1615,9 +1615,21 @@ defmodule Harness.Drive do
   defp exception_reason(%Ash.Error.Unknown.UnknownError{}), do: "refused"
 
   defp exception_reason(%Ash.Error.Query.NotFound{}), do: "not found"
-  defp exception_reason(%Ash.Error.Changes.Required{}), do: "missing a required field"
-  defp exception_reason(%Ash.Error.Query.Required{}), do: "missing a required field"
-  defp exception_reason(%Ash.Error.Changes.StaleRecord{}), do: "stale record"
+
+  defp exception_reason(%Ash.Error.Changes.Required{field: field}),
+    do: required_field_reason(field)
+
+  defp exception_reason(%Ash.Error.Query.Required{field: field}),
+    do: required_field_reason(field)
+
+  defp exception_reason(%Ash.Error.Invalid.NoSuchInput{input: input}) do
+    case safe_name(input) do
+      nil -> "unknown input"
+      name -> "unknown input #{name}"
+    end
+  end
+
+  defp exception_reason(%Ash.Error.Changes.StaleRecord{}), do: "changed since it was read"
 
   defp exception_reason(%Ash.Error.Forbidden.Policy{}), do: "forbidden"
   defp exception_reason(%Ash.Error.Forbidden.ForbiddenField{}), do: "forbidden"
@@ -1648,6 +1660,13 @@ defmodule Harness.Drive do
     do: safe_name(Atom.to_string(value))
 
   defp safe_name(_), do: nil
+
+  defp required_field_reason(field) do
+    case safe_name(field) do
+      nil -> "field is required"
+      name -> "#{name} is required"
+    end
+  end
 
   defp database_constraint_reason(constraint, type) do
     "database constraint error #{constraint} (#{type})"

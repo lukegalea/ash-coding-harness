@@ -185,11 +185,13 @@ defmodule Harness.Drive.RefusalFormatTest do
 
   test "ordinary Ash refusals get safe fixed texts" do
     assert Drive.format_refusal(%Ash.Error.Query.NotFound{}) == "not found"
+    assert Drive.format_refusal(%Ash.Error.Changes.Required{field: :name}) == "name is required"
+    assert Drive.format_refusal(%Ash.Error.Query.Required{field: :limit}) == "limit is required"
 
-    assert Drive.format_refusal(%Ash.Error.Changes.Required{field: :name}) ==
-             "missing a required field"
+    assert Drive.format_refusal(%Ash.Error.Invalid.NoSuchInput{input: :bogus}) ==
+             "unknown input bogus"
 
-    assert Drive.format_refusal(%Ash.Error.Changes.StaleRecord{}) == "stale record"
+    assert Drive.format_refusal(%Ash.Error.Changes.StaleRecord{}) == "changed since it was read"
     assert Drive.format_refusal(%Ash.Error.Forbidden{}) == "forbidden"
     assert Drive.format_refusal(%Ash.Error.Forbidden.Policy{}) == "forbidden"
   end
