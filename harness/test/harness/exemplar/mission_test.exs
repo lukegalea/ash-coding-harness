@@ -178,6 +178,18 @@ defmodule Harness.Exemplar.MissionTest do
     |> Ash.create!()
   end
 
+  defp lock_model_calls_writes(ms) do
+    parent = self()
+
+    Task.async(fn ->
+      Harness.Repo.transaction(fn ->
+        Ecto.Adapters.SQL.query!(Harness.Repo, "LOCK TABLE model_calls IN SHARE MODE")
+        send(parent, {:model_calls_locked, self()})
+        Process.sleep(ms)
+      end)
+    end)
+  end
+
   defp check(run, mission),
     do: DoneCondition.check(run, mission, %{"value" => "SYNTHETIC summary"}, [])
 
@@ -473,6 +485,34 @@ defmodule Harness.Exemplar.MissionTest do
 
       assert Harness.Exemplar.Runner.model_calls(ctx.run, :control)["rows"] ==
                extras["judge_controls_calls"]["rows"]
+    end
+
+    test "the runner waits for judge journal writes before reading verdict, repeat and control figures",
+         ctx do
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+
+      # Verdict figures wait for the verdict's pending journal writes.
+      verdict_lock = lock_model_calls_writes(150)
+      assert_receive {:model_calls_locked, _}, 1_000
+      assert {:ok, _verdict} = check(ctx.run, ctx.mission)
+      own = Harness.Exemplar.Runner.verdict_calls(ctx.run)
+      assert own["rows"] > 0
+      Task.await(verdict_lock, 2_000)
+
+      # Repeat figures wait after the repeat calls.
+      repeat_lock = lock_model_calls_writes(150)
+      assert_receive {:model_calls_locked, _}, 1_000
+      repeats = Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 0)
+      assert repeats["judge_repeats_calls"]["rows"] > 0
+      Task.await(repeat_lock, 2_000)
+
+      # Control figures wait after the control calls.
+      control_lock = lock_model_calls_writes(150)
+      assert_receive {:model_calls_locked, _}, 1_000
+      controls = Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 0, 1)
+      assert controls["judge_controls_calls"]["rows"] > 0
+      Task.await(control_lock, 2_000)
     end
 
     test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",
