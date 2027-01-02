@@ -164,9 +164,7 @@ defmodule Harness.Exemplar.Judge.Chat do
           result: result
         }
 
-        case Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fn ->
-               write_journal(params)
-             end) do
+        case start_journal(fn -> write_journal(params) end) do
           {:ok, _pid} ->
             :ok
 
@@ -186,12 +184,29 @@ defmodule Harness.Exemplar.Judge.Chat do
   end
 
   defp do_await_journal(deadline) do
-    if Task.Supervisor.children(Harness.Exemplar.Judge.TaskSupervisor) == [] or
-         System.monotonic_time(:millisecond) >= deadline do
+    if journal_children() == [] or System.monotonic_time(:millisecond) >= deadline do
       :ok
     else
       Process.sleep(10)
       do_await_journal(deadline)
+    end
+  end
+
+  defp journal_children do
+    Task.Supervisor.children(Harness.Exemplar.Judge.TaskSupervisor)
+  rescue
+    _error -> []
+  catch
+    _kind, _reason -> []
+  end
+
+  defp start_journal(fun) do
+    try do
+      Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fun)
+    rescue
+      error -> {:error, error}
+    catch
+      kind, reason -> {:error, {kind, reason}}
     end
   end
 
@@ -279,12 +294,19 @@ defmodule Harness.Exemplar.Judge.Chat do
   # The chat response's usage in the journal's shape (`record_usage`'s usage map),
   # or nil when the answer reports none: an unknown usage leaves the cost unknown.
   defp usage(%{} = usage) do
-    %{
-      input_tokens: usage["prompt_tokens"],
-      output_tokens: usage["completion_tokens"],
-      cached_tokens: get_in(usage, ["prompt_tokens_details", "cached_tokens"]),
-      reasoning_tokens: get_in(usage, ["completion_tokens_details", "reasoning_tokens"])
-    }
+    input = usage["prompt_tokens"]
+    output = usage["completion_tokens"]
+
+    if is_integer(input) or is_integer(output) do
+      %{
+        input_tokens: input,
+        output_tokens: output,
+        cached_tokens: get_in(usage, ["prompt_tokens_details", "cached_tokens"]),
+        reasoning_tokens: get_in(usage, ["completion_tokens_details", "reasoning_tokens"])
+      }
+    else
+      nil
+    end
   end
 
   defp usage(_none), do: nil

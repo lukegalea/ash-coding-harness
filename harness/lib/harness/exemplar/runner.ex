@@ -56,6 +56,11 @@ defmodule Harness.Exemplar.Runner do
       Proposal |> Ash.Query.filter(invoice_id == ^invoice.id) |> Ash.read_one!(authorize?: false)
 
     gates = Map.merge(gates, proposal_gates(proposal, invoice))
+    # Wait for the verdict's judge journal writes before reading the run's
+    # cost, and read it before the extra repeats and controls (which are not
+    # charged to the run's own verdict).
+    Harness.Exemplar.Judge.Chat.await_journal()
+    calls = model_calls(run)
     # Before the judge is run again: a re-read of the evidence records it again, and the proof
     # counts what the verdict itself was decided on.
     proof = proof(run, mission, proposal)
@@ -68,7 +73,7 @@ defmodule Harness.Exemplar.Runner do
       "judge_repeats" => judge_repeats(run, mission, Keyword.get(opts, :judge_repeats, 0)),
       "judge_controls" => judge_controls(run, mission, Keyword.get(opts, :judge_controls, 0)),
       "oracle" => oracle(run, mission),
-      "model_calls" => model_calls(run),
+      "model_calls" => calls,
       "proposal" => proposal_row(proposal, proposal_result),
       "gates" => gates,
       "proof" => proof,
@@ -144,8 +149,9 @@ defmodule Harness.Exemplar.Runner do
 
   @doc """
   The run's model calls: the agent's own calls (the run id in `caller`) and the
-  judge's (`run_id` on the row), so the report's count and list-price cost include
-  judging.
+  judge's verdict calls (`run_id` on the row), so the report's count and
+  list-price cost include judging but not the extra repeats and controls
+  (which carry no run id).
   """
   @spec model_calls(%{required(:id) => String.t()}) :: map()
   def model_calls(run) do
@@ -154,9 +160,13 @@ defmodule Harness.Exemplar.Runner do
       |> Ash.Query.filter(contains(caller, ^run.id) or run_id == ^run.id)
       |> Ash.read!(authorize?: false)
 
+    costs = Enum.map(calls, & &1.cost_micro_usd)
+    known = Enum.reject(costs, &is_nil/1)
+
     %{
       "rows" => length(calls),
-      "cost_micro_usd" => calls |> Enum.map(&(&1.cost_micro_usd || 0)) |> Enum.sum(),
+      "cost_micro_usd" => if(known == [] and costs != [], do: nil, else: Enum.sum(known)),
+      "unknown_cost_rows" => length(costs) - length(known),
       "served" =>
         calls
         |> Enum.map(&{&1.served_model, &1.served_provider})
@@ -200,7 +210,12 @@ defmodule Harness.Exemplar.Runner do
     case Harness.Mission.DoneCondition.evidence(run, mission, output, []) do
       {:ok, record} ->
         for _ <- 1..n do
-          entry = Harness.Promotion.Judged.verdict(judged, run, evidence: {:ok, record})
+          entry =
+            Harness.Promotion.Judged.verdict(judged, run,
+              evidence: {:ok, record},
+              record_run_id: false
+            )
+
           result = List.first(entry["judged"] || []) || %{}
 
           %{
@@ -236,7 +251,8 @@ defmodule Harness.Exemplar.Runner do
 
           entry =
             Harness.Promotion.Judged.verdict(judged, run,
-              evidence: {:ok, %{record | checks: checks}}
+              evidence: {:ok, %{record | checks: checks}},
+              record_run_id: false
             )
 
           result = List.first(entry["judged"] || []) || %{}

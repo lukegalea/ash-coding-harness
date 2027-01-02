@@ -207,6 +207,7 @@ defmodule Harness.Exemplar.JudgeChatTest do
     report = Harness.Exemplar.Runner.model_calls(run)
     assert report["rows"] == length(rows)
     assert report["cost_micro_usd"] == 120 * length(rows)
+    assert report["unknown_cost_rows"] == 0
   end
 
   test "an answer with no usage leaves its cost unknown, not zero" do
@@ -221,11 +222,21 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert [_ | _] = rows
     assert Enum.all?(rows, &(&1.status == :completed))
     assert Enum.all?(rows, &(&1.cost_micro_usd == nil))
+
+    report = Harness.Exemplar.Runner.model_calls(run)
+    assert report["rows"] == length(rows)
+    assert report["cost_micro_usd"] == nil
+    assert report["unknown_cost_rows"] == length(rows)
   end
 
   test "a failed answer is journaled with its status only, not the response text" do
-    configure(fn _request ->
-      {:ok, %{status: 500, body: %{"error" => "the-internal-response-text"}}}
+    configure(fn request ->
+      # Let the judge's start-up canary pass; fail the actual answer.
+      if Jason.encode!(request.json) =~ "People" do
+        stub().(request)
+      else
+        {:ok, %{status: 500, body: %{"error" => "the-internal-response-text"}}}
+      end
     end)
 
     run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
@@ -242,6 +253,94 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert Enum.all?(rows, &(&1.status == :failed))
     assert Enum.all?(rows, &(&1.error == "http 500"))
     refute Enum.any?(rows, &(&1.error =~ "the-internal-response-text"))
+  end
+
+  test "the judge's start-up canary calls are not charged to the first run" do
+    me = self()
+    base = stub()
+
+    http = fn request ->
+      send(me, {:binding, Harness.Mission.Judge.Runs.lookup()})
+      base.(request)
+    end
+
+    configure(http)
+    run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+    assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+    Chat.await_journal()
+
+    bindings = collect_bindings([])
+    assert nil in bindings
+    assert run.id in bindings
+  end
+
+  test "judge repeats can be journaled without charging the run's verdict" do
+    configure(stub())
+    run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+    assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+
+    assert %{"verdict" => "review"} =
+             Judge.verdict(@criterion, run,
+               evidence: {:ok, record()},
+               record_run_id: false
+             )
+
+    Chat.await_journal()
+
+    verdict_rows =
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+
+    assert [_ | _] = verdict_rows
+    report = Harness.Exemplar.Runner.model_calls(run)
+    assert report["rows"] == length(verdict_rows)
+  end
+
+  test "an empty usage is unknown, and the report counts the calls with no known cost" do
+    configure(fn request ->
+      {:ok, %{status: 200, body: body}} =
+        stub().(request)
+
+      {:ok, %{status: 200, body: Map.put(body, "usage", %{})}}
+    end)
+
+    run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+    assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+    Chat.await_journal()
+
+    rows =
+      Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+
+    assert [_ | _] = rows
+    assert Enum.all?(rows, &(&1.cost_micro_usd == nil))
+
+    report = Harness.Exemplar.Runner.model_calls(run)
+    assert report["rows"] == length(rows)
+    assert report["cost_micro_usd"] == nil
+    assert report["unknown_cost_rows"] == length(rows)
+  end
+
+  test "a verdict still answers when the journal task supervisor is not registered" do
+    configure(stub())
+    name = Harness.Exemplar.Judge.TaskSupervisor
+    pid = Process.whereis(name)
+    ref = Process.monitor(pid)
+    Process.unregister(name)
+
+    try do
+      run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+      assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+    after
+      Process.demonitor(ref, [:flush])
+      if Process.whereis(name) == nil, do: Process.register(pid, name)
+    end
+  end
+
+  defp collect_bindings(acc) do
+    receive do
+      {:binding, value} -> collect_bindings([value | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
   end
 
   test "an unset key is refused at load, and the message names the variable, not a value" do
