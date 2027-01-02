@@ -172,7 +172,26 @@ defmodule Harness.Drive.RefusalFormatTest do
     assert Drive.format_refusal(error) ==
              "database error 23505 (unique_violation) (constraint runs_pkey)"
 
-    assert Drive.format_refusal("\nprefix ** (RuntimeError) SECRET") == "unknown exception"
+    assert Drive.format_refusal(%Ash.Error.Unknown.UnknownError{
+             error: "\nprefix ** (RuntimeError) SECRET"
+           }) == "unknown exception"
+  end
+
+  test "a harness refusal containing ** ( is not rewritten" do
+    text = "setup exited 1: mix test\n** (Mix) The task \"test\" could not be found"
+    assert Drive.format_refusal(text) == text
+    assert Drive.format_refusal(%{errors: [%{message: text}]}) == text
+  end
+
+  test "ordinary Ash refusals get safe fixed texts" do
+    assert Drive.format_refusal(%Ash.Error.Query.NotFound{}) == "not found"
+
+    assert Drive.format_refusal(%Ash.Error.Changes.Required{field: :name}) ==
+             "missing a required field"
+
+    assert Drive.format_refusal(%Ash.Error.Changes.StaleRecord{}) == "stale record"
+    assert Drive.format_refusal(%Ash.Error.Forbidden{}) == "forbidden"
+    assert Drive.format_refusal(%Ash.Error.Forbidden.Policy{}) == "forbidden"
   end
 
   test "an ordinary exception struct keeps no term, host or port" do
@@ -201,6 +220,13 @@ defmodule Harness.Drive.RefusalFormatTest do
     reason = Drive.format_refusal(error)
     assert reason == "database constraint error runs_pkey (unique_constraint)"
     refute reason =~ "SECRET"
+
+    quoted =
+      "** (Ecto.ConstraintError) constraint error when attempting to insert struct:\n" <>
+        "    * \"runs_pkey\" (unique_constraint)\nSECRET"
+
+    assert Drive.format_refusal(%Ash.Error.Unknown.UnknownError{error: quoted}) ==
+             "database constraint error runs_pkey (unique_constraint)"
   end
 
   test "a failing Ash write does not leak its row value" do

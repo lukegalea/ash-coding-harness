@@ -10,7 +10,7 @@ set -euo pipefail
 non_vendor_hits() {
   local log=$1 hits allow patterns
   allow="$(cd "$(dirname "$0")" && pwd)/compile-warnings-ignore.txt"
-  hits=$(grep -E '(lib/harness/|lib/harness\.ex|lib/mix/tasks/harness\.[^[:space:]]*|test/|config/|priv/)[^[:space:]]*:[0-9]+' "$log" |
+  hits=$(grep -E '(lib/harness/|lib/harness\.ex|lib/mix/|test/|config/|priv/)[^[:space:]]*:[0-9]+' "$log" |
     grep -v -E '(deps|vendor)/' || true)
 
   if [ -n "$hits" ] && [ -r "$allow" ]; then

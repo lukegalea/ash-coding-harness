@@ -1479,18 +1479,18 @@ defmodule Harness.Drive do
   # say) pass through unchanged. A database exception keeps only its PostgreSQL
   # code, code name and constraint name, never its message, SQL, row values,
   # file/line metadata or an unknown term's inspect.
-  defp format(%{errors: errors}) when is_list(errors) do
+  defp format(%{errors: errors} = error) when is_list(errors) do
     errors
     |> Enum.flat_map(&reasons/1)
     |> Enum.uniq()
     |> case do
-      [] -> "refused"
+      [] -> if Map.get(error, :__exception__), do: exception_reason(error), else: "refused"
       reasons -> Enum.join(reasons, "; ")
     end
   end
 
   defp format(%{__exception__: true} = error), do: exception_reason(error)
-  defp format(other) when is_binary(other), do: safe_binary_reason(other)
+  defp format(other) when is_binary(other), do: other
   defp format(other) when is_atom(other), do: inspect(other)
   defp format(_other), do: "refused"
 
@@ -1513,7 +1513,7 @@ defmodule Harness.Drive do
     end
   end
 
-  defp own_reason(%{message: m}) when is_binary(m) and m != "", do: safe_binary_reason(m)
+  defp own_reason(%{message: m}) when is_binary(m) and m != "", do: m
   defp own_reason(%{field: f, message: m}) when is_binary(m) and m == "", do: to_string(f)
   defp own_reason(_), do: nil
 
@@ -1566,7 +1566,7 @@ defmodule Harness.Drive do
   end
 
   defp ecto_constraint_text_reason(text) do
-    case Regex.run(~r/^\s*\*\s+:?([A-Za-z0-9_.$-]+)\s+\(([a-z_]+)\)/m, text) do
+    case Regex.run(~r/^\s*\*\s+:?["'`]?([A-Za-z0-9_.$-]+)["'`]?\s+\(([a-z_]+)\)/m, text) do
       [_, constraint, type] -> cap(database_constraint_reason(constraint, type))
       _ -> "database constraint error"
     end
@@ -1613,6 +1613,17 @@ defmodule Harness.Drive do
   end
 
   defp exception_reason(%Ash.Error.Unknown.UnknownError{}), do: "refused"
+
+  defp exception_reason(%Ash.Error.Query.NotFound{}), do: "not found"
+  defp exception_reason(%Ash.Error.Changes.Required{}), do: "missing a required field"
+  defp exception_reason(%Ash.Error.Query.Required{}), do: "missing a required field"
+  defp exception_reason(%Ash.Error.Changes.StaleRecord{}), do: "stale record"
+
+  defp exception_reason(%Ash.Error.Forbidden.Policy{}), do: "forbidden"
+  defp exception_reason(%Ash.Error.Forbidden.ForbiddenField{}), do: "forbidden"
+  defp exception_reason(%Ash.Error.Forbidden{}), do: "forbidden"
+  defp exception_reason(%{class: :forbidden}), do: "forbidden"
+  defp exception_reason(%{class: :invalid}), do: "invalid"
 
   # Every other exception struct gets the same fixed shape as its rendered text:
   # no message, term, host or port.
