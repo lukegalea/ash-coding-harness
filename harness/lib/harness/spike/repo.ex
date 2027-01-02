@@ -353,20 +353,38 @@ defmodule Harness.Spike.Repo do
     end
   end
 
+  @declaration_fields [:checkout, :provider, :org, :repository, :default_branch]
+
+  defp complete_declaration?(%__MODULE__{} = repo) do
+    Enum.all?(@declaration_fields, fn field ->
+      case Map.get(repo, field) do
+        value when is_binary(value) and value != "" -> true
+        _ -> false
+      end
+    end)
+  end
+
+  defp complete_declaration?(_other), do: false
+
   defp same_declaration?(%__MODULE__{} = a, %__MODULE__{} = b) do
-    Enum.all?(
-      [:checkout, :provider, :org, :repository, :default_branch],
-      fn field -> Map.get(a, field) == Map.get(b, field) end
-    )
+    complete_declaration?(a) and complete_declaration?(b) and
+      Enum.all?(@declaration_fields, fn field ->
+        Map.get(a, field) == Map.get(b, field)
+      end)
   end
 
   defp same_declaration?(_a, _b), do: false
 
   defp check_declaration(repo, other, noun) do
-    if same_declaration?(repo, other) do
-      :ok
-    else
-      {:error, "the #{noun} belongs to another repository declaration"}
+    cond do
+      not complete_declaration?(repo) or not complete_declaration?(other) ->
+        {:error, "the repository declaration is missing a required field"}
+
+      same_declaration?(repo, other) ->
+        :ok
+
+      true ->
+        {:error, "the #{noun} belongs to another repository declaration"}
     end
   end
 
