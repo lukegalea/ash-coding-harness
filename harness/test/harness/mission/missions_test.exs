@@ -415,7 +415,6 @@ defmodule Harness.Mission.MissionsTest do
       )
 
       {:ok, item} = Harness.Mission.Catalogue.item("m1-ash-bench/f1-note-priority")
-      check = Enum.find(item.criteria, &String.ends_with?(&1["id"], "/AC-check"))
 
       ScriptedModel.script!(["SYNTHETIC: added lib/new.ex.", "SYNTHETIC: added lib/new.ex."])
 
