@@ -9,8 +9,11 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   criterion of a run ticket should be `:met`; a recorded table a person
   curates can say otherwise), and runs the search.
 
-  The last line wins per `{clauses, case}`: a bench may re-judge a case
-  under a repaired run, and the newest verdict is the evidence.
+  The newest `criterion_version` for a case (across all clause sets) is the
+  only one read; an older version of the same case is dropped, not pooled
+  with the newer one. A row without a version is version 1. Within that
+  version the last line wins per `{clauses, case}`: a bench may re-judge a
+  case under a repaired run, and the newest verdict is the evidence.
   """
 
   alias Harness.Induction.JudgePrompts
@@ -18,18 +21,57 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   @expected_default :met
   @outcomes %{"met" => :met, "not_met" => :not_met, "insufficient" => :insufficient}
 
+  @doc "A row's criterion version; a row without one is version 1."
+  @spec criterion_version(map()) :: pos_integer()
+  def criterion_version(%{"criterion_version" => version})
+      when is_integer(version) and version > 0,
+      do: version
+
+  def criterion_version(_row), do: 1
+
+  @doc "Rows at the newest criterion version of their case, across all clause sets."
+  @spec newest_rows([map()]) :: [map()]
+  def newest_rows(rows) when is_list(rows) do
+    newest =
+      Enum.reduce(rows, %{}, fn row, acc ->
+        case Map.get(row, "case") do
+          case_id when is_binary(case_id) ->
+            Map.update(acc, case_id, criterion_version(row), &max(&1, criterion_version(row)))
+
+          _other ->
+            acc
+        end
+      end)
+
+    Enum.filter(rows, fn row ->
+      case_id = Map.get(row, "case")
+      is_binary(case_id) and criterion_version(row) == Map.get(newest, case_id, 1)
+    end)
+  end
+
   @doc "The outcomes table: `%{{clauses, case} => outcome}` from a JSONL file."
   @spec read(String.t()) :: %{{[atom()], String.t()} => atom()}
   def read(path) when is_binary(path) do
-    path
-    |> File.stream!()
-    |> Enum.reduce(%{}, fn line, table ->
-      with {:ok, row} <- Jason.decode(line),
-           {:ok, clauses, case, outcome} <- parse(row) do
-        Map.put(table, {clauses, case}, outcome)
-      else
-        _unreadable -> table
+    rows =
+      path
+      |> File.stream!()
+      |> Enum.flat_map(fn line ->
+        case Jason.decode(line) do
+          {:ok, row} when is_map(row) -> [row]
+          _unreadable -> []
+        end
+      end)
+
+    rows
+    |> newest_rows()
+    |> Enum.flat_map(fn row ->
+      case parse(row) do
+        {:ok, clauses, case, outcome} -> [{clauses, case, outcome}]
+        :error -> []
       end
+    end)
+    |> Enum.reduce(%{}, fn {clauses, case, outcome}, table ->
+      Map.put(table, {clauses, case}, outcome)
     end)
   end
 

@@ -291,20 +291,58 @@ defmodule Harness.Mission.Catalogue do
   @spec neutral_answer_wording() :: String.t()
   def neutral_answer_wording, do: @neutral_answer_wording
 
-  @doc "Whether `criterion` has a locator observation (an answer criterion)."
-  @spec locator_criterion?(map()) :: boolean()
-  def locator_criterion?(criterion) when is_map(criterion) do
-    criterion
-    |> Criterion.normalize()
-    |> Map.get("observe")
-    |> List.wrap()
-    |> Enum.any?(fn
-      %{"type" => "locator"} -> true
-      _ -> false
-    end)
+  @doc """
+  The observations of `criterion` that carry expected text (`expected` or
+  `matches`), or are a locator observation: the ones whose text must not be
+  shown to an agent (answer criteria, whatever their observation type says).
+  Each is `%{"type", "index", "expected", "matches"}`.
+  """
+  @spec sensitive_observations(map()) :: [map()]
+  def sensitive_observations(criterion) when is_map(criterion) do
+    c = Criterion.normalize(criterion)
+
+    direct =
+      if Map.has_key?(c, "expected") or Map.has_key?(c, "matches"),
+        do: [
+          %{
+            "type" => c["type"],
+            "index" => nil,
+            "expected" => List.wrap(c["expected"]),
+            "matches" => c["matches"]
+          }
+        ],
+        else: []
+
+    observed =
+      c
+      |> Map.get("observe")
+      |> List.wrap()
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {o, index} ->
+        if is_map(o) and
+             (o["type"] == "locator" or Map.has_key?(o, "expected") or
+                Map.has_key?(o, "matches")) do
+          [
+            %{
+              "type" => o["type"],
+              "index" => index,
+              "expected" => List.wrap(o["expected"]),
+              "matches" => o["matches"]
+            }
+          ]
+        else
+          []
+        end
+      end)
+
+    direct ++ observed
   end
 
-  def locator_criterion?(_), do: false
+  def sensitive_observations(_), do: []
+
+  @doc "Whether `criterion` has an observation that carries expected text (an answer criterion)."
+  @spec locator_criterion?(map()) :: boolean()
+  def locator_criterion?(criterion), do: sensitive_observations(criterion) != []
 
   @self_check_clauses [
     check_each: "Before you finish, check your work against each acceptance criterion below.",
@@ -473,7 +511,7 @@ defmodule Harness.Mission.Catalogue do
         ),
       check &&
         criterion(key, "AC-check", "The ticket's check script passes on the result.", [
-          %{"type" => "probe", "check" => "ticket-check"}
+          %{"type" => "probe", "check" => "ticket-check", "withhold_output" => true}
         ]),
       code?(ticket) &&
         criterion(key, "AC-suite", "The test suite passes on the result.", [

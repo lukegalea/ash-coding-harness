@@ -13,6 +13,7 @@ defmodule Harness.Mission.Judge.SpanLedger do
   """
 
   @behaviour AshAcceptance.Ledger
+  require Logger
 
   @impl AshAcceptance.Ledger
   def configure(opts), do: {:ok, Map.new(opts)}
@@ -41,8 +42,15 @@ defmodule Harness.Mission.Judge.SpanLedger do
     }
 
     case Ash.create(Harness.Telemetry.Span, attrs, action: :record, authorize?: false) do
-      {:ok, _span} -> :ok
-      {:error, error} -> {:error, Exception.message(error)}
+      {:ok, _span} ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning(
+          "acceptance judge ledger: could not record span: #{inspect(error, limit: 20)}"
+        )
+
+        {:error, error}
     end
   end
 

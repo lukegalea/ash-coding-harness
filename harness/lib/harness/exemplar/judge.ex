@@ -156,17 +156,21 @@ defmodule Harness.Exemplar.Judge.Chat do
   defp journal(model, request, result) do
     case get_in(request, [:json, "response_format", "json_schema", "name"]) do
       name when is_binary(name) ->
+        caller =
+          case Harness.Mission.Judge.Runs.scope() do
+            nil -> "judge.#{name}"
+            scope -> "judge.#{scope}.#{name}"
+          end
+
         params = %{
-          caller: "judge.#{name}",
+          caller: caller,
           model: model,
           run_id: Harness.Mission.Judge.Runs.lookup(),
           input: Map.take(request.json, ["model", "max_tokens", "temperature", "messages"]),
           result: result
         }
 
-        case Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fn ->
-               write_journal(params)
-             end) do
+        case start_journal(fn -> write_journal(params) end) do
           {:ok, _pid} ->
             :ok
 
@@ -186,12 +190,39 @@ defmodule Harness.Exemplar.Judge.Chat do
   end
 
   defp do_await_journal(deadline) do
-    if Task.Supervisor.children(Harness.Exemplar.Judge.TaskSupervisor) == [] or
-         System.monotonic_time(:millisecond) >= deadline do
-      :ok
-    else
-      Process.sleep(10)
-      do_await_journal(deadline)
+    case journal_children() do
+      [] ->
+        :ok
+
+      pending ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          Logger.warning(
+            "judge journal: gave up waiting for #{length(pending)} journal write(s) to finish"
+          )
+
+          :ok
+        else
+          Process.sleep(10)
+          do_await_journal(deadline)
+        end
+    end
+  end
+
+  defp journal_children do
+    Task.Supervisor.children(Harness.Exemplar.Judge.TaskSupervisor)
+  rescue
+    _error -> []
+  catch
+    _kind, _reason -> []
+  end
+
+  defp start_journal(fun) do
+    try do
+      Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fun)
+    rescue
+      error -> {:error, error}
+    catch
+      kind, reason -> {:error, {kind, reason}}
     end
   end
 
@@ -279,12 +310,19 @@ defmodule Harness.Exemplar.Judge.Chat do
   # The chat response's usage in the journal's shape (`record_usage`'s usage map),
   # or nil when the answer reports none: an unknown usage leaves the cost unknown.
   defp usage(%{} = usage) do
-    %{
-      input_tokens: usage["prompt_tokens"],
-      output_tokens: usage["completion_tokens"],
-      cached_tokens: get_in(usage, ["prompt_tokens_details", "cached_tokens"]),
-      reasoning_tokens: get_in(usage, ["completion_tokens_details", "reasoning_tokens"])
-    }
+    input = usage["prompt_tokens"]
+    output = usage["completion_tokens"]
+
+    if is_integer(input) and is_integer(output) do
+      %{
+        input_tokens: input,
+        output_tokens: output,
+        cached_tokens: get_in(usage, ["prompt_tokens_details", "cached_tokens"]),
+        reasoning_tokens: get_in(usage, ["completion_tokens_details", "reasoning_tokens"])
+      }
+    else
+      nil
+    end
   end
 
   defp usage(_none), do: nil
@@ -313,9 +351,18 @@ defmodule Harness.Exemplar.Judge.Chat do
     end)
   end
 
+  @instrument "harness-chat"
+
   @impl AshAcceptance.Judge.Component
-  def identity(conf),
-    do: {:ok, %{"model" => conf.model, "digest" => nil, "runtime" => "chat-completions"}}
+  def identity(conf) do
+    {:ok,
+     %{
+       "model" => conf.model,
+       "digest" => nil,
+       "runtime" => "chat-completions",
+       "instrument" => @instrument
+     }}
+  end
 
   @impl AshAcceptance.Judge.Decider
   def decide(conf, request, candidates) do
@@ -389,19 +436,29 @@ defmodule Harness.Exemplar.Judge.Chat do
     end
   end
 
-  @doc "Reads a decision response into `%{answer:, probabilities:}` (see the moduledoc)."
+  @doc """
+  Reads a decision response into `%{answer:, probabilities:}` (see the moduledoc).
+  A stated confidence is the chosen option's probability; one that is not a number
+  from 0 to 1 is a bad response, never clamped.
+  """
   @spec parse_decision(term(), [String.t()]) :: {:ok, map()} | {:error, {atom(), String.t()}}
   def parse_decision(%{"choices" => [%{"message" => %{"content" => content}} | _]}, ids)
       when is_binary(content) do
     with {:ok, %{"answer" => answer, "confidence" => confidence}} <- Jason.decode(content),
-         true <- answer in ids and is_number(confidence) do
-      p = min(max(confidence * 1.0, 1 / length(ids)), 0.99)
-      rest = (1.0 - p) / (length(ids) - 1)
+         true <- answer in ids,
+         p when p != nil <- AshAcceptance.Bands.confidence(confidence) do
+      rest = (1.0 - p) / max(length(ids) - 1, 1)
 
       {:ok,
-       %{answer: answer, probabilities: Map.new(ids, &{&1, if(&1 == answer, do: p, else: rest)})}}
+       %{
+         answer: answer,
+         probabilities: Map.new(ids, &{&1, if(&1 == answer, do: p * 1.0, else: rest)})
+       }}
     else
-      _ -> {:error, {:bad_response, "the decision is not the JSON the schema asks for"}}
+      _other ->
+        {:error,
+         {:bad_response,
+          "the decision is not the JSON the schema asks for, with a confidence from 0 to 1"}}
     end
   end
 
