@@ -172,7 +172,7 @@ arm_context() {
 }
 ARM_ENV=""; ARM_LABEL=$MODEL_LABEL
 PAIR_ID=""; PAIR_POS=""
-declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_NOINTRO S_BASE S_PRE   # per-arm workspace state (arm_prepare saves it)
+declare -A S_WT S_HKEY S_HAGENT S_CATFLAG S_NOINTRO S_BASE S_PRE S_LINK   # per-arm workspace state (arm_prepare saves it)
 # The refusal line: one line, exit 2. The fire path prints it on stdout (as it always has);
 # --check-arms prints it on stderr, where a pre-flight's diagnostics belong.
 REFUSE_STDERR=0
@@ -234,10 +234,14 @@ fi
 
 # Shared launch used by both arms and exercised by --smoke. Runs in the given cwd with a
 # timeout; returns the command's exit code (124 on timeout).
-bench_launch() { # <cwd> <stdout> <stderr> <timeout_s> <cmd...>
+bench_launch() { # <cwd> <stdout> <stderr|- for 2>&1> <timeout_s> <cmd...>
   local cwd=$1 out=$2 err=$3 secs=$4
   shift 4
-  (cd "$cwd" && timeout "$secs" "$@" > "$out" 2> "$err")
+  if [ "$err" = "-" ]; then
+    (cd "$cwd" && timeout "$secs" "$@" > "$out" 2>&1)
+  else
+    (cd "$cwd" && timeout "$secs" "$@" > "$out" 2> "$err")
+  fi
 }
 
 # --- --smoke: the standing self-test ------------------------------------------------------------
@@ -411,6 +415,25 @@ parse_eval() { # <EVAL line> -> vars: EV_resolved EV_suite EV_detail
   EV_suite=$(sed -nE 's/^EVAL \S+ resolved=\S+ suite=(\S+) .*/\1/p' <<< "${1:-}")
   EV_detail=$(sed -nE 's/^EVAL \S+ resolved=\S+ suite=\S+ detail="(.*)"/\1/p' <<< "${1:-}")
   EV_resolved=${EV_resolved:-na}; EV_suite=${EV_suite:-na}; EV_detail=${EV_detail:-na}
+}
+
+tsv_arm_rows() { # <arm>: how many rows this arm has written
+  local arm=$1
+  [ -f "$TSV" ] || { echo 0; return; }
+  awk -F'\t' -v a="$arm" '$2 == a { n++ } END { print n + 0 }' "$TSV"
+}
+
+arm_stop_backends() { # <base>: stop the daemon and drop the database for this arm
+  case "$1" in
+    omp-wb)
+      kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null
+      rm -f /tmp/harness-daemon-4197.pid
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+      ;;
+    omp-plain)
+      dropdb --if-exists "$OMPDB" 2>/dev/null
+      ;;
+  esac
 }
 
 append_row() { # <arm> <id> <status> <resolved> <wall> <steps> <tools> <tokens> <suite> <detail> [<mission_verdict> <repairs> <tests_edited>]
@@ -629,9 +652,21 @@ INJECT
   # pre-fixture commit must be one the shared repository can resolve later. Attach
   # first — bench_attach is idempotent and repairs a dangling link — so the commit
   # captured here lives in the shared repository.
-  bench_attach "$wt" || { echo "env_blocked: worktree link could not be attached"; return 1; }
+  BENCH_GITLINK_TEXT=""
+  if ! bench_attach "$wt"; then
+    echo "env_blocked: worktree link could not be attached"
+    arm_stop_backends "$base"
+    return 1
+  fi
+  local link_text
+  link_text=$(cat "$wt/.git" 2>/dev/null || true)
+  if [ -z "$link_text" ]; then
+    echo "env_blocked: worktree has no git link"
+    arm_stop_backends "$base"
+    return 1
+  fi
   PRE_SHA=$(git -C "$wt" rev-parse HEAD)
-  S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_NOINTRO[$arm]=$nointrospect; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA
+  S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_NOINTRO[$arm]=$nointrospect; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA; S_LINK[$arm]=$link_text
 }
 
 arm_tickets() { # <arm> [<ticket id>: only that ticket]
@@ -639,6 +674,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
   arm_context "$arm"
   local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} hagent=${S_HAGENT[$arm]} catflag=${S_CATFLAG[$arm]} nointrospect=${S_NOINTRO[$arm]} base=${S_BASE[$arm]}
   local kind; kind=$(arm_kind "$arm")
+  BENCH_GITLINK_TEXT=${S_LINK[$arm]:-}
   PRE_SHA=${S_PRE[$arm]}; BASE_SHA=$PRE_SHA
 
   # ticket list (AB_TICKETS filter)
@@ -690,6 +726,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
     BASE_SHA=$(printf '%s\n' "$baseline_info" | sed -n '1p')
     BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
     BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
+    S_LINK[$arm]=$BENCH_GITLINK_TEXT
     if [ -z "$BASE_SHA" ] || [ -z "$BENCH_MANIFEST_HASH" ] || [ -z "$BENCH_GITLINK_TEXT" ]; then
       append_row "$arm" "$id" env_blocked false 0 0 0 na na "bench-hide baseline incomplete"
       continue
@@ -715,13 +752,13 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         # scripts) at the pristine checkout, as the evaluator reads them, not at the
         # worktree the agent edits.
         mflag=""; [ "$kind" = harness-mission ] && mflag=1
-        bench_launch "$wt/harness" "$SCRATCH/run-r$REP-$arm-$id.log" /dev/null 3000 \
-          env $ARM_ENV HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
+        bench_launch "$wt/harness" "$SCRATCH/run-r$REP-$arm-$id.log" - 3000 \
+          env HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
           HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
           HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
           HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
           HARNESS_NO_INTROSPECT="$nointrospect" \
-          HARNESS_SUCCESS_PATTERNS="$([ "$kind" = harness-patterns ] && echo 1 || echo 0)" mix run "$RUN_SCRIPT"
+          $ARM_ENV HARNESS_SUCCESS_PATTERNS="$([ "$kind" = harness-patterns ] && echo 1 || echo 0)" mix run "$RUN_SCRIPT"
         bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${ARM_LABEL}".tsv 2>/dev/null | tail -1)
         if [ -z "$bench_row" ]; then
           refusal=$(grep -m1 '^BENCH REFUSE' "$SCRATCH/run-r$REP-$arm-$id.log" 2>/dev/null)
@@ -846,15 +883,11 @@ arm_finish() { # <arm>
   [ -n "${S_WT[$arm]:-}" ] || return 0   # never prepared: nothing to tear down
   arm_context "$arm"
   local wt=${S_WT[$arm]} HKEY=${S_HKEY[$arm]} base=${S_BASE[$arm]}
+  BENCH_GITLINK_TEXT=${S_LINK[$arm]:-}
 
   # Stop the daemon and drop the database before returning even if the worktree link
   # has been lost; then reattach the shared repository link from memory before git.
-  if [ "$base" = omp-wb ]; then
-      kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null; rm -f /tmp/harness-daemon-4197.pid
-      dropdb --if-exists "$OMPDB" 2>/dev/null
-  elif [ "$base" = omp-plain ]; then
-      dropdb --if-exists "$OMPDB" 2>/dev/null
-  fi
+  arm_stop_backends "$base"
   bench_attach "$wt" || { echo "arm_finish: worktree link could not be attached" >&2; return 1; }
   if is_harness_arm "$base"; then
       # From $HARNESS, not the worktree: a worktree whose deps link is gone
@@ -869,7 +902,18 @@ arm_finish() { # <arm>
   echo "== ARM $arm done"
 }
 
-run_arm() { arm_prepare "$1" || return 1; arm_tickets "$1"; arm_finish "$1"; }
+run_arm() {
+  local arm=$1 before after
+  before=$(tsv_arm_rows "$arm")
+  arm_prepare "$arm" || return 1
+  arm_tickets "$arm"
+  after=$(tsv_arm_rows "$arm")
+  arm_finish "$arm" || return 1
+  if [ "$after" -le "$before" ]; then
+    echo "BENCH FAIL: arm $arm wrote no row" >&2
+    return 1
+  fi
+}
 
 # --- the interleaved pairs (AB_INTERLEAVE=1; see the header) -------------------------------------
 # One ticket at a time under both arms, adjacently; the starting arm alternates by ticket (the
@@ -908,7 +952,11 @@ pair_census() { # <arm> <ticket> <started unix seconds>
 
 run_pairs() {
   local a=${ARMS%%,*} b=${ARMS#*,} index=0 id first second pos started arm
-  for arm in $a $b; do arm_prepare "$arm" || pair_abort "workspace for $arm"; done
+  local -A arm_rows=()
+  for arm in $a $b; do
+    arm_prepare "$arm" || pair_abort "workspace for $arm"
+    arm_rows[$arm]=$(tsv_arm_rows "$arm")
+  done
   for id in $(ticket_ids); do
     index=$((index + 1))
     if [ $((index % 2)) -eq 1 ]; then first=$a; second=$b; else first=$b; second=$a; fi
@@ -924,16 +972,26 @@ run_pairs() {
     done
     PAIR_ID=""; PAIR_POS=""
   done
-  for arm in $a $b; do arm_finish "$arm"; done
+  local failed=0
+  for arm in $a $b; do
+    if [ "$(tsv_arm_rows "$arm")" -le "${arm_rows[$arm]:-0}" ]; then
+      echo "BENCH FAIL: arm $arm wrote no row" >&2
+      failed=1
+    fi
+    arm_finish "$arm" || failed=1
+  done
   echo "== paired readout (Harness.Bench.Pool.pairs: exact adjacent pairs of this fire)"
   (cd "$HARNESS" && mix run --no-start priv/bench/pool_draws.exs --pairs --base "$a" --test "$b" --draws "$REP" "$TSV") 2>&1 | tail -n 60
+  return $failed
 }
 
+bench_fail=0
 if [ "${AB_INTERLEAVE:-0}" = 1 ]; then
-  run_pairs
+  run_pairs || bench_fail=1
 else
-  for arm in ${ARMS//,/ }; do run_arm "$arm"; done
+  for arm in ${ARMS//,/ }; do run_arm "$arm" || bench_fail=1; done
 fi
 
 rows=$(( $(wc -l < "$TSV") - 1 ))
 echo "BENCH DONE $rows rows -> $TSV"
+[ "$bench_fail" = 0 ] || exit 1

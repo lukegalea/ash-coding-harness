@@ -20,3 +20,5 @@ jobs:
         run: bash scripts/bench-ab.sh --smoke
       - name: Bench hide and authority checks
         run: bash scripts/bench-hide-check.sh
+      - name: Bench driver loop with stubs
+        run: bash scripts/bench-loop-check.sh

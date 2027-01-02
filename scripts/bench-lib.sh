@@ -146,7 +146,7 @@ bench_write_baseline_manifest() {
 # A protected-paths list that cannot protect anything is refused rather than silently
 # passing every path.
 protected_list_problem() {
-  local f=$1 line lineno=0 positive=0
+  local f=$1 line lineno=0 positive=0 pat
   [ -f "$f" ] && [ -r "$f" ] || { echo "protected paths file unreadable: $f"; return; }
   [ -s "$f" ] || { echo "protected paths file is empty: $f"; return; }
   if [ "$(od -An -tx1 -N3 "$f" | tr -d ' \n')" = "efbbbf" ]; then
@@ -163,8 +163,22 @@ protected_list_problem() {
     fi
     [ -n "$line" ] || continue
     case "$line" in
-      '!'*) ;;
-      *) positive=$((positive + 1)) ;;
+      '!'*)
+        pat=${line#!}
+        case "$pat" in
+          ''|'*'*|'?'*|'['*)
+            echo "protected paths file has a pattern that can match only in mid-path at line $lineno: $f"; return
+            ;;
+        esac
+        ;;
+      *)
+        case "$line" in
+          '*'*|'?'*|'['*)
+            echo "protected paths file has a pattern that can match only in mid-path at line $lineno: $f"; return
+            ;;
+        esac
+        positive=$((positive + 1))
+        ;;
     esac
   done < "$f"
 
@@ -240,19 +254,69 @@ bench_hide_scripts() {
 # bench_attach <worktree>: puts the original `.git` link back (idempotent; a no-op when the
 # worktree is still attached). Needed before any `git -C <wt>` that names a commit of the
 # shared repository (the per-ticket reset to the pre-fixture commit) and before teardown.
+bench_shared_worktrees_dir() {
+  local root=${ROOT:-} common
+  [ -n "$root" ] || return 1
+  common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || return 1
+  case "$common" in
+    /*) ;;
+    *) common="$root/$common" ;;
+  esac
+  common=$(cd "$common" 2>/dev/null && pwd -P) || return 1
+  printf '%s/worktrees\n' "$common"
+}
+
+bench_gitlink_ok() { # <worktree> <link text>: the target must be the shared repository's own worktrees/
+  local wt=$1 text=$2 target wtdir abs
+  case "$text" in
+    "gitdir: "*) target=${text#gitdir: } ;;
+    "gitdir:"*) target=${text#gitdir:}; target=${target# } ;;
+    *) return 1 ;;
+  esac
+  [ -n "$target" ] || return 1
+  case "$target" in
+    /*) ;;
+    *) target="$wt/$target" ;;
+  esac
+  wtdir=$(bench_shared_worktrees_dir) || return 1
+  abs=$(realpath -m -- "$target" 2>/dev/null) || return 1
+  case "$abs" in
+    "$wtdir"/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 bench_attach() {
-  local wt=$1 expected=${2:-${BENCH_GITLINK_TEXT:-}} link
+  local wt=$1 expected=${2:-${BENCH_GITLINK_TEXT:-}} link current
   link=$(bench_gitlink_path "$wt")
   if [ -n "$expected" ]; then
     if [ -f "$link" ] && [ "$(cat "$link")" != "$expected" ]; then
       echo "bench_attach: stashed git link changed for $wt" >&2
       return 1
     fi
+    if ! bench_gitlink_ok "$wt" "$expected"; then
+      echo "bench_attach: recorded git link does not point into the shared repository's worktrees" >&2
+      return 1
+    fi
     rm -rf "${wt:?}/.git"
     printf '%s\n' "$expected" > "$wt/.git" || return 1
     rm -f "$link"
-  elif [ -f "$wt/.git" ] && grep -q '^gitdir: ' "$wt/.git" 2>/dev/null; then
-    return 0
+  elif [ -f "$link" ]; then
+    current=$(cat "$link") || return 1
+    if ! bench_gitlink_ok "$wt" "$current"; then
+      echo "bench_attach: stashed git link is not for the shared repository: $wt" >&2
+      return 1
+    fi
+    rm -rf "${wt:?}/.git"
+    printf '%s\n' "$current" > "$wt/.git" || return 1
+    rm -f "$link"
+  elif [ -f "$wt/.git" ]; then
+    current=$(cat "$wt/.git" 2>/dev/null || true)
+    if bench_gitlink_ok "$wt" "$current"; then
+      return 0
+    fi
+    echo "bench_attach: $wt/.git does not point into the shared repository's worktrees" >&2
+    return 1
   else
     echo "bench_attach: no recorded git link for $wt" >&2
     return 1

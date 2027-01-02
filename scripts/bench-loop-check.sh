@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Exercise the real bench-ab driver loop with command stubs: no model, no database,
+# no worktree content from the host. CI runs this so launch/env/link/cleanup
+# regressions in the driver show up before a benchmark fire does.
+set -uo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)
+S=$(mktemp -d "${TMPDIR:-/tmp}/bench-loop-XXXXXX")
+[ -z "${BENCH_LOOP_KEEP:-}" ] || echo "scratch: $S"
+cleanup() {
+  if [ -s /tmp/harness-daemon-4197.pid ]; then
+    kill "$(cat /tmp/harness-daemon-4197.pid 2>/dev/null)" 2>/dev/null || true
+  fi
+  rm -f /tmp/harness-daemon-4197.pid
+  [ -n "${BENCH_LOOP_KEEP:-}" ] || rm -rf "$S"
+}
+trap cleanup EXIT
+
+fail() { echo "BENCH LOOP FAIL: $*" >&2; exit 1; }
+
+mkdir -p "$S/stub" "$S/prof/ash-smoke/agent" "$S/gl"
+printf 'providers:\n  smoke:\n    models:\n      - id: m\n        contextWindow: 1000\n        maxTokens: 100\n' > "$S/prof/ash-smoke/agent/models.yml"
+printf 'retry:\n  enabled: true\n' > "$S/prof/ash-smoke/agent/config.yml"
+
+cat > "$S/stub/mix" <<'STUB'
+#!/usr/bin/env bash
+a="$*"
+printf 'mix [%s] %s\n' "$PWD" "$a" | sed "s#$LOOPROOT##g" >> "$CALLS"
+agent() {
+  echo "# work" >> lib/harness/note.ex
+  mkdir -p tmp/x/docs
+  echo s > tmp/x/docs/scratch.md
+  [ -z "${AGENT_EXTRA:-}" ] || eval "$AGENT_EXTRA"
+}
+case "$a" in
+  "ash_agent.serve"*) exec sleep 120 ;;
+  "run priv/p3/workspace_setup.exs")
+    wt="$LOOPROOT/worktrees/$HARNESS_MISSION_KEY-1"
+    mkdir -p "$(dirname "$wt")"
+    git -C "$LOOPROOT" worktree add -q -B "ws-$(basename "$wt")" "$wt" main >&2 || exit 1
+    echo "WORKSPACE READY $wt"
+    ;;
+  "run priv/p3/teardown.exs")
+    wt="$LOOPROOT/worktrees/$HARNESS_MISSION_KEY-1"
+    if [ -d "$wt" ] && git -C "$LOOPROOT" worktree remove --force "$wt" >/dev/null 2>&1; then
+      echo "TEARDOWN ok $(basename "$wt")" >> "$CALLS"
+    elif [ -d "$wt" ]; then
+      echo "TEARDOWN FAILED $(basename "$wt")" >> "$CALLS"
+    fi
+    exit 0
+    ;;
+  "run -e "*)
+    mkdir -p "$(dirname "$AB_WT")"
+    git -C "$AB_ROOT" worktree add -q -B "ws-$(basename "$AB_WT")" "$AB_WT" main >&2 || exit 1
+    ;;
+  *run_bench.exs|*sp-inject.exs)
+    env | grep -E '^(HARNESS_|PGDATABASE)' | sort | sed "s#$LOOPROOT#R#g; s/BASELINE=.*/BASELINE=x/" > "$ENVOUT"
+    cp "$ENVOUT" "$ENVOUT.${HARNESS_MISSION_KEY:-arm}"
+    [ -n "${CRASH:-}" ] && { echo "** (RuntimeError) boom" >&2; exit 1; }
+    echo out-line
+    echo err-line >&2
+    agent
+    printf '2027-01-02\tm\th\t%s\tcompleted\ttrue\t3\t10/5\t100\t4\tx\tna\t0\n' "$HARNESS_BENCH_ONLY" \
+      > "$HARNESS_BENCH_RESULTS/2027-01-02-$HARNESS_MODEL.tsv"
+    exit "${AGENT_RC:-0}"
+    ;;
+  *evaluate.exs*)
+    echo "EVAL $5 resolved=true suite=pass detail=\"stub\""
+    ;;
+esac
+exit 0
+STUB
+
+cat > "$S/stub/omp" <<'STUB'
+#!/usr/bin/env bash
+{
+  echo "### cwd $PWD"
+  echo "db $PGDATABASE"
+  for x in "$@"; do printf 'arg %s\n' "${x:0:90}"; done
+} | sed "s#$LOOPROOT#R#g" >> "$ENVOUT"
+echo "# work" >> lib/harness/note.ex
+mkdir -p tmp/x/docs
+echo s > tmp/x/docs/scratch.md
+[ -z "${AGENT_EXTRA:-}" ] || eval "$AGENT_EXTRA"
+echo '{"type":"tool_execution_start"}'
+echo '{"type":"message_end","message":{"usage":{"input":10,"output":5}}}'
+echo err-line >&2
+exit "${AGENT_RC:-0}"
+STUB
+
+cat > "$S/stub/curl" <<'STUB'
+#!/bin/sh
+[ -s /tmp/harness-daemon-4197.pid ] && kill -0 "$(cat /tmp/harness-daemon-4197.pid)" 2>/dev/null
+STUB
+
+for name in createdb dropdb psql; do
+  cat > "$S/stub/$name" <<STUB
+#!/bin/sh
+echo "$name \$*" >> "\$CALLS"
+STUB
+done
+chmod +x "$S/stub/mix" "$S/stub/omp" "$S/stub/curl" "$S/stub/createdb" "$S/stub/dropdb" "$S/stub/psql"
+
+LOOPROOT="$S/repo"
+git clone --quiet --shared --no-tags "$REPO" "$LOOPROOT" || fail "clone"
+git -C "$LOOPROOT" checkout -q -B main HEAD
+# Use the working tree's bench scripts and protected list so a local run tests
+# what is being edited, not only the last commit.
+cp -a "$REPO/scripts/." "$LOOPROOT/scripts/"
+cp "$REPO/harness/missions/m1-ash-bench/protected-paths.txt" "$LOOPROOT/harness/missions/m1-ash-bench/protected-paths.txt"
+mkdir -p "$LOOPROOT/worktrees"
+# Run the driver from outside the clone's name so H1's pattern does not see its parent.
+cp "$LOOPROOT/scripts/bench-ab.sh" "$S/driver.sh"
+
+CALLS="$S/calls"; ENVOUT="$S/envout"
+run_case() { # <label> <rep> <arms> [VAR=VALUE ...]
+  local label=$1 rep=$2 arms=$3; shift 3
+  : > "$CALLS"; : > "$ENVOUT"; rm -f "$ENVOUT".* /tmp/harness-daemon-4197.pid
+  (
+    cd "$LOOPROOT" || exit 99
+    export LOOPROOT CALLS ENVOUT BENCH_GITLINK_DIR="$S/gl-$label"
+    export PATH="$S/stub:$PATH"
+    export AB_OMP_PROFILES_DIR="$S/prof" AB_OMP_PROFILE=ash-smoke AB_OMP_MODEL=smoke/m
+    export OMP_BIN="$S/stub/omp"
+    unset HARNESS_MODEL HARNESS_MODEL_KEY
+    env AB_TICKETS=f1-note-priority "$@" timeout 150 bash "$S/driver.sh" "$rep" "$arms" \
+      > "$S/$label.out" 2> "$S/$label.err"
+  )
+  RC=$?
+  [ "$RC" -eq 0 ] || { echo "--- $label.err"; cat "$S/$label.err"; echo "--- $label.out"; tail -40 "$S/$label.out"; fail "$label exit $RC"; }
+}
+
+rows_in() { grep -c $'^ROW\t' "$1" 2>/dev/null || true; }
+check_clean() {
+  local label=$1
+  local left
+  left=$(find "$LOOPROOT/worktrees" -mindepth 1 -maxdepth 1 2>/dev/null | head -1)
+  [ -z "$left" ] || fail "$label left worktree: $left"
+  [ ! -e /tmp/harness-daemon-4197.pid ] || fail "$label left daemon pidfile"
+  ! grep -q 'TEARDOWN FAILED' "$CALLS" || fail "$label teardown failed"
+}
+
+# 1. harness, harness-shell in sequence, with a variant: ARM_ENV must be applied after
+# fixed HARNESS_* values; stderr must land in the run log.
+run_case harness-seq 1 "harness~cap,harness-shell" "AB_ENV_cap=HARNESS_MODEL_KEY=variant-model HARNESS_NO_INTROSPECT=1"
+[ "$(rows_in "$S/harness-seq.out")" -eq 2 ] || fail "harness seq rows"
+grep -q $'\tharness~cap\t.*\tcompleted\t' "$S/harness-seq.out" || fail "harness~cap row"
+grep -q $'\tharness-shell\t.*\tcompleted\t' "$S/harness-seq.out" || fail "harness-shell row"
+grep -Rqs 'HARNESS_NO_INTROSPECT=1' "$ENVOUT".* || fail "variant env HARNESS_NO_INTROSPECT ignored"
+grep -Rqs 'HARNESS_MODEL=variant-model' "$ENVOUT".* || fail "variant env HARNESS_MODEL ignored"
+grep -Rqs 'HARNESS_ACTION_CATALOG=1' "$ENVOUT".* || fail "variant lost fixed catalog env"
+grep -Rqs 'HARNESS_ACTION_CATALOG=0' "$ENVOUT".* || fail "harness-shell catalog env"
+grep -Rqs 'err-line' "$LOOPROOT/acceptance/ab/scratch"/run-r1-*.log || fail "harness stderr not in run log"
+check_clean harness-seq
+
+# 2. omp-plain, omp-wb in sequence: both rows, right tool args, no leftovers.
+run_case omp-seq 2 "omp-plain,omp-wb"
+[ "$(rows_in "$S/omp-seq.out")" -eq 2 ] || fail "omp seq rows"
+grep -q $'\tomp-plain\t.*\tcompleted\t' "$S/omp-seq.out" || fail "omp-plain row"
+grep -q $'\tomp-wb\t.*\tcompleted\t' "$S/omp-seq.out" || fail "omp-wb row"
+grep -q 'arg --no-tools' "$ENVOUT" || fail "omp-plain args"
+grep -q 'arg -e' "$ENVOUT" || fail "omp-wb args"
+grep -q 'ash_inspect,ash_edit,ex_doctor,ex_check' "$ENVOUT" || fail "omp-wb tools"
+grep -q '^createdb ' "$CALLS" || fail "omp db create"
+grep -q '^dropdb ' "$CALLS" || fail "omp db drop"
+check_clean omp-seq
+
+# 3. one interleaved pair of harness arms: each arm gets its own worktree link and row.
+run_case interleave 3 "harness,harness-shell" AB_INTERLEAVE=1
+[ "$(rows_in "$S/interleave.out")" -eq 2 ] || fail "interleaved rows"
+grep -q $'\tharness\t.*\tcompleted\t' "$S/interleave.out" || fail "interleaved harness row"
+grep -q $'\tharness-shell\t.*\tcompleted\t' "$S/interleave.out" || fail "interleaved harness-shell row"
+[ "$(grep -c 'TEARDOWN ok' "$CALLS")" -eq 2 ] || fail "interleaved teardown count"
+check_clean interleave
+
+# 4. a crashing agent writes crashed rows, keeps no worktrees, and clears both workspaces.
+run_case crash 4 "harness,harness-shell" CRASH=1
+[ "$(rows_in "$S/crash.out")" -eq 2 ] || fail "crash rows"
+[ "$(grep -c $'\tcrashed\t' "$S/crash.out")" -eq 2 ] || fail "crash status"
+[ "$(grep -c 'TEARDOWN ok' "$CALLS")" -eq 2 ] || fail "crash teardown count"
+check_clean crash
+
+# 5. bench_attach refuses a gitfile that does not point into this repository's worktrees.
+mkdir -p "$S/rogue"
+printf 'gitdir: /tmp/not-our-worktrees\n' > "$S/rogue/.git"
+if ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-rogue" bash -c '
+  source "$1/scripts/bench-lib.sh"
+  bench_attach "$2" >/dev/null 2>&1
+' _ "$LOOPROOT" "$S/rogue"; then
+  fail "rogue gitdir accepted"
+fi
+
+echo "BENCH LOOP OK (4 scenarios + rogue gitdir)"
