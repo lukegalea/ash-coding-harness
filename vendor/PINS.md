@@ -9,10 +9,10 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `c8f363b` | `main` (merge of #134, 2026-12-31: delegate amounts say leaving one out gives the most and refusals say how to ask again; the provide seam (#130/#131), usage-rules check (#132) and docs (#133) are included) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `5a84d8e1e98934ce1d4be44b6df4b4e77853cac0` | `main` (merge of #140, 2027-01-02: a judged criterion's entry keeps the judge's cited atoms and results; before it, #134, 2026-12-31: delegate amounts say leaving one out gives the most and refusals say how to ask again; the provide seam (#130/#131), usage-rules check (#132) and docs (#133) are included) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
-| `ash_acceptance` | `6f7bbc6c30166ad34058c5ae92310fb98bafbdf7` | `main` (head after #61, 2026-12-31: an ExUnit observation on agent runs decides one test by `file::test name` or `ac` tag through `AshAcceptance.Checks`; the formatter records a passing test as passed) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_acceptance` | `a9388fe51a5ac6cdbfdf25a5a9362bb9763d7f75` | `main` (head after #70, 2027-01-02: a failed probe's reason carries the tail of its output, bounded (#69); the verdict system text follows the evidence source (#70)) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 | `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
@@ -24,6 +24,13 @@ the upstream issue it closes and shows the harness gate (`mix test`, the lint te
 checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
 
 ## Pin log
+
+2027-01-02: `ash_acceptance` `6f7bbc6` → `a9388fe` and `ash_agent` `c8f363b` → `5a84d8e` — the
+BusinessExemplar's engine gaps that were small: `#69` a failed probe's reason carries the tail of its
+output (ash_acceptance#66); `#70` the verdict system text follows the evidence source (#68); `#140` a
+judged criterion's entry keeps the judge's cited atoms and results (ash_agent#139). Additive and
+defaulted; the contract pin for ash_agent moves with the table. Upstream: lukegalea/ash_acceptance#69,
+#70 and lukegalea/ash_agent#140, CI green.
 
 2027-01-01: `ash_agent` `87abaf6` → `c8f363b` — `#134`: delegate's amount descriptions say
 that leaving a meter out gives the most and a refusal says how to ask again; the lead
