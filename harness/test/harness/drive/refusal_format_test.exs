@@ -19,6 +19,10 @@ defmodule Harness.Drive.RefusalFormatTest do
     def message(%{cause: cause}), do: "wrapped: #{cause}"
   end
 
+  defmodule ShortNameError do
+    defexception [:message]
+  end
+
   setup do
     suffix = System.unique_integer([:positive])
     table = "format_probe_#{suffix}"
@@ -67,7 +71,7 @@ defmodule Harness.Drive.RefusalFormatTest do
 
     error = %Ash.Error.Unknown{errors: [%Ash.Error.Unknown.UnknownError{error: postgres}]}
 
-    assert Drive.format_refusal(error) == "unknown exception"
+    assert Drive.format_refusal(error) == "WrappedCause"
   end
 
   test "an Ash unknown error around a string cause names the string" do
@@ -196,10 +200,20 @@ defmodule Harness.Drive.RefusalFormatTest do
     assert Drive.format_refusal(%Ash.Error.Forbidden.Policy{}) == "forbidden"
   end
 
-  test "an ordinary exception struct keeps no term, host or port" do
+  test "an ordinary exception struct prints only its short type name" do
     reason = Drive.format_refusal(%KeyError{key: :secret_key, term: "SECRET-TERM"})
-    assert reason == "unknown exception"
+    assert reason == "KeyError"
     refute reason =~ "SECRET"
+
+    assert Drive.format_refusal(%ShortNameError{message: "SECRET"}) == "ShortNameError"
+  end
+
+  test "a lost database connection says database unreachable" do
+    assert Drive.format_refusal(%Postgrex.Error{postgres: nil}) == "database unreachable"
+
+    assert Drive.format_refusal(%Ash.Error.Unknown.UnknownError{
+             error: "** (DBConnection.ConnectionError) SECRET"
+           }) == "database unreachable"
   end
 
   test "an Ecto constraint error keeps the constraint name and type only" do

@@ -713,11 +713,22 @@ defmodule Harness.DriveTest do
 
       assert {:error, :reason_required} = Drive.decide(run_id, :reject)
       assert {:ok, %{status: :failed}} = Drive.decide(run_id, :reject, reason: "not what I asked")
-      assert {:error, {:not_decidable, _}} = Drive.decide(run_id, :reject, reason: "again")
+
+      assert {:error, {:not_decidable, message}} =
+               Drive.decide(run_id, :reject, reason: "again")
+
+      assert message == "cannot go from failed to failed"
 
       assert {:ok, %{run_id: second}} = Drive.submit(@task, workspace: workspace.id, agent: key)
       assert {:ok, %{status: :cancelled}} = Drive.cancel(second)
-      assert {:error, {:not_cancellable, _}} = Drive.cancel(second)
+
+      assert {:error, {:not_cancellable, cancel_message}} = Drive.cancel(second)
+      assert cancel_message == "cannot go from cancelled to cancelled"
+
+      assert {:error, {:not_decidable, queued_message}} =
+               Drive.decide(second, :reject, reason: "no")
+
+      assert queued_message == "cannot go from cancelled to failed"
     end
 
     test "a run that keeps meeting the same failure parks for a person; resume with a note lets it on",

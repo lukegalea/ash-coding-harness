@@ -1544,6 +1544,7 @@ defmodule Harness.Drive do
 
   defp rendered_exception_reason(text) do
     cond do
+      String.starts_with?(text, "** (DBConnection.ConnectionError)") -> "database unreachable"
       String.starts_with?(text, "** (Postgrex.Error)") -> postgres_text_reason(text)
       String.starts_with?(text, "** (Ecto.ConstraintError)") -> ecto_constraint_text_reason(text)
       true -> "unknown exception"
@@ -1584,6 +1585,9 @@ defmodule Harness.Drive do
     end
   end
 
+  defp exception_reason(%Postgrex.Error{postgres: nil}), do: "database unreachable"
+  defp exception_reason(%DBConnection.ConnectionError{}), do: "database unreachable"
+
   defp exception_reason(%Postgrex.Error{postgres: postgres}) when is_map(postgres) do
     cap(
       database_error_reason(
@@ -1616,6 +1620,18 @@ defmodule Harness.Drive do
 
   defp exception_reason(%Ash.Error.Query.NotFound{}), do: "not found"
 
+  defp exception_reason(%AshStateMachine.Errors.NoMatchingTransition{
+         old_state: old_state,
+         target: target
+       }) do
+    cond do
+      old_state && target -> "cannot go from #{state_name(old_state)} to #{state_name(target)}"
+      old_state -> "cannot go from #{state_name(old_state)}"
+      target -> "cannot go to #{state_name(target)}"
+      true -> "transition not allowed"
+    end
+  end
+
   defp exception_reason(%Ash.Error.Changes.Required{field: field}),
     do: required_field_reason(field)
 
@@ -1638,8 +1654,23 @@ defmodule Harness.Drive do
   defp exception_reason(%{class: :invalid}), do: "invalid"
 
   # Every other exception struct gets the same fixed shape as its rendered text:
-  # no message, term, host or port.
-  defp exception_reason(%{__exception__: true}), do: "unknown exception"
+  # no message, term, host or port; the error type's short name is the safe part.
+  defp exception_reason(%{__exception__: true} = error) do
+    case Map.get(error, :__struct__) do
+      module when is_atom(module) and not is_nil(module) ->
+        module |> Module.split() |> List.last()
+
+      _ ->
+        "unknown exception"
+    end
+  rescue
+    _ -> "unknown exception"
+  end
+
+  defp state_name(value) when is_atom(value) or is_binary(value),
+    do: value |> to_string() |> safe_name() || "unknown"
+
+  defp state_name(value), do: to_string(value)
 
   defp rendered_or_capped(message) do
     case :binary.match(message, "** (") do
