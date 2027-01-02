@@ -106,6 +106,20 @@ defmodule Harness.Exemplar.Runner do
     model_calls(run)
   end
 
+  @doc "The repeat model-call figures after their pending journal writes finish."
+  @spec repeat_calls(%{required(:id) => String.t()}) :: map()
+  def repeat_calls(run) do
+    Harness.Exemplar.Judge.Chat.await_journal()
+    model_calls(run, :repeat)
+  end
+
+  @doc "The control model-call figures after their pending journal writes finish."
+  @spec control_calls(%{required(:id) => String.t()}) :: map()
+  def control_calls(run) do
+    Harness.Exemplar.Judge.Chat.await_journal()
+    model_calls(run, :control)
+  end
+
   @doc """
   The repeat and control half of `run_once/2`: run the judge again over the
   final evidence and over the negative-control dossiers, and report each
@@ -119,17 +133,15 @@ defmodule Harness.Exemplar.Runner do
         ) :: map()
   def judge_extras(run, mission, repeats, controls) do
     repeat_results = judge_repeats(run, mission, repeats)
-    Harness.Exemplar.Judge.Chat.await_journal()
-    repeat_calls = model_calls(run, :repeat)
+    repeat_calls_report = repeat_calls(run)
     control_results = judge_controls(run, mission, controls)
-    Harness.Exemplar.Judge.Chat.await_journal()
-    control_calls = model_calls(run, :control)
+    control_calls_report = control_calls(run)
 
     %{
       "judge_repeats" => repeat_results,
       "judge_controls" => control_results,
-      "judge_repeats_calls" => repeat_calls,
-      "judge_controls_calls" => control_calls
+      "judge_repeats_calls" => repeat_calls_report,
+      "judge_controls_calls" => control_calls_report
     }
   end
 

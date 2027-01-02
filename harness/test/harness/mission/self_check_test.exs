@@ -307,6 +307,100 @@ defmodule Harness.Mission.SelfCheckTest do
     File.rm(path)
   end
 
+  test "unpaired cases are left out of the score for every clause set" do
+    path = Harness.TestTmp.dir("self-check-unpaired") <> ".jsonl"
+    subsets = JudgePrompts.clauses_subsets()
+    paired_cases = for n <- 1..8, do: "paired/#{n}"
+
+    rows =
+      for clauses <- [[] | subsets], case_id <- paired_cases do
+        %{"clauses" => clauses, "case" => case_id, "outcome" => "met"}
+      end
+
+    unpaired = %{
+      "clauses" => [:check_each],
+      "case" => "unpaired/1",
+      "outcome" => "not_met"
+    }
+
+    File.write!(path, Enum.map_join(rows ++ [unpaired], "\n", &Jason.encode!/1) <> "\n")
+    table = Evidence.read(path)
+    assert Map.has_key?(table, {[:check_each], "unpaired/1"})
+    refute Map.has_key?(Evidence.paired_table(table), {[:check_each], "unpaired/1"})
+
+    assert Enum.all?(Map.keys(Evidence.paired_table(table)), fn {_clauses, case_id} ->
+             case_id in paired_cases
+           end)
+
+    run =
+      Stream.iterate(1, &(&1 + 1))
+      |> Enum.find_value(fn n ->
+        case Evidence.propose(path, seed: 7, split: [salt: "unpaired-v#{n}", minimum_held_out: 1]) do
+          {:ok, %{partition: %{optimise: optimise}} = run} when length(optimise) >= 3 -> run
+          _ -> nil
+        end
+      end)
+
+    assert run != nil
+
+    partition_ids =
+      for part <- [:optimise, :calibration, :test, :audit],
+          case_id <- Map.fetch!(run.partition, part),
+          do: case_id
+
+    assert "unpaired/1" not in partition_ids
+    assert Enum.all?(run.evaluations, &(&1.optimise["accuracy"] == "1"))
+    File.rm(path)
+  end
+
+  test "a clause set whose rows are all older versions leaves no paired cases" do
+    path = Harness.TestTmp.dir("self-check-version-drops-set") <> ".jsonl"
+
+    rows = [
+      %{
+        "clauses" => [:check_each],
+        "case" => "a/1",
+        "outcome" => "met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => [:check_each],
+        "case" => "b/1",
+        "outcome" => "met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => [:judged_by_hidden_checks],
+        "case" => "a/1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      },
+      %{
+        "clauses" => [:judged_by_hidden_checks],
+        "case" => "b/1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert {:error, :no_paired_cases} = Evidence.propose(path, seed: 7)
+    File.rm(path)
+  end
+
+  test "a file with no paired cases stops proposal with a reason" do
+    path = Harness.TestTmp.dir("self-check-no-pairs") <> ".jsonl"
+
+    rows = [
+      %{"clauses" => [:check_each], "case" => "a/1", "outcome" => "met"},
+      %{"clauses" => [:judged_by_hidden_checks], "case" => "b/1", "outcome" => "met"}
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert {:error, :no_paired_cases} = Evidence.propose(path, seed: 7)
+    File.rm(path)
+  end
+
   test "a recorded evidence file proposes and claims honestly" do
     path = Harness.TestTmp.dir("self-check-evidence") <> ".jsonl"
 

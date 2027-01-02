@@ -32,6 +32,23 @@ defmodule Harness.Mission.EvidenceTest do
     end
   end
 
+  test "a hidden check under another id loses output and command" do
+    hidden = %{
+      "id" => "private-check",
+      "kind" => "probe",
+      "command" => "echo OTHER_SECRET",
+      "exit" => 1,
+      "output" => "OTHER_SECRET",
+      "hidden" => true
+    }
+
+    assert [out] = Evidence.agent_run_checks([hidden])
+    assert out["id"] == "private-check"
+    assert out["exit"] == 1
+    refute Map.has_key?(out, "output")
+    refute Map.has_key?(out, "command")
+  end
+
   test "hidden checks lose output and command before acceptance reasons; old rows are covered too" do
     hidden = %{
       "id" => "ticket-check",
