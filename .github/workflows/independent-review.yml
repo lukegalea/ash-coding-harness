@@ -7,9 +7,20 @@
 # .github/independent-review/independent_review.py, the file this runs. The same workflow and
 # script are in several repositories: change them together.
 #
-# Both events run this file as it is on the default branch, with a token that can write, also
-# for a pull request from a fork. So nothing here may check out or run a pull request's code,
-# or put its text or a comment's into a shell line: the script reads them as data.
+# Two events:
+#   - issue_comment, a comment: runs this file as it is on the default branch, with a token that
+#     can write, also for a pull request from a fork. This is what records a review.
+#   - pull_request, a pull request opened, reopened or pushed to: sets the first status of a new
+#     head commit, and turns Dependabot's own green. It runs this file as the pull request's
+#     merge commit has it, so a branch of this repository can change what it does. The check
+#     stops accidents, not someone determined. GitHub runs nothing for a pull request with a
+#     merge conflict, and a fork's gets a token that can only read, so that one is skipped. Such
+#     a commit has no status, which a required check treats as not passed, until a comment.
+# Not pull_request_target: GitHub blocks it on public repositories unless a policy allows it.
+#
+# The script always comes from the default branch. Nothing here may check out or run a pull
+# request's code, or put its text or a comment's into a shell line: the script reads them as
+# data.
 
 name: Independent review
 
@@ -18,15 +29,19 @@ on:
   # of the same concurrency group.
   issue_comment:
     types: [created, edited, deleted]
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions: {}
 
 # One run at a time for each pull request. Each run reads the comments again, so only the
-# newest waiting one matters.
+# newest waiting one matters. A skipped run reads nothing, so a fork's waits in a group of its
+# own, where it cannot take the place of a waiting comment's.
 concurrency:
-  group: independent-review-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: >-
+    independent-review-${{ github.event.issue.number || github.event.pull_request.number }}${{
+    github.event_name == 'pull_request' &&
+    github.event.pull_request.head.repo.full_name != github.repository && '-fork' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -34,7 +49,10 @@ jobs:
   # status, and a check run with the status's name would count as the status.
   record:
     name: Set the review status
-    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    if: >-
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request) ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -42,10 +60,10 @@ jobs:
       pull-requests: read
       statuses: write
     steps:
-      # The commit this workflow file came from, never the pull request's.
+      # The default branch, never the pull request: for a comment, the commit this file came from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: ${{ github.event_name == 'issue_comment' && github.workflow_sha || github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: .github/independent-review
       - env:

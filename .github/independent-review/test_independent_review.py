@@ -11,6 +11,7 @@ import re
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.parse
 
@@ -35,10 +36,11 @@ def comment(body, at=1, edited=None, user=OWNER):
     }
 
 
-def commit(sha, author=check.DEPENDABOT, verified=True):
+def commit(sha, author=check.DEPENDABOT, verified=True, committer="web-flow"):
     return {
         "sha": sha,
         "author": author and {"login": author},
+        "committer": committer and {"login": committer},
         "commit": {"verification": {"verified": verified}},
     }
 
@@ -145,6 +147,9 @@ class DependabotTest(unittest.TestCase):
             ("a commit underneath", [commit(OTHER, OWNER), commit(SHA)], {}),
             ("an unknown author", [commit(SHA, None)], {}),
             ("an amended commit", [commit(SHA, verified=False)], {}),
+            ("a commit GitHub did not make", [commit(SHA, committer=OWNER)], {}),
+            ("its name as the committer", [commit(SHA, committer=check.DEPENDABOT)], {}),
+            ("an unknown committer", [commit(SHA, committer=None)], {}),
             ("another head", [commit(OTHER)], {}),
             ("commits the list leaves out", [commit(SHA)], {"count": 251}),
         ]:
@@ -155,6 +160,8 @@ class DependabotTest(unittest.TestCase):
 class FakeGitHub(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
+        if self.fails():
+            return
         found = self.server.answers.get(url.path.removeprefix("/repos/octo-owner/repo"))
         if isinstance(found, list):
             page = int(urllib.parse.parse_qs(url.query)["page"][0])
@@ -163,8 +170,18 @@ class FakeGitHub(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.fails():
+            return
         self.server.statuses.append((self.path.rsplit("/", 1)[1], body))
         self.answer(201, {})
+
+    def fails(self):
+        """Fails the first `failures` requests for each path."""
+        path = (self.command, self.path)
+        self.server.tries[path] = self.server.tries.get(path, 0) + 1
+        if failing := self.server.tries[path] <= self.server.failures:
+            self.answer(502, None)
+        return failing
 
     def answer(self, code, body):
         self.send_response(code)
@@ -192,9 +209,10 @@ class MainTest(unittest.TestCase):
         "repository": repository,
     }
 
-    def run_main(self, event, answers):
+    def run_main(self, event, answers, failures=0):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
         server.answers, server.statuses = answers, []
+        server.tries, server.failures = {}, failures
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -209,11 +227,16 @@ class MainTest(unittest.TestCase):
                 "GITHUB_SERVER_URL": "https://github.test",
                 "GITHUB_TOKEN": "token",
             }
+            output = io.StringIO()
             try:
-                with contextlib.redirect_stdout(io.StringIO()):
+                with (
+                    contextlib.redirect_stdout(output),
+                    unittest.mock.patch.object(check.time, "sleep") as sleep,
+                ):
                     check.main(env)
             finally:
-                self.statuses = server.statuses
+                self.statuses, self.output = server.statuses, output.getvalue()
+                self.slept = [call.args[0] for call in sleep.call_args_list]
         [(sha, status)] = self.statuses
         self.assertEqual(status["context"], "independent-review")
         self.assertLessEqual(len(status["description"]), 140)
@@ -252,11 +275,78 @@ class MainTest(unittest.TestCase):
         [(sha, status)] = self.statuses
         self.assertEqual((sha, status["state"]), (SHA, "error"))
 
+    def test_a_request_that_fails_is_tried_again(self):
+        answers = {"/pulls/7": pull(), "/issues/7/comments": [comment(PASS)]}
+        self.assertEqual(self.run_main(self.commented, answers, failures=3)[1], "success")
+        self.assertEqual(self.slept, [1, 3, 9] * 3)
+
+    def test_a_pull_request_that_cannot_be_read_fails_the_run_and_says_so(self):
+        for event in (self.commented, self.pushed):
+            with self.assertRaises(urllib.error.HTTPError):
+                self.run_main(event, {})
+            self.assertEqual(self.statuses, [])
+            self.assertEqual(self.slept, [1, 3, 9])
+            self.assertRegex(self.output, r"(?m)^::error .*#7 could not be read")
+
 
 class WorkflowTest(unittest.TestCase):
+    """The workflow file as text: the standard library reads no YAML."""
+
+    folder = pathlib.Path(__file__).parent.parent / "workflows"
+
+    def setUp(self):
+        text = (self.folder / "independent-review.yml").read_text(encoding="utf-8")
+        lines = [re.sub(r"(^| +)#.*", "", line) for line in text.splitlines()]
+        self.lines = [line for line in lines if line.strip()]
+        self.text = "\n".join(self.lines)
+        # Folded (`>-`) values on one line.
+        self.flat = " ".join(self.text.split())
+
+    def test_the_events(self):
+        block = self.text.partition("\non:\n")[2].partition("\npermissions:")[0]
+        self.assertEqual(
+            block.splitlines(),
+            [
+                "  issue_comment:",
+                "    types: [created, edited, deleted]",
+                "  pull_request:",
+                "    types: [opened, synchronize, reopened]",
+            ],
+        )
+        self.assertNotIn("pull_request_target", self.text)
+
+    def test_it_never_checks_out_the_pull_request(self):
+        refs = [line.strip() for line in self.lines if re.match(r" *(- )?ref:", line)]
+        self.assertEqual(
+            refs,
+            [
+                "ref: ${{ github.event_name == 'issue_comment' && github.workflow_sha || "
+                "github.event.repository.default_branch }}"
+            ],
+        )
+        self.assertEqual(self.text.count("actions/checkout@"), 1)
+        for head in ("head.sha", "head.ref", "head_ref", "github.sha", "github.ref", "refs/pull"):
+            self.assertNotIn(head, self.text)
+
+    def test_it_runs_for_pull_requests_and_not_for_issues_or_forks(self):
+        self.assertIn(
+            "if: >- (github.event_name == 'issue_comment' && github.event.issue.pull_request) || "
+            "(github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name == github.repository) runs-on:",
+            self.flat,
+        )
+
+    def test_no_run_is_cancelled_half_way_and_a_forks_takes_no_comments_place(self):
+        self.assertIn("  cancel-in-progress: false", self.lines)
+        self.assertIn(
+            "${{ github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository "
+            "&& '-fork' || '' }}",
+            self.flat,
+        )
+
     def test_no_job_has_the_status_name(self):
-        folder = pathlib.Path(__file__).parent.parent / "workflows"
-        for path in folder.glob("*.y*ml"):
+        for path in self.folder.glob("*.y*ml"):
             jobs = path.read_text(encoding="utf-8").partition("\njobs:")[2]
             names = re.findall(r"^  ([\w-]+):|^    name: *(.+?) *$", jobs, re.MULTILINE)
             names = {part.strip("\"'") for pair in names for part in pair}
