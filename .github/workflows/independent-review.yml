@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 Luke Galea
+# SPDX-License-Identifier: MIT
+
+# Sets the commit status `independent-review` on a pull request's head commit. It is green
+# only while the repository owner's account has a comment on the pull request recording a
+# passed review of exactly that commit. The rules are at the top of
+# .github/independent-review/independent_review.py, the file this runs. The same workflow and
+# script are in several repositories: change them together.
+#
+# Both events run this file as it is on the default branch, with a token that can write, also
+# for a pull request from a fork. So nothing here may check out or run a pull request's code,
+# or put its text or a comment's into a shell line: the script reads them as data.
+
+name: Independent review
+
+on:
+  # Every comment, whoever wrote it: a run skipped by author could still cancel a waiting one
+  # of the same concurrency group.
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+# One run at a time for each pull request. Each run reads the comments again, so only the
+# newest waiting one matters.
+concurrency:
+  group: independent-review-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  # Never name this job `independent-review`: the job succeeds whenever it could set the
+  # status, and a check run with the status's name would count as the status.
+  record:
+    name: Set the review status
+    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read # the checkout below
+      pull-requests: read
+      statuses: write
+    steps:
+      # The commit this workflow file came from, never the pull request's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/independent-review
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/independent-review/independent_review.py
