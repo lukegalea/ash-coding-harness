@@ -23,27 +23,19 @@ ROOT="${BENCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --
 while [ "$ROOT" != "/" ] && [ "${ROOT%/}" != "$ROOT" ]; do
   ROOT="${ROOT%/}"
 done
-
-hidden_baseline_checkout?() {
-  local gl link target shared branch commits subject
-  branch=$(git -C "$ROOT" symbolic-ref --short HEAD 2>/dev/null || true)
-  commits=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)
-  subject=$(git -C "$ROOT" log -1 --format=%s 2>/dev/null || true)
-  [ "$branch" = "bench" ] && [ "$commits" = "1" ] && [ "$subject" = "baseline" ]
-}
+case "$ROOT" in
+  /*) ;;
+  *) ROOT="$(cd "$(dirname "$ROOT")" && pwd)/$(basename "$ROOT")" ;;
+esac
 
 hidden_worktree_guard() {
-  local gl link name target shared gl_found link_found candidate found shared_from_path
+  local gl link name target shared gl_found link_found candidate found shared_from_path backup
   gl="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
   name="$(basename "$ROOT")-$(printf '%s' "$ROOT" | sha256sum | cut -c1-12).gitlink"
   link="$gl/$name"
+  backup="$ROOT.hidden-$(date +%Y%m%d-%H%M%S)-$$"
 
-  if ! hidden_baseline_checkout?; then
-    printf 'FATAL: %q has a .git directory and no harness/missions, but it is not a hidden bench baseline checkout; refusing to run without removal advice.\n' "$ROOT" >&2
-    exit 2
-  fi
-
-  printf 'FATAL: %q is an already hidden baseline checkout (standalone .git and no harness/missions); refusing to run.\n' "$ROOT" >&2
+  printf 'FATAL: %q has a .git directory and no harness/missions, so it is already hidden; refusing to run. Move it aside first, then recreate the worktree.\n' "$ROOT" >&2
 
   link_found=""
   if [ -f "$link" ]; then
@@ -66,12 +58,12 @@ hidden_worktree_guard() {
     if [ "$gl_found" != "$gl" ]; then
       printf 'A saved git link exists under a different BENCH_GITLINK_DIR (%q); refusing without removal.\n' "$gl_found" >&2
     fi
-    printf 'Recover it first, then run this script again:\n' >&2
     target=$(sed -n 's/^gitdir: //p' "$link_found" | head -1)
     shared=${target%%/.git/worktrees/*}
     if [ -n "$shared" ] && [ "$shared" != "$target" ] && [ -f "$shared/scripts/bench-lib.sh" ]; then
-      printf '  (cd %q && ROOT=%q BENCH_GITLINK_DIR=%q bash -c '\''source scripts/bench-lib.sh; bench_attach "$1"'\'' _ %q && git -C %q reset --hard HEAD && git -C %q clean -fdq)\n' \
-        "$shared" "$shared" "$gl_found" "$ROOT" "$ROOT" "$ROOT" >&2
+      printf 'Move the checkout aside, recreate it from the saved link, then run this script again:\n' >&2
+      printf '  mv -T -- %q %q && mkdir -p %q && (cd %q && ROOT=%q BENCH_GITLINK_DIR=%q bash -c '\''source scripts/bench-lib.sh; bench_attach "$1"'\'' _ %q) && git -C %q reset --hard HEAD && git -C %q clean -fdq\n' \
+        "$ROOT" "$backup" "$ROOT" "$shared" "$shared" "$gl_found" "$ROOT" "$ROOT" "$ROOT" >&2
       exit 2
     fi
     printf '  %q: link does not name a usable shared repository; refusing without removal.\n' "$link_found" >&2
@@ -81,11 +73,11 @@ hidden_worktree_guard() {
   shared_from_path=$(dirname "$(dirname "$ROOT")")
   if [ -f "$shared_from_path/scripts/bench-lib.sh" ] && [ -d "$shared_from_path/.git" ]; then
     printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of moving this checkout. Otherwise move the hidden checkout aside and recreate it:\n' "$ROOT" >&2
-    printf '  mv -- %q %q && git -C %q worktree prune && git -C %q worktree add --detach %q main\n' \
-      "$ROOT" "$ROOT.hidden-$(date +%Y%m%d)" "$shared_from_path" "$shared_from_path" "$ROOT" >&2
+    printf '  mv -T -- %q %q && git -C %q worktree prune && git -C %q worktree add --detach %q main\n' \
+      "$ROOT" "$backup" "$shared_from_path" "$shared_from_path" "$ROOT" >&2
   else
-    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of moving this checkout. Otherwise move it aside (mv -- %q %q.hidden-$(date +%%Y%%m%%d)), prune its shared repository (git worktree prune), and recreate it with git worktree add --detach %q main.\n' \
-      "$ROOT" "$ROOT" "$ROOT" "$ROOT" >&2
+    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of moving this checkout. Otherwise move it aside (mv -T -- %q %q), prune its shared repository (git worktree prune), and recreate it with git worktree add --detach %q main.\n' \
+      "$ROOT" "$ROOT" "$backup" "$ROOT" >&2
   fi
   exit 2
 }

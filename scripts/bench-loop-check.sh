@@ -305,7 +305,8 @@ AUTH_WILD=$(ROOT="$AUTH" BENCH_GITLINK_DIR="$S/gl-auth" bash -c '
 grep -q 'pattern that can match only in mid-path' <<< "$AUTH_WILD" ||
   fail "wildcard prefix refusal: $AUTH_WILD"
 
-# 7. bench-baseline-suite refuses an already hidden checkout and prints the recovery.
+# 7. saved-link hidden checkout: the printed line moves it aside, recreates it from the
+# saved link, and preserves edited and new files in the moved folder.
 WT2="$LOOPROOT/worktrees/hidden-wt"
 rm -rf "$WT2"
 git -C "$LOOPROOT" worktree add -q -B ws-hidden "$WT2" main || fail "hidden worktree"
@@ -317,20 +318,33 @@ cp -a "$REPO/scripts/." "$WT2/scripts/"
     bench_hide_and_baseline "$2" >/dev/null
   ' _ "$LOOPROOT" "$WT2"
 ) || fail "hide hidden worktree"
-if (cd "$LOOPROOT" && BENCH_ROOT="$WT2" BENCH_GITLINK_DIR="$S/gl-hidden" PATH="$S/stub:$PATH"     timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+echo "# edited after hide" >> "$WT2/scripts/bench-loop-check.sh"
+echo "new work after hide" > "$WT2/wip.txt"
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT2" BENCH_GITLINK_DIR="$S/gl-hidden" PATH="$S/stub:$PATH" \
+    timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
     > "$S/hidden.out" 2> "$S/hidden.err"); then
   fail "baseline suite accepted a hidden checkout"
 fi
-grep -q 'already hidden baseline checkout' "$S/hidden.err" || fail "hidden checkout message"
-grep -q 'Recover it first' "$S/hidden.err" || fail "hidden recovery heading"
+grep -q 'already hidden' "$S/hidden.err" || fail "hidden checkout message"
+grep -q 'Move the checkout aside' "$S/hidden.err" || fail "hidden recovery heading"
 grep -q 'bench_attach' "$S/hidden.err" || fail "hidden recovery command"
-(cd "$LOOPROOT" && ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-hidden" bash -c '
-  source scripts/bench-lib.sh
-  bench_attach "$1"
-' _ "$WT2" && git -C "$WT2" reset --hard HEAD >/dev/null 2>&1 && git -C "$WT2" clean -fdq) ||
-  fail "hidden recovery command failed"
-[ -f "$WT2/.git" ] && [ -d "$WT2/harness/missions" ] || fail "hidden worktree not recovered"
+! grep -q 'rm -rf' "$S/hidden.err" || fail "hidden recovery mentions rm -rf"
+hidden_advice=$(grep '^  mv -T -- ' "$S/hidden.err" | head -1 | sed 's/^  //')
+hidden_tail=" && mkdir -p $WT2 && (cd $LOOPROOT && ROOT=$LOOPROOT BENCH_GITLINK_DIR=$S/gl-hidden bash -c 'source scripts/bench-lib.sh; bench_attach \"\$1\"' _ $WT2) && git -C $WT2 reset --hard HEAD && git -C $WT2 clean -fdq"
+case "$hidden_advice" in
+  "mv -T -- $WT2 $WT2.hidden-"*"$hidden_tail") ;;
+  *) fail "hidden printed advice differs: $hidden_advice" ;;
+esac
+eval "$hidden_advice" || fail "hidden printed advice failed"
+hidden_backup=$(ls -d "$WT2.hidden-"* 2>/dev/null | head -1)
+[ -n "$hidden_backup" ] && [ -d "$hidden_backup" ] || fail "hidden checkout was not moved aside"
+grep -q 'edited after hide' "$hidden_backup/scripts/bench-loop-check.sh" || fail "edited file lost in moved folder"
+[ -f "$hidden_backup/wip.txt" ] || fail "new file lost in moved folder"
+[ -f "$WT2/.git" ] && [ -d "$WT2/harness/missions" ] || fail "hidden worktree not recreated"
+[ -z "$(git -C "$WT2" status --porcelain 2>/dev/null | head -1)" ] || fail "recreated hidden worktree not clean"
 git -C "$LOOPROOT" worktree remove --force "$WT2" >/dev/null 2>&1 || rm -rf "$WT2"
+rm -rf "$hidden_backup"
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hidden >/dev/null 2>&1 || true
 
 # 8. repeated hide keeps the third line even when the saved link is gone (link_text is initialised),
@@ -362,6 +376,8 @@ git -C "$LOOPROOT" worktree add -q -B ws-hidden-no-link "$WT4" main || fail "hid
   ' _ "$LOOPROOT" "$WT4"
 ) || fail "hide hidden-no-link worktree"
 rm -f "$S/gl-hidden-no-link"/*.gitlink
+echo "# edited no-link" >> "$WT4/scripts/bench-loop-check.sh"
+echo "new no-link" > "$WT4/wip.txt"
 if (cd "$LOOPROOT" && BENCH_ROOT="$WT4" BENCH_GITLINK_DIR="$S/gl-hidden-no-link" PATH="$S/stub:$PATH" \
     timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
     > "$S/hidden-no-link.out" 2> "$S/hidden-no-link.err"); then
@@ -374,16 +390,21 @@ grep -q 'worktree add --detach' "$S/hidden-no-link.err" ||
 ! grep -q 'rm -rf' "$S/hidden-no-link.err" || fail "hidden no-link advice mentions rm -rf"
 grep -q 'another BENCH_GITLINK_DIR' "$S/hidden-no-link.err" ||
   fail "hidden no-link advice does not mention another BENCH_GITLINK_DIR"
-backup="$WT4.hidden-$(date +%Y%m%d)"
-expected=$(printf 'mv -- %q %q && git -C %q worktree prune && git -C %q worktree add --detach %q main' \
-  "$WT4" "$backup" "$LOOPROOT" "$LOOPROOT" "$WT4")
-advice=$(grep '^  mv -- ' "$S/hidden-no-link.err" | sed 's/^  //')
-[ "$advice" = "$expected" ] || fail "hidden no-link advice differs from expected command: $advice"
-eval "$advice" || fail "hidden no-link printed advice failed"
-[ -d "$backup" ] || fail "printed advice did not move the hidden checkout aside"
+no_link_advice=$(grep '^  mv -T -- ' "$S/hidden-no-link.err" | head -1 | sed 's/^  //')
+no_link_tail=" && git -C $LOOPROOT worktree prune && git -C $LOOPROOT worktree add --detach $WT4 main"
+case "$no_link_advice" in
+  "mv -T -- $WT4 $WT4.hidden-"*"$no_link_tail") ;;
+  *) fail "hidden no-link advice differs: $no_link_advice" ;;
+esac
+eval "$no_link_advice" || fail "hidden no-link printed advice failed"
+no_link_backup=$(ls -d "$WT4.hidden-"* 2>/dev/null | head -1)
+[ -n "$no_link_backup" ] && [ -d "$no_link_backup" ] || fail "no-link checkout was not moved aside"
+grep -q 'edited no-link' "$no_link_backup/scripts/bench-loop-check.sh" || fail "no-link edited file lost"
+[ -f "$no_link_backup/wip.txt" ] || fail "no-link new file lost"
 [ -f "$WT4/.git" ] && [ -d "$WT4/harness/missions" ] || fail "printed advice did not recreate the worktree"
+[ -z "$(git -C "$WT4" status --porcelain 2>/dev/null | head -1)" ] || fail "recreated no-link worktree not clean"
 git -C "$LOOPROOT" worktree remove --force "$WT4" >/dev/null 2>&1 || rm -rf "$WT4"
-rm -rf "$backup"
+rm -rf "$no_link_backup"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hidden-no-link >/dev/null 2>&1 || true
 
@@ -398,7 +419,7 @@ git -C "$LOOPROOT" worktree add -q -B ws-hidden-other-gl "$WT5" main || fail "hi
     bench_hide_and_baseline "$2" >/dev/null
   ' _ "$LOOPROOT" "$WT5"
 ) || fail "hide hidden-other-gl worktree"
-if (cd "$LOOPROOT" && BENCH_ROOT="$WT5/" BENCH_GITLINK_DIR="$S/gl-other-B" PATH="$S/stub:$PATH" \
+if (cd "$LOOPROOT" && BENCH_ROOT="worktrees/hidden-other-gl/" BENCH_GITLINK_DIR="$S/gl-other-B" PATH="$S/stub:$PATH" \
     timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
     > "$S/hidden-other-gl.out" 2> "$S/hidden-other-gl.err"); then
   fail "baseline suite accepted a hidden checkout with another gitlink dir"
@@ -423,8 +444,9 @@ if (cd "$LOOPROOT" && BENCH_ROOT="$BAD" PATH="$S/stub:$PATH" \
     > "$S/not-baseline.out" 2> "$S/not-baseline.err"); then
   fail "baseline suite accepted a non-hidden .git directory"
 fi
-grep -q 'not a hidden bench baseline checkout' "$S/not-baseline.err" ||
+grep -q 'already hidden' "$S/not-baseline.err" ||
   fail "non-baseline guard message"
+grep -q 'mv -T --' "$S/not-baseline.err" || fail "non-baseline guard gives move-aside advice"
 ! grep -q 'rm -rf' "$S/not-baseline.err" || fail "non-baseline guard advises removal"
 
 echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + hidden guard)"
