@@ -25,7 +25,9 @@ criterion's hash and every mission's `criteria_lock`; missions approved before
 this change carry the old lock and stored wording and must not be started or
 resumed for the answer-check tickets. The observation still keeps the expected
 texts for grading and person-readable detail; the agent sees only the neutral
-wording and reason.
+wording and reason. Clause evidence rows carry `criterion_version`; the reader
+takes the newest version per case, so version 1 and version 2 rows are never
+pooled.
 
 ## Design
 

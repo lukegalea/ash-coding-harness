@@ -133,11 +133,12 @@ defmodule Harness.Mission.SelfCheckTest do
     verdict = %{
       "verdict" => "not_met",
       "criteria" => [
-        %{"id" => "T/AC-1", "verdict" => "met", "stage" => "observed"},
-        %{"id" => "T/AC-2", "verdict" => "not_met", "stage" => "observed"},
-        %{"id" => "T/AC-3", "verdict" => "insufficient", "stage" => "judged"},
+        %{"id" => "T/AC-1", "version" => 1, "verdict" => "met", "stage" => "observed"},
+        %{"id" => "T/AC-2", "version" => 2, "verdict" => "not_met", "stage" => "observed"},
+        %{"id" => "T/AC-3", "version" => 1, "verdict" => "insufficient", "stage" => "judged"},
         %{
           "id" => "T/AC-4",
+          "version" => 2,
           "verdict" => "met",
           "kind" => "judged",
           "cited" => ["atom-1"],
@@ -145,6 +146,7 @@ defmodule Harness.Mission.SelfCheckTest do
         },
         %{
           "id" => "T/AC-5",
+          "version" => 1,
           "verdict" => "insufficient",
           "kind" => "judged",
           "judged" => [%{"citation_error" => "cited [:atom-9], outside the shortlist"}]
@@ -182,7 +184,38 @@ defmodule Harness.Mission.SelfCheckTest do
     assert Map.has_key?(by_id["T/AC-1"], "stamp")
     assert by_id["T/AC-1"]["repairs"] == 2
     assert by_id["T/AC-3"]["repairs"] == 2
+    assert by_id["T/AC-1"]["criterion_version"] == 1
+    assert by_id["T/AC-2"]["criterion_version"] == 2
 
+    File.rm(path)
+  end
+
+  test "newer criterion versions supersede older rows for the same case" do
+    path = Harness.TestTmp.dir("self-check-versioned") <> ".jsonl"
+
+    rows = [
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "not_met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "insufficient",
+        "criterion_version" => 1
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert Evidence.read(path) == %{{[:check_each], "T/AC-1"} => :met}
     File.rm(path)
   end
 
