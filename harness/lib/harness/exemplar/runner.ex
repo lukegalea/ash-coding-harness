@@ -142,10 +142,16 @@ defmodule Harness.Exemplar.Runner do
     end
   end
 
-  defp model_calls(run) do
+  @doc """
+  The run's model calls: the agent's own calls (the run id in `caller`) and the
+  judge's (`run_id` on the row), so the report's count and list-price cost include
+  judging.
+  """
+  @spec model_calls(%{required(:id) => String.t()}) :: map()
+  def model_calls(run) do
     calls =
       Harness.ModelCall
-      |> Ash.Query.filter(contains(caller, ^run.id))
+      |> Ash.Query.filter(contains(caller, ^run.id) or run_id == ^run.id)
       |> Ash.read!(authorize?: false)
 
     %{

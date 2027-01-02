@@ -29,40 +29,42 @@ defmodule Harness.Mission.Judge do
   alias AshAcceptance.AgentRun.Judged
   alias AshAcceptance.Judge, as: AcceptanceJudge
   alias AshAgent.Mission.DoneCondition
+  alias Harness.Mission.Judge.Runs
 
   @doc """
   The verdict entry of `criterion` over the run's evidence (see the moduledoc).
 
-  The run's id is bound for the judge's duration (the process dictionary, handed on to
-  the judge's decision tasks by `Harness.Exemplar.Judge.Chat`), so each judge call the
-  chat adapter makes is journaled as a `Harness.ModelCall` row in the run's caller
-  namespace and the run's cost surface includes judging.
+  The run's id is bound for the judge's duration (`Harness.Mission.Judge.Runs`),
+  so the judge's model calls are journaled against the run and the run's cost
+  surface includes judging.
   """
   @spec verdict(map(), Ash.Resource.record() | nil, keyword()) :: map()
   def verdict(criterion, run, opts) do
-    with_judge_run(run, fn ->
-      case fetch() do
-        :off ->
-          DoneCondition.unjudged(criterion)
+    case run_id(run) do
+      nil ->
+        judge(criterion, opts)
 
-        {:error, reason} ->
-          insufficient(criterion, "the judge is unavailable: #{reason}")
+      id ->
+        Runs.put(id)
 
-        {:ok, judge} ->
-          judge_over(judge, criterion, opts)
-      end
-    end)
+        try do
+          judge(criterion, opts)
+        after
+          Runs.delete()
+        end
+    end
   end
 
-  defp with_judge_run(run, fun) do
-    previous = Process.put(:harness_judge_run, run_id(run))
+  defp judge(criterion, opts) do
+    case fetch() do
+      :off ->
+        DoneCondition.unjudged(criterion)
 
-    try do
-      fun.()
-    after
-      if previous == nil,
-        do: Process.delete(:harness_judge_run),
-        else: Process.put(:harness_judge_run, previous)
+      {:error, reason} ->
+        insufficient(criterion, "the judge is unavailable: #{reason}")
+
+      {:ok, judge} ->
+        judge_over(judge, criterion, opts)
     end
   end
 

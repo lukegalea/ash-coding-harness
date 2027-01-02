@@ -41,6 +41,10 @@ defmodule Harness.Application do
       {Task.Supervisor, name: Harness.Mission.PostLimit.TaskSupervisor},
       # Runs the bounded promotion judge seam recording off the caller's link.
       {Task.Supervisor, name: Harness.Promotion.Judged.TaskSupervisor},
+      # Owns the judge-run table: which run a judge call belongs to.
+      Harness.Mission.Judge.Runs,
+      # Writes the judge's model-call journal rows off the judge's timeout.
+      {Task.Supervisor, name: Harness.Exemplar.Judge.TaskSupervisor},
       # The bus run events are published on (`Harness.Events`).
       {Phoenix.PubSub, name: Harness.PubSub},
       # The telemetry spine: the batching span writer

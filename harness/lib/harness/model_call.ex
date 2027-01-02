@@ -31,6 +31,15 @@ defmodule Harness.ModelCall do
       constraints(max_length: 255)
     end
 
+    # The run a judge call belongs to (`Harness.Mission.Judge.Runs`, set by
+    # `Harness.Exemplar.Judge.Chat`): the agent's own calls carry the run id in
+    # `caller` (`run:<id>:<seq>`) and leave this nil.
+    attribute :run_id, :uuid do
+      public?(true)
+      writable?(true)
+      allow_nil?(true)
+    end
+
     attribute :model, :string do
       public?(true)
       writable?(true)
@@ -182,7 +191,7 @@ defmodule Harness.ModelCall do
       description("Open a journal row for a call in flight.")
       # Params, not arguments: Ash 3.37 arguments have no attribute mapping,
       # so the caller's %{caller:, model:, input:} map must hit accept.
-      accept([:caller, :model, :input, :attempt, :reasoning_cap])
+      accept([:caller, :model, :input, :attempt, :reasoning_cap, :run_id])
     end
 
     update :finalize do
