@@ -28,9 +28,11 @@ checks) green on the new pin. A pin is never moved to a branch head that is not 
 2027-01-02: `ash_acceptance` `6f7bbc6` → `a9388fe` and `ash_agent` `c8f363b` → `5a84d8e` — the
 BusinessExemplar's engine gaps that were small: `#69` a failed probe's reason carries the tail of its
 output (ash_acceptance#66); `#70` the verdict system text follows the evidence source (#68); `#140` a
-judged criterion's entry keeps the judge's cited atoms and results (ash_agent#139). Additive and
-defaulted; the contract pin for ash_agent moves with the table. Upstream: lukegalea/ash_acceptance#69,
-#70 and lukegalea/ash_agent#140, CI green.
+judged criterion's entry keeps the judge's cited atoms and results (ash_agent#139). The range also
+includes `ash_agent` `#135` (loop guards restart after each user turn) and `ash_acceptance` `#64`
+(text observations check every list). Additive and defaulted; the contract pin for ash_agent moves
+with the table. Upstream: lukegalea/ash_acceptance#69, #70, #64 and lukegalea/ash_agent#140, #135,
+CI green.
 
 2027-01-01: `ash_agent` `87abaf6` → `c8f363b` — `#134`: delegate's amount descriptions say
 that leaving a meter out gives the most and a refusal says how to ask again; the lead
