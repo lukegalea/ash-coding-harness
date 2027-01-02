@@ -195,6 +195,19 @@ defmodule Harness.Spike.AshRepoTest do
       assert {:error, "promote requires a landed change"} =
                SpikeRepo.promote(declared, change, forge: fn _ -> {:ok, %{}} end)
 
+      before_land = git!(repo, ["rev-parse", "main"])
+
+      assert {:error, side_reason} =
+               SpikeRepo.change_rebase(declared, change, base_branch: "side")
+
+      assert side_reason =~ "declared default branch"
+      assert git!(repo, ["rev-parse", "main"]) == before_land
+
+      changed_provider = %{declared | provider: "forgejo"}
+
+      assert {:error, "the change belongs to another repository declaration"} =
+               SpikeRepo.change_rebase(changed_provider, change)
+
       assert {:ok, %SpikeRepo.Landing{} = landing} = SpikeRepo.change_rebase(declared, change)
       assert landing.branch == "main"
       assert landing.commit == git!(repo, ["rev-parse", "main"])
@@ -203,12 +216,46 @@ defmodule Harness.Spike.AshRepoTest do
       assert landing.receipt.base_gate == "red"
       refute File.dir?(change.path)
 
-      other = %{declared | default_branch: "release"}
+      for {field, value} <- [
+            {:checkout, Path.join(declared.checkout, "other")},
+            {:provider, "forgejo"},
+            {:org, "other-org"},
+            {:repository, "other-repo"},
+            {:default_branch, "release"}
+          ] do
+        other = Map.put(declared, field, value)
 
-      assert {:error, "the landing belongs to another repository declaration"} =
-               SpikeRepo.promote(other, landing,
+        assert {:error, "the landing belongs to another repository declaration"} =
+                 SpikeRepo.promote(other, landing,
+                   forge: fn _ -> flunk("forge must not be called") end
+                 )
+      end
+
+      assert {:error, branch_reason} =
+               SpikeRepo.promote(declared, %{landing | branch: "side"},
                  forge: fn _ -> flunk("forge must not be called") end
                )
+
+      assert branch_reason =~ "declared default branch"
+
+      Ecto.Adapters.SQL.query!(
+        EctoRepo,
+        "UPDATE drive_landings SET branch = 'side' WHERE run_id::text = $1",
+        [change.run_id]
+      )
+
+      assert {:error, receipt_reason} =
+               SpikeRepo.promote(declared, landing,
+                 forge: fn _ -> flunk("forge must not be called") end
+               )
+
+      assert receipt_reason =~ "declared default branch"
+
+      Ecto.Adapters.SQL.query!(
+        EctoRepo,
+        "UPDATE drive_landings SET branch = 'main' WHERE run_id::text = $1",
+        [change.run_id]
+      )
 
       test_pid = self()
 
@@ -413,17 +460,19 @@ defmodule Harness.Spike.AshRepoTest do
     File.rm(msg <> ".sig")
     File.write!(msg, text)
 
-    {_, 0} =
-      System.cmd(
-        "ssh-keygen",
-        ["-Y", "sign", "-n", "harness-landing", "-f", Path.join(dir, "owner_ed25519"), msg],
-        stderr_to_stdout: true
-      )
+    try do
+      {_, 0} =
+        System.cmd(
+          "ssh-keygen",
+          ["-Y", "sign", "-n", "harness-landing", "-f", Path.join(dir, "owner_ed25519"), msg],
+          stderr_to_stdout: true
+        )
 
-    signature = File.read!(msg <> ".sig")
-    File.rm(msg)
-    File.rm(msg <> ".sig")
-    signature
+      File.read!(msg <> ".sig")
+    after
+      File.rm(msg)
+      File.rm(msg <> ".sig")
+    end
   end
 
   defp run_workspace_id!(run_id) do
@@ -440,16 +489,27 @@ defmodule Harness.Spike.AshRepoTest do
   defp cleanup_repo_task(version_id) do
     id = Ecto.UUID.dump!(version_id)
 
-    for sql <- [
-          "DELETE FROM drive_acceptances WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
-          "DELETE FROM drive_landings WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
-          "DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
-          "DELETE FROM workspaces WHERE id IN (SELECT subject_id::uuid FROM runs WHERE agent_version_id = $1 AND subject_type = 'Harness.Mission.Workspace')",
-          "DELETE FROM runs WHERE agent_version_id = $1",
-          "DELETE FROM agent_missions WHERE agent_version_id = $1",
-          "DELETE FROM agent_versions WHERE id = $1"
-        ] do
-      Ecto.Adapters.SQL.query(EctoRepo, sql, [id])
+    sqls = [
+      "DELETE FROM evidence WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+      "DELETE FROM drive_acceptances WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+      "DELETE FROM drive_landings WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+      "DELETE FROM agent_steps WHERE run_id IN (SELECT id FROM runs WHERE agent_version_id = $1)",
+      "DELETE FROM workspaces WHERE id IN (SELECT subject_id::uuid FROM runs WHERE agent_version_id = $1 AND subject_type = 'Harness.Mission.Workspace')",
+      "DELETE FROM runs WHERE agent_version_id = $1",
+      "DELETE FROM agent_missions WHERE agent_version_id = $1",
+      "DELETE FROM agent_versions WHERE id = $1"
+    ]
+
+    try do
+      Ecto.Adapters.SQL.transaction(EctoRepo, fn ->
+        Enum.each(sqls, fn sql ->
+          Ecto.Adapters.SQL.query!(EctoRepo, sql, [id])
+        end)
+      end)
+    rescue
+      _ -> :ok
+    catch
+      _, _ -> :ok
     end
   end
 

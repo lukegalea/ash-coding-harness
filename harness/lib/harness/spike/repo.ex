@@ -172,40 +172,23 @@ defmodule Harness.Spike.Repo do
           | {:busy, map()}
           | {:error, String.t()}
   def change_rebase(%__MODULE__{} = repo, %Change{} = change, opts \\ []) do
-    if change.repo.checkout != repo.checkout or
-         change.repo.default_branch != repo.default_branch do
-      {:error, "the change belongs to another repository declaration"}
+    with :ok <- check_declaration(repo, change.repo, "change"),
+         :ok <- check_requested_branch(repo, opts),
+         land_opts =
+           opts
+           |> Keyword.put(:task, change.task_text)
+           |> Keyword.put(:base_branch, repo.default_branch),
+         {:ok, %{commit: commit, branch: branch}} <- Drive.land(change.run_id, land_opts),
+         :ok <- check_landed_branch(repo, branch),
+         {:ok, receipt} <- receipt_for(change, commit),
+         :ok <- check_receipt_branch(repo, receipt) do
+      {:ok, %Landing{change: change, commit: commit, branch: branch, receipt: receipt}}
     else
-      land_opts =
-        opts
-        |> Keyword.put(:task, change.task_text)
-        |> Keyword.put_new(:base_branch, repo.default_branch)
-
-      case Drive.land(change.run_id, land_opts) do
-        {:ok, %{commit: commit, branch: branch}} ->
-          case Receipt.for_run(change.run_id) do
-            [receipt | _] when receipt.landed_commit == commit ->
-              {:ok, %Landing{change: change, commit: commit, branch: branch, receipt: receipt}}
-
-            [_ | _] ->
-              {:error, "the landing receipt does not match the landed commit #{commit}"}
-
-            [] ->
-              {:error, "no landing receipt was recorded for run #{change.run_id}"}
-          end
-
-        {:conflict, info} ->
-          {:conflict, info}
-
-        {:gate, info} ->
-          {:gate, info}
-
-        {:busy, info} ->
-          {:busy, info}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
+      {:conflict, info} -> {:conflict, info}
+      {:gate, info} -> {:gate, info}
+      {:busy, info} -> {:busy, info}
+      {:error, reason} -> {:error, reason}
+      other -> other
     end
   end
 
@@ -238,32 +221,30 @@ defmodule Harness.Spike.Repo do
   def promote(repo, landing, opts \\ [])
 
   def promote(%__MODULE__{} = repo, %Landing{change: %Change{repo: change_repo}} = landing, opts) do
-    if change_repo.checkout != repo.checkout or
-         change_repo.default_branch != repo.default_branch do
-      {:error, "the landing belongs to another repository declaration"}
-    else
-      with {:ok, receipt} <- verified_receipt(landing),
-           {:ok, forge} <- forge_sink(opts[:forge]) do
-        change = landing.change
+    with :ok <- check_declaration(repo, change_repo, "landing"),
+         {:ok, receipt} <- verified_receipt(landing),
+         :ok <- check_landed_branch(repo, landing.branch),
+         :ok <- check_receipt_branch(repo, receipt),
+         {:ok, forge} <- forge_sink(opts[:forge]) do
+      change = landing.change
 
-        request = %PromoteRequest{
-          provider: repo.provider,
-          repository: "#{repo.org}/#{repo.repository}",
-          base: repo.default_branch,
-          head: "harness/promote-" <> String.slice(change.run_id, 0, 8),
-          source_branch: landing.branch,
-          commit: landing.commit,
-          run_id: change.run_id,
-          title: title(change),
-          body: body(change, landing, receipt),
-          merge: false
-        }
+      request = %PromoteRequest{
+        provider: repo.provider,
+        repository: "#{repo.org}/#{repo.repository}",
+        base: repo.default_branch,
+        head: "harness/promote-" <> String.slice(change.run_id, 0, 8),
+        source_branch: landing.branch,
+        commit: landing.commit,
+        run_id: change.run_id,
+        title: title(change),
+        body: body(change, landing, receipt),
+        merge: false
+      }
 
-        case forge.(request) do
-          {:ok, response} -> {:ok, %{request: request, response: response, merged: false}}
-          {:error, reason} -> {:error, "forge sink refused the request: #{inspect(reason)}"}
-          other -> {:error, "forge sink returned an unexpected value: #{inspect(other)}"}
-        end
+      case forge.(request) do
+        {:ok, response} -> {:ok, %{request: request, response: response, merged: false}}
+        {:error, reason} -> {:error, "forge sink refused the request: #{inspect(reason)}"}
+        other -> {:error, "forge sink returned an unexpected value: #{inspect(other)}"}
       end
     end
   end
@@ -369,6 +350,65 @@ defmodule Harness.Spike.Repo do
     case Enum.find(Receipt.for_run(run_id), &(&1.landed_commit == commit)) do
       nil -> {:error, "no landing receipt matches commit #{commit}"}
       receipt -> {:ok, receipt}
+    end
+  end
+
+  defp same_declaration?(%__MODULE__{} = a, %__MODULE__{} = b) do
+    Enum.all?(
+      [:checkout, :provider, :org, :repository, :default_branch],
+      fn field -> Map.get(a, field) == Map.get(b, field) end
+    )
+  end
+
+  defp same_declaration?(_a, _b), do: false
+
+  defp check_declaration(repo, other, noun) do
+    if same_declaration?(repo, other) do
+      :ok
+    else
+      {:error, "the #{noun} belongs to another repository declaration"}
+    end
+  end
+
+  defp check_requested_branch(repo, opts) do
+    requested = Keyword.get(opts, :base_branch, repo.default_branch)
+
+    if requested == repo.default_branch do
+      :ok
+    else
+      {:error,
+       "a change can land only on the declared default branch #{repo.default_branch}, not #{requested}"}
+    end
+  end
+
+  defp check_landed_branch(repo, branch) do
+    if branch == repo.default_branch do
+      :ok
+    else
+      {:error,
+       "the landing branch #{branch} is not the declared default branch #{repo.default_branch}"}
+    end
+  end
+
+  defp check_receipt_branch(repo, receipt) do
+    if receipt.branch == repo.default_branch do
+      :ok
+    else
+      {:error,
+       "the landing receipt's branch #{receipt.branch} is not the declared default branch #{repo.default_branch}"}
+    end
+  end
+
+  defp receipt_for(%Change{run_id: run_id}, commit) do
+    case Receipt.for_run(run_id) do
+      [receipt | _] when receipt.landed_commit == commit ->
+        {:ok, receipt}
+
+      [_ | _] ->
+        {:error, "the landing receipt does not match the landed commit #{commit}"}
+
+      [] ->
+        {:error, "no landing receipt was recorded for run #{run_id}"}
     end
   end
 
