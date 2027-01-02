@@ -62,12 +62,14 @@ defmodule Harness.Mission.DoneCondition do
         Keyword.put(opts, :journey_criteria, journeys)
       )
 
-    answer_ids =
-      for c <- criteria, Catalogue.locator_criterion?(c), into: MapSet.new(), do: c["id"]
+    answer_observations =
+      for c <- criteria, Catalogue.locator_criterion?(c), into: %{} do
+        {c["id"], Catalogue.sensitive_observations(c)}
+      end
 
     verdict =
       verdict
-      |> neutral_answer_reasons(answer_ids)
+      |> neutral_answer_reasons(answer_observations)
       |> then(fn verdict ->
         if Exemplar.exemplar?(mission),
           do: Exemplar.enrich(verdict, run, mission),
@@ -82,21 +84,32 @@ defmodule Harness.Mission.DoneCondition do
   end
 
   # An answer criterion's observation carries the expected texts for grading;
-  # its verdict reason must not show them to the agent in a repair turn.
+  # its verdict reason must not show them to the agent in a repair turn. Other
+  # observations in the same criterion keep their reasons.
   @doc false
-  def neutral_answer_reasons(%{"criteria" => entries} = verdict, answer_ids)
+  def neutral_answer_reasons(%{"criteria" => entries} = verdict, answer_specs)
       when is_list(entries) do
-    ids = MapSet.new(answer_ids)
+    specs =
+      if is_map(answer_specs) do
+        answer_specs
+      else
+        Map.new(List.wrap(answer_specs), &{&1, nil})
+      end
 
     entries =
       Enum.map(entries, fn
         %{"id" => id} = entry when is_binary(id) ->
-          if MapSet.member?(ids, id) do
-            entry
-            |> Map.put("detail", List.wrap(entry["reasons"]))
-            |> Map.put("reasons", [answer_reason(Map.get(entry, "verdict"))])
-          else
-            entry
+          case Map.fetch(specs, id) do
+            {:ok, observations} ->
+              original = List.wrap(entry["reasons"])
+              reasons = neutral_reasons(original, Map.get(entry, "verdict"), observations)
+
+              entry
+              |> Map.put("detail", original)
+              |> Map.put("reasons", reasons)
+
+            :error ->
+              entry
           end
 
         entry ->
@@ -106,7 +119,44 @@ defmodule Harness.Mission.DoneCondition do
     Map.put(verdict, "criteria", entries)
   end
 
-  def neutral_answer_reasons(verdict, _answer_ids), do: verdict
+  def neutral_answer_reasons(verdict, _answer_specs), do: verdict
+
+  defp neutral_reasons(reasons, verdict, observations) when is_list(observations) do
+    prefixes =
+      for %{"type" => type, "index" => index} <- observations,
+          is_binary(type),
+          is_integer(index),
+          do: "#{type} (#{index}) "
+
+    expected =
+      for o <- observations,
+          text <- List.wrap(o["expected"]),
+          is_binary(text),
+          do: text
+
+    patterns =
+      for o <- observations,
+          pattern <- [o["matches"]],
+          is_binary(pattern),
+          do: pattern
+
+    sensitive? = fn reason ->
+      is_binary(reason) and
+        (Enum.any?(prefixes, &String.starts_with?(reason, &1)) or
+           Enum.any?(expected, &String.contains?(reason, &1)) or
+           Enum.any?(patterns, &String.contains?(reason, &1)))
+    end
+
+    {sensitive, other} = Enum.split_with(reasons, sensitive?)
+
+    cond do
+      sensitive != [] -> [answer_reason(verdict) | other]
+      other != [] -> [answer_reason(verdict) | other]
+      true -> [answer_reason(verdict)]
+    end
+  end
+
+  defp neutral_reasons(_reasons, verdict, _observations), do: [answer_reason(verdict)]
 
   defp answer_reason("met"), do: "the answer responds completely to the ticket's question."
 

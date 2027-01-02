@@ -85,6 +85,10 @@ defmodule Harness.Execution do
       # Holds every file tool to the approved mission's `"paths"`.
       path_enforcer(Harness.Mission.PathScope)
     end
+
+    changes do
+      change(Harness.Mission.ValidateCriteria)
+    end
   end
 
   defmodule Run do

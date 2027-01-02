@@ -9,8 +9,10 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   criterion of a run ticket should be `:met`; a recorded table a person
   curates can say otherwise), and runs the search.
 
-  The last line wins per `{clauses, case}`: a bench may re-judge a case
-  under a repaired run, and the newest verdict is the evidence.
+  The last line wins per `{clauses, case}` within one criterion version; a
+  newer `criterion_version` supersedes older rows for that case, so versions
+  are never pooled. A bench may re-judge a case under a repaired run, and the
+  newest verdict within the newest version is the evidence.
   """
 
   alias Harness.Induction.JudgePrompts
@@ -26,12 +28,21 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
     |> Enum.reduce(%{}, fn line, table ->
       with {:ok, row} <- Jason.decode(line),
            {:ok, clauses, case, outcome} <- parse(row) do
-        Map.put(table, {clauses, case}, outcome)
+        version = criterion_version(row)
+
+        Map.update(table, {clauses, case}, {version, outcome}, fn
+          {current, old} when current > version -> {current, old}
+          _older -> {version, outcome}
+        end)
       else
         _unreadable -> table
       end
     end)
+    |> Map.new(fn {key, {_version, outcome}} -> {key, outcome} end)
   end
+
+  defp criterion_version(%{"criterion_version" => version}) when is_integer(version), do: version
+  defp criterion_version(_row), do: 0
 
   @doc """
   One decoded line, in the vocabulary: the clauses `Harness.Mission.Catalogue` declares and
