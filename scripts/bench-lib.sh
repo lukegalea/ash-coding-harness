@@ -46,7 +46,10 @@ BENCH_SCRIPTS_ALLOW=()
 BENCH_GITLINK_DIR="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
 export BENCH_GITLINK_DIR   # Harness.Mission.Checks.baseline_record_path/1 reads it
 
-bench_gitlink_path() { printf '%s/%s.gitlink' "$BENCH_GITLINK_DIR" "$(basename "$1")"; }
+bench_gitlink_path() {
+  printf '%s/%s-%s.gitlink' "$BENCH_GITLINK_DIR" "$(basename "$1")" \
+    "$(printf '%s' "$1" | sha256sum | cut -c1-12)"
+}
 bench_baseline_manifest_path() {
   printf '%s/%s-%s.baseline' "$BENCH_GITLINK_DIR" "$(basename "$1")" \
     "$(printf '%s' "$1" | sha256sum | cut -c1-12)"
