@@ -9,10 +9,10 @@ github.com can bootstrap them.
 
 | Repo | Pinned SHA | Branch at pin | mix.exs `elixir:` | Upstream (origin) |
 |---|---|---|---|---|
-| `ash_agent` | `32dfc3a09e427c159d440ccf3c285ef25ab7da73` | `main` (merge of #142, 2027-01-02: a mission's own `done_condition` decides its runs, the run resource's is the fallback; before it, #140, a judged criterion's entry keeps the judge's cited atoms and results; #134, 2026-12-31: delegate amounts say leaving one out gives the most and refusals say how to ask again; the provide seam (#130/#131), usage-rules check (#132) and docs (#133) are included) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
+| `ash_agent` | `dfa78d2ceec0bc0c333dc71ec13db16819709c6d` | `main` (merge of #141, 2027-01-02: stores a judge's account safely and within a bound, and cleans the steps of a verdict; also #143 independent-review status and #142 mission-level `done_condition` (already pinned at 32dfc3a); earlier #140 keeps a judged criterion's cited atoms and results; #134 delegate amounts; provide seam #130/#131, usage-rules check #132 and docs #133) | `~> 1.20` | `https://github.com/lukegalea/ash_agent.git` |
 | `ash_agent_tools` | `0ffe583` | `master` (merge of the #75 ref-pin drop, 2026-12-30: #75's describe_action effects + ash_agent behind the optional-concept gate; the needs/fails ref pin dropped after ash_agent#124 merged) | `~> 1.20` | `https://github.com/lukegalea/ash_agent_tools.git` |
 | `ash_judgments` | `48e86314833cdc5f68cb4440e626b04a0a67692c` | `main` (head after #85, 2026-12-30: the Acceptance verdict answers the instrument's confidence; a declared packet asks a companion extraction for its citations; citations asked as one choice per atom; every configuration read through `scoped_env`) | `~> 1.20` | `https://github.com/lukegalea/ash_judgments.git` |
-| `ash_acceptance` | `a9388fe51a5ac6cdbfdf25a5a9362bb9763d7f75` | `main` (head after #70, 2027-01-02: a failed probe's reason carries the tail of its output, bounded (#69); the verdict system text follows the evidence source (#70)) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
+| `ash_acceptance` | `59133fbac9ce4f9ab476f1e7e7a3c324c9cc84bf` | `main` (merge of #71, 2027-01-02: quote, bound and withhold a probe's output with `"withhold_output" => true`, record the verdict's system text; also #75 ChatCompletions adapter (not used by the harness yet), #74 independent-review status, #70 verdict system by source and #69 bounded probe-output reason) | `~> 1.18` | `https://github.com/lukegalea/ash_acceptance.git` |
 | `ash_asker` | `15585e6d346a56d2d895a4de834d8bb0aeb7feae` | `main` (head after #2, 2026-12-23: a second host proven in the package's own tests; the key shape the model is told follows the host's `parts`, byte-identical for the default; `Port.Command` takes a `:guard`; 40 tests) | `~> 1.20` | `https://github.com/lukegalea/ash_asker.git` |
 
 ## Moving a pin
@@ -24,6 +24,8 @@ the upstream issue it closes and shows the harness gate (`mix test`, the lint te
 checks) green on the new pin. A pin is never moved to a branch head that is not a merged commit.
 
 ## Pin log
+
+2027-01-02: `ash_acceptance` `a9388fe` → `59133fb` and `ash_agent` `32dfc3a` → `dfa78d2` — `ash_acceptance#71` lets a probe observation withhold its output (`withhold_output`), bounds and quotes it, and records the verdict's system text; this pin also brings `ash_acceptance#75` (the generic ChatCompletions adapter, not used by the harness yet because its confidence handling is being fixed) and `#74` (independent-review status). `ash_agent#141` stores a judge's account safely and within a bound and cleans the steps of a verdict; the pin also includes `#143` (independent-review status) and `#142` (mission-level `done_condition`, already pinned at `32dfc3a`). No mission may name its own `done_condition` yet. The harness sets `"withhold_output" => true` on the `ticket-check` probe of newly built missions and keeps its own stripping for older rows. CI green.
 
 2027-01-02: `ash_agent` `5a84d8e` → `32dfc3a` — the mission-level done-condition (ash_agent#137, #142): a mission's `done_condition` attribute decides its runs, validated and bound by the approval only when set; the stepper uses it over the run resource's. The harness maps need no change.
 

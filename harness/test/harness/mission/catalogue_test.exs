@@ -111,8 +111,39 @@ defmodule Harness.Mission.CatalogueTest do
     assert [%{"id" => "ticket-check", "script" => script, "hidden" => true}, %{"id" => "suite"}] =
              item.checks
 
+    assert [
+             %{
+               "observe" => [
+                 %{
+                   "type" => "probe",
+                   "check" => "ticket-check",
+                   "withhold_output" => true
+                 }
+               ]
+             }
+           ] = Enum.filter(item.criteria, &(&1["id"] == "m1-ash-bench/f1-note-priority/AC-check"))
+
     assert String.ends_with?(script, "m1-ash-bench/checks/f1.exs")
     assert Catalogue.checks_for(item.checks, item.criteria) == item.checks
+  end
+
+  test "the catalogue ticket-check probe withholds its output at the package level" do
+    {:ok, item} = Catalogue.item("m1-ash-bench/f1-note-priority")
+    criterion = Enum.find(item.criteria, &(&1["id"] == "m1-ash-bench/f1-note-priority/AC-check"))
+
+    run =
+      AshAcceptance.AgentRun.new!(%{
+        "id" => "r",
+        "agent" => "a",
+        "status" => "completed",
+        "checks" => [
+          %{"id" => "ticket-check", "kind" => "probe", "exit" => 1, "output" => "SECRET-TEXT"}
+        ]
+      })
+
+    result = AshAcceptance.AgentRun.Criterion.verdict(criterion, [run])
+    assert result["verdict"] == "not_met"
+    refute Enum.join(result["reasons"], " ") =~ "SECRET-TEXT"
   end
 
   @tag :needs_bench_dir
