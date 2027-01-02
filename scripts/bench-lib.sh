@@ -177,15 +177,15 @@ BENCH_PROTECTED_LINES=()
 
 bench_pattern_hidden() { # a protected pattern that intentionally matches bench-hidden paths only
   local pattern=$1 p prefix
-  case "$pattern" in scripts|scripts/) return 0 ;; esac
+  case "$pattern" in scripts|scripts/|scripts/*) return 0 ;; esac
   for p in "${BENCH_HIDE_PATHS[@]}"; do
     case "$p" in
       *[\*\?\[]*)
         prefix=${p%%[\*\?\[]*}
-        case "$pattern" in "$prefix"*|"$p"*) return 0 ;; esac
+        case "$pattern" in "$prefix"*) return 0 ;; esac
         ;;
       *)
-        case "$pattern" in "$p"|"$p"/*|"$p"*) return 0 ;; esac
+        case "$pattern" in "$p"|"$p"/*) return 0 ;; esac
         ;;
     esac
   done
@@ -243,7 +243,11 @@ bench_hide_scripts() {
 bench_attach() {
   local wt=$1 link
   link=$(bench_gitlink_path "$wt")
-  [ -f "$link" ] || return 0
+  if [ -f "$wt/.git" ] && [ ! -f "$link" ]; then return 0; fi
+  if [ ! -f "$link" ]; then
+    echo "bench_attach: no stashed git link for $wt" >&2
+    return 1
+  fi
   rm -rf "${wt:?}/.git"
   mv "$link" "$wt/.git"
   # The shared repository may have pruned this worktree's admin entry while
@@ -303,7 +307,8 @@ bench_authority() {
   local wt=$1 base=$2 protected=$3 expected=${4:-${BENCH_MANIFEST_HASH:-}}
   local problem manifest manifest_hash fields entry mode want path abs current current_hash changed
   local -a g=() flagged=() protected_lines=() manifest_paths=()
-  local hit commits
+  local -A seen=()
+  local hit commits rel f
 
   problem=$(protected_list_problem "$protected")
   if [ -n "$problem" ]; then echo "$problem"; return 0; fi
@@ -336,6 +341,7 @@ bench_authority() {
   while IFS= read -r -d '' mode && IFS= read -r -d '' want && IFS= read -r -d '' path; do
     [ -n "$path" ] || continue
     manifest_paths+=("$path")
+    seen["$path"]=1
   done < "$manifest"
   if [ "${#manifest_paths[@]}" -eq 0 ]; then
     echo "trusted baseline manifest is short"; return 0
@@ -429,6 +435,17 @@ bench_authority() {
       fi
     done
   fi
+
+  # Files added under a protected path after the baseline are found on disk, without
+  # git's index or ignore rules. This also catches a new file that was git-added.
+  while IFS= read -r -d '' f; do
+    rel=${f#"$wt"/}
+    [ -n "$rel" ] || continue
+    [ -n "${seen[$rel]:-}" ] && continue
+    bench_path_protected "$rel" || continue
+    hit="${hit:+$hit
+}$rel"
+  done < <(find "$wt" \( -name .git -o -name deps -o -name _build -o -name vendor \) -prune -o \( -type f -o -type l \) -print0 2>/dev/null)
 
   [ -n "$hit" ] && echo "protected paths touched: $hit"
   return 0

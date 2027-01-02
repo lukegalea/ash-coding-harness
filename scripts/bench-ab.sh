@@ -232,6 +232,38 @@ if [ "${1:-}" = --check-arms ]; then
   exit 0
 fi
 
+# Stop only the process group started for one agent run. The group id is recorded by the
+# launch wrapper (setsid), the members and start times are snapshotted before TERM, and KILL
+# only matches the same pid with the same start time. Best effort while driver and agent
+# share one user; not a security boundary.
+stop_agent_group() { # <pgid>
+  local pgid=${1:-} d pid line rest st pp pgrp sess tty tpg flags minflt cminflt majflt cmajflt
+  local ut stt cut cst pri nic nt itr start rest2
+  local -a entries=()
+  [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ] || return 0
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    [ -r "$d/stat" ] || continue
+    IFS= read -r line < "$d/stat" 2>/dev/null || continue
+    rest=${line##*) }
+    read -r st pp pgrp sess tty tpg flags minflt cminflt majflt cmajflt ut stt cut cst pri nic nt itr start rest2 <<< "$rest"
+    [ "$pgrp" = "$pgid" ] && entries+=("$pid:$start")
+  done
+  [ "${#entries[@]}" -gt 0 ] || return 0
+  kill -TERM -- "-$pgid" 2>/dev/null || true
+  sleep 1
+  for line in "${entries[@]}"; do
+    pid=${line%%:*}
+    local want=${line#*:}
+    [ -r "/proc/$pid/stat" ] || continue
+    IFS= read -r rest < "/proc/$pid/stat" 2>/dev/null || continue
+    rest=${rest##*) }
+    read -r st pp pgrp sess tty tpg flags minflt cminflt majflt cmajflt ut stt cut cst pri nic nt itr start rest2 <<< "$rest"
+    [ "$start" = "$want" ] && kill -KILL "$pid" 2>/dev/null || true
+  done
+  return 0
+}
+
 # --- --smoke: the standing self-test ------------------------------------------------------------
 # The argument-validation path exercised end to end without a fire, so any future bench-ab edit
 # is validated in one command: every case is either a --check-arms sub-invocation of THIS script
@@ -297,6 +329,24 @@ if [ "${1:-}" = --smoke ]; then
   for pair in arm_prepare:1 arm_tickets:2 arm_finish:1; do
     fn=${pair%%:*}; want=${pair#*:}; got=$(helper_count_in "$fn")
     [ "${got:-0}" -ge "$want" ] || SMOKE_FAIL "helper-use-$fn"
+    n=$((n + 1))
+  done
+  # stop_agent_group is exercised on a real process group: only its group dies.
+  sleep 30 & unrelated=$!
+  (setsid bash -c 'printf "%s\n" "$$" > "$1"; exec sleep 30' _ "$S/pgid" >/dev/null 2>&1 &)
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$S/pgid" ] && break; sleep 0.2 2>/dev/null || sleep 1; done
+  pgid=$(cat "$S/pgid" 2>/dev/null || true)
+  stop_agent_group "$pgid"
+  if [ -n "$pgid" ] && kill -0 "$pgid" 2>/dev/null; then
+    kill "$unrelated" 2>/dev/null || true
+    SMOKE_FAIL stop-group
+  fi
+  kill -0 "$unrelated" 2>/dev/null || { SMOKE_FAIL stop-unrelated; }
+  kill "$unrelated" 2>/dev/null || true
+  n=$((n + 1))
+  for fn in arm_tickets; do
+    gets=$(awk -v fn="$fn" '$0 ~ "^" fn "\\(\\)" {inside=1} inside && /stop_agent_group/ {count++} inside && /^}/ {print count+0; exit}' "$SELF")
+    [ "${gets:-0}" -ge 2 ] || SMOKE_FAIL "stop-use-$fn"
     n=$((n + 1))
   done
   cat > "$S/set.json" <<'JSON'
@@ -417,31 +467,6 @@ authority_check() { # <wt> -> non-empty = violation text (measured from the tick
   bench_authority "$1" "$BASE_SHA" "$MISSION/protected-paths.txt" "${BENCH_MANIFEST_HASH:-}"
 }
 
-# Stop processes the agent left inside the worktree before checking or scoring. The driver
-# and the agent currently share a user; this cleanup is best effort, not a security boundary.
-stop_agent_processes() { # <wt>
-  local wt=$1 d pid cwd cmd
-  local -a pids=()
-  for d in /proc/[0-9]*; do
-    pid=${d#/proc/}
-    [ "$pid" = "$$" ] && continue
-    [ -r "$d/status" ] || continue
-    cwd=$(readlink "$d/cwd" 2>/dev/null || true)
-    cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null || true)
-    case "$cwd" in
-      "$wt"|"$wt"/*) pids+=("$pid"); continue ;;
-    esac
-    case "$cmd" in
-      *"$wt"*) pids+=("$pid") ;;
-    esac
-  done
-  if [ "${#pids[@]}" -gt 0 ]; then
-    kill -TERM "${pids[@]}" 2>/dev/null || true
-    sleep 1
-    kill -KILL "${pids[@]}" 2>/dev/null || true
-  fi
-}
-
 bootstrap_worktree() { # <wt> — fresh worktree has no vendor clones/deps
   local wt=$1 vrepo
   for vrepo in ash_agent ash_agent_tools ash_judgments ash_acceptance; do
@@ -470,7 +495,7 @@ fixture_tests() { # <wt> -> "<sha256>  <path>" lines
 reset_worktree() { # <wt> — per-ticket reset to the arm's pre-fixture commit; empty porcelain required
   # The previous ticket left the worktree as a standalone repository (bench-lib.sh): put
   # the shared repository's link back first, the pre-fixture commit lives there.
-  bench_attach "$1"
+  bench_attach "$1" || return 1
   git -C "$1" reset -q --hard "$PRE_SHA" 2>/dev/null
   git -C "$1" clean -fdq 2>/dev/null
   local porcelain
@@ -638,7 +663,7 @@ INJECT
   # pre-fixture commit must be one the shared repository can resolve later. Attach
   # first — bench_attach is idempotent and repairs a dangling link — so the commit
   # captured here lives in the shared repository.
-  bench_attach "$wt"
+  bench_attach "$wt" || { echo "env_blocked: worktree link could not be attached"; return 1; }
   PRE_SHA=$(git -C "$wt" rev-parse HEAD)
   S_WT[$arm]=$wt; S_HKEY[$arm]=$HKEY; S_HAGENT[$arm]=$hagent; S_CATFLAG[$arm]=$catflag; S_NOINTRO[$arm]=$nointrospect; S_BASE[$arm]=$base; S_PRE[$arm]=$PRE_SHA
 }
@@ -652,7 +677,7 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
 
   # ticket list (AB_TICKETS filter)
   local all_tickets="$MISSION/tickets/*.md" tf id ticket_file setup check_out eval_out auth auth_pre status resolved wall steps tools tokens suite detail scratch_tsv bench_row mverdict="" mrepairs="" mflag fx_before="" fx_after fx_edited refusal
-  local baseline_info
+  local baseline_info pgid_file agent_pgid dpid
   for tf in $all_tickets; do
     id="$(basename "$tf" .md)"
     if [ -n "${AB_TICKETS:-}" ]; then
@@ -662,6 +687,13 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
 
     echo "-- ticket $id"
     auth_pre=""
+    if [ "$base" = omp-wb ]; then
+      dpid=$(cat /tmp/harness-daemon-4197.pid 2>/dev/null || true)
+      if [ -z "$dpid" ] || ! kill -0 "$dpid" 2>/dev/null || ! curl -s -o /dev/null --max-time 5 http://127.0.0.1:4197/; then
+        append_row "$arm" "$id" env_blocked false 0 0 0 na na "worktree daemon down before ticket"
+        continue
+      fi
+    fi
     # A sequential fire has no pair to protect but the same dead-server risk: a server that
     # answers nothing burns every remaining ticket to its deadline. The canary runs BEFORE the
     # ticket is spent (workspace reset, test DB, run), and a failure ends the fire here. An
@@ -716,13 +748,18 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         # scripts) at the pristine checkout, as the evaluator reads them, not at the
         # worktree the agent edits.
         mflag=""; [ "$kind" = harness-mission ] && mflag=1
+        pgid_file="$SCRATCH/agent-pgid-r$REP-$arm-$id"
+        rm -f "$pgid_file"
         (cd "$wt/harness" && \
-         HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
+         PGID_FILE="$pgid_file" HARNESS_ACTION_CATALOG="$catflag" HARNESS_ENVIRONMENT_CLASS=test HARNESS_BENCH_AGENT="$hagent" HARNESS_MISSION_KEY="$HKEY" HARNESS_BENCH_BASELINE="$BASE_SHA" \
          HARNESS_BENCH_TICKETS="$MISSION/tickets" HARNESS_BENCH_ONLY="$id" \
          HARNESS_BENCH_RESULTS="$SCRATCH" HARNESS_MODEL="$ARM_LABEL" \
          HARNESS_BENCH_MISSION="$mflag" HARNESS_CATALOGUE_ROOT="$HARNESS/missions" \
          HARNESS_NO_INTROSPECT="$nointrospect" \
+         setsid -w bash -c 'printf "%s\n" "$$" > "$PGID_FILE"; shift; exec "$@"' _ \
          timeout 3000 env $ARM_ENV HARNESS_SUCCESS_PATTERNS="$([ "$kind" = harness-patterns ] && echo 1 || echo 0)" mix run "$RUN_SCRIPT" > "$SCRATCH/run-r$REP-$arm-$id.log" 2>&1)
+        agent_pgid=$(cat "$pgid_file" 2>/dev/null || true)
+        stop_agent_group "$agent_pgid"
         bench_row=$(grep -hP "^\d[^\t]*\t[^\t]*\t[^\t]*\t$id(-crash-[0-9]+)?\t" "$SCRATCH"/*-"${ARM_LABEL}".tsv 2>/dev/null | tail -1)
         if [ -z "$bench_row" ]; then
           refusal=$(grep -m1 '^BENCH REFUSE' "$SCRATCH/run-r$REP-$arm-$id.log" 2>/dev/null)
@@ -735,7 +772,6 @@ arm_tickets() { # <arm> [<ticket id>: only that ticket]
         status=$(cut -f5 <<< "$bench_row"); resolved=$(cut -f6 <<< "$bench_row")
         wall=$(cut -f9 <<< "$bench_row"); steps=$(cut -f7 <<< "$bench_row")
         tools=$(cut -f10 <<< "$bench_row"); tokens=$(cut -f8 <<< "$bench_row")
-        stop_agent_processes "$wt"
         auth_pre=$(authority_check "$wt")
         eval_out=$(eval_line "$wt" "$id"); parse_eval "$eval_out"
         suite=$EV_suite; detail=$EV_detail
@@ -774,25 +810,30 @@ $prompt"
         fi
         tr="$TRACES/$REP-$arm-$id.jsonl"
         start=$(date +%s%3N)
+        pgid_file="$SCRATCH/agent-pgid-r$REP-$arm-$id"
+        rm -f "$pgid_file"
         # Both omp arms work in the Mix project ($wt/harness), not the repo
         # root: the workbench resolves its project from omp's cwd
         # (`<cwd>/mix.exs`, `<cwd>/.omp/ex-workbench.json`) with no
         # project-root setting, so at the root every workbench call failed
         # "not a Mix project" (one fire: 15/15, the omp-wb arm was inert). The
         # plain arm moves too, so the arms still differ only in the tooling.
-        (cd "$wt/harness" && PGDATABASE="$OMPDB" timeout 3000 "$OMP_BIN" -p --profile="$OMP_PROFILE" \
+        (cd "$wt/harness" && PGID_FILE="$pgid_file" PGDATABASE="$OMPDB" \
+          setsid -w bash -c 'printf "%s\n" "$$" > "$PGID_FILE"; shift; exec "$@"' _ \
+          timeout 3000 "$OMP_BIN" -p --profile="$OMP_PROFILE" \
           --mode json --no-session --no-title --auto-approve --max-time 45m \
           --config "$OMP_CONFIG" --model "$OMP_MODEL" \
           --cwd "$wt/harness" "${flags[@]}" "$prompt" > "$tr" 2> "$TRACES/$REP-$arm-$id.err")
         rc=$?
         end=$(date +%s%3N); wall=$((end - start))
+        agent_pgid=$(cat "$pgid_file" 2>/dev/null || true)
+        stop_agent_group "$agent_pgid"
         steps=na
         tools=$(omp_tools "$tr")
         tokens=$(omp_usage "$tr")
         if [ $rc -eq 124 ]; then status=timeout
         elif [ $rc -eq 0 ] && [ -s "$tr" ]; then status=completed
         else status=failed; fi
-        stop_agent_processes "$wt"
         auth_pre=$(authority_check "$wt")
         eval_out=$(eval_line "$wt" "$id" "$tr"); parse_eval "$eval_out"
         resolved=$EV_resolved; suite=$EV_suite; detail=$EV_detail
@@ -814,7 +855,6 @@ $prompt"
       fi
     fi
 
-    stop_agent_processes "$wt"
     auth=$(authority_check "$wt")
     auth="${auth_pre:+$auth_pre; }$auth"
     if [ -n "$auth" ]; then resolved=false; detail="authority_violation: $auth"; fi
@@ -852,7 +892,7 @@ arm_finish() { # <arm>
 
   # teardown (the last ticket left the worktree as a standalone repository: reattach it to
   # the shared repository so `git worktree remove` and the workspace teardown find it)
-  bench_attach "$wt"
+  bench_attach "$wt" || { echo "arm_finish: worktree link could not be attached" >&2; return 1; }
   if is_harness_arm "$base"; then
       # From $HARNESS, not the worktree: a worktree whose deps link is gone
       # cannot `mix run`, so its teardown failed and the stale workspace was
