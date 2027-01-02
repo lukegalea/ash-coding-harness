@@ -111,7 +111,7 @@ defmodule Harness.Execution.Identity do
   # A service principal: the automation actor the harness's one-role policies let act
   # (`roles: ["owner"]`) and the person-only acts still refuse (`type: :automation`),
   # built from the stored principal so `principal_of/1` reads it back unchanged.
-  defp automation_actor(principal) do
+  defp service_actor(principal) do
     actor = %{id: principal.id, type: :automation, roles: ["owner"]}
 
     actor =
@@ -200,7 +200,7 @@ defmodule Harness.Execution.Identity do
 
   def requester_for(%{executing_principal: %{type: :automation, id: id} = principal})
       when is_binary(id) do
-    {:ok, automation_actor(principal)}
+    {:ok, service_actor(principal)}
   end
 
   def requester_for(_other) do
