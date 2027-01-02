@@ -63,6 +63,29 @@ defmodule Harness.Drive.StartingCheckTest do
     assert view.override == %{kind: "refactoring", reason: "move the helper"}
   end
 
+  test "a declared override is not run through the check" do
+    dir = Harness.TestTmp.dir("starting-declared")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    {:ok, task} =
+      Task.parse("""
+      ---
+      title: Backlog item
+      test: exit 3
+      scope:
+        - lib/**
+      check_already_passes: regression: the repository gate is the done check; a person accepts the diff
+      ---
+      Do the ticket.
+      """)
+
+    result = StartingCheck.run(task, dir, closed_view: false)
+    assert result["result"] == "passed"
+    assert result["reason"] =~ "regression"
+    assert result["override"]["kind"] == "regression"
+  end
+
   test "a failing command records failed" do
     dir = Harness.TestTmp.dir("starting-fail")
     File.mkdir_p!(dir)

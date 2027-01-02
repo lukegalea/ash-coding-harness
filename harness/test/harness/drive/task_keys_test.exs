@@ -75,7 +75,7 @@ defmodule Harness.Drive.TaskKeysTest do
       assert {:ok, plain} = task(code(""))
       assert plain.check_already_passes == nil
 
-      for kind <- ["documentation", "refactoring"] do
+      for kind <- ["documentation", "refactoring", "regression"] do
         assert {:ok, overridden} = task(code("check_already_passes: #{kind}: explain the change"))
 
         assert overridden.check_already_passes == %{
@@ -101,7 +101,7 @@ defmodule Harness.Drive.TaskKeysTest do
       assert refused(code("check_already_passes: refactoring")) =~ "kind and a reason"
 
       assert refused(code("check_already_passes: cleanup: tidy")) =~
-               "documentation or refactoring"
+               "documentation, refactoring or regression"
 
       assert refused(code("check_already_passes:\n  kind: refactoring\n  reason: tidy")) =~
                "one line"

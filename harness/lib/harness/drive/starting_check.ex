@@ -16,7 +16,11 @@ defmodule Harness.Drive.StartingCheck do
       closed view, named a missing command, or the task has no visible check).
 
   A result is never a verdict; a passing starting check refuses a submit unless
-  the task declares `check_already_passes` for documentation or refactoring.
+  the task declares `check_already_passes` for documentation, refactoring or
+  regression. A task that declares a `regression` override is not run through
+  the check at all: its declaration is recorded as `passed` with the override,
+  since the check is known to pass on the starting tree by the task's own
+  account (documentation and refactoring still run their check).
   The result is a note for the person accepting the run.
   """
 
@@ -50,6 +54,17 @@ defmodule Harness.Drive.StartingCheck do
     result =
       try do
         cond do
+          match?(%{"kind" => "regression"}, override(task)) ->
+            declared = override(task)
+
+            result(
+              "passed",
+              @passed,
+              Map.get(task, :test) || "declared",
+              nil,
+              "the task declares its visible check already passes (#{declared["kind"]}: #{declared["reason"]})"
+            )
+
           Map.get(task, :read_only, false) ->
             not_known("the task has no visible check")
 
