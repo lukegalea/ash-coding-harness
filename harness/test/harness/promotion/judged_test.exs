@@ -318,6 +318,17 @@ defmodule Harness.Promotion.JudgedTest do
     assert {:error, %Ash.Error.Forbidden{}} =
              Ash.read(Slot, actor: nil, context: Map.merge(other, marker))
 
+    # A relationship load carries the trigger's marker but no job; refuse it.
+    assert {:error, %Ash.Error.Forbidden{}} =
+             Ash.read(Slot,
+               actor: nil,
+               context:
+                 Map.put(marker, :accessing_from, %{
+                   source: Harness.Promotion.SeamRow,
+                   name: :slot
+                 })
+             )
+
     # Any non-owner actor is refused, even with the scheduler marker or trim job.
     assert {:error, %Ash.Error.Forbidden{}} =
              Ash.read(Slot, actor: %{roles: []}, context: marker)

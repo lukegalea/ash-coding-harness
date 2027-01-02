@@ -563,6 +563,45 @@ defmodule Harness.Exemplar.MissionTest do
       assert control_calls["rows"] > 0
     end
 
+    test "judge_extras waits for pending repeat and control journal writes before reading its figures",
+         ctx do
+      saved_promotion = Application.get_env(:harness, Harness.Promotion.Judged)
+      Application.put_env(:harness, Harness.Promotion.Judged, enabled: false)
+
+      on_exit(fn ->
+        if saved_promotion,
+          do: Application.put_env(:harness, Harness.Promotion.Judged, saved_promotion),
+          else: Application.delete_env(:harness, Harness.Promotion.Judged)
+      end)
+
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+      assert {:ok, _verdict} = check(ctx.run, ctx.mission)
+      Harness.Exemplar.Judge.Chat.await_journal()
+
+      # The repeat figure inside judge_extras must wait for a pending repeat write.
+      lock = lock_model_calls_writes()
+
+      task =
+        Task.async(fn ->
+          Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 0)
+        end)
+
+      repeats = await_after_release(task, lock, "judge_extras repeat")
+      assert repeats["judge_repeats_calls"]["rows"] > 0
+
+      # The control figure inside judge_extras must wait for a pending control write.
+      lock = lock_model_calls_writes()
+
+      task =
+        Task.async(fn ->
+          Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 0, 1)
+        end)
+
+      controls = await_after_release(task, lock, "judge_extras control")
+      assert controls["judge_controls_calls"]["rows"] > 0
+    end
+
     test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",
          ctx do
       configure_judge()
