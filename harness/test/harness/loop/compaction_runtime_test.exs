@@ -39,6 +39,19 @@ defmodule Harness.Loop.CompactionRuntimeTest do
   end
 
   test "prepare_messages runs the log-only observation when the flag is on, and returns the loop's result unchanged" do
+    # The window the runtime defaults to: the flag-off assert compares the harness's
+    # own window guard, and the test registry's model window is small.
+    loop = Application.get_env(:harness, :loop, [])
+    Application.put_env(:harness, :loop, Keyword.put(loop, :context_window, 262_144))
+
+    on_exit(fn ->
+      Application.put_env(
+        :harness,
+        :loop,
+        :harness |> Application.get_env(:loop, []) |> Keyword.delete(:context_window)
+      )
+    end)
+
     messages = settled_conversation(6)
     # flag off: no observation, and the loop's own result comes back unchanged
     assert Harness.AgentRuntime.prepare_messages(:run, messages) ==
