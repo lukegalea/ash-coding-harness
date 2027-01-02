@@ -21,22 +21,69 @@
 set -uo pipefail
 ROOT="${BENCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)}"
 
+hidden_baseline_checkout?() {
+  local gl link target shared branch commits subject
+  branch=$(git -C "$ROOT" symbolic-ref --short HEAD 2>/dev/null || true)
+  commits=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)
+  subject=$(git -C "$ROOT" log -1 --format=%s 2>/dev/null || true)
+  [ "$branch" = "bench" ] && [ "$commits" = "1" ] && [ "$subject" = "baseline" ]
+}
+
 hidden_worktree_guard() {
-  local gl link target shared
+  local gl link name target shared gl_found link_found candidate found shared_from_path
   gl="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
-  link="$gl/$(basename "$ROOT")-$(printf '%s' "$ROOT" | sha256sum | cut -c1-12).gitlink"
-  echo "FATAL: $ROOT is an already hidden baseline checkout (standalone .git and no harness/missions); refusing to run." >&2
+  name="$(basename "$ROOT")-$(printf '%s' "$ROOT" | sha256sum | cut -c1-12).gitlink"
+  link="$gl/$name"
+
+  if ! hidden_baseline_checkout?; then
+    printf 'FATAL: %q has a .git directory and no harness/missions, but it is not a hidden bench baseline checkout; refusing to run without removal advice.\n' "$ROOT" >&2
+    exit 2
+  fi
+
+  printf 'FATAL: %q is an already hidden baseline checkout (standalone .git and no harness/missions); refusing to run.\n' "$ROOT" >&2
+
+  link_found=""
   if [ -f "$link" ]; then
-    target=$(sed -n 's/^gitdir: //p' "$link" | head -1)
+    link_found="$link"
+  else
+    for candidate in "${TMPDIR:-/tmp}/bench-gitlinks/$name" "$(dirname "$gl")"/*/"$name"; do
+      if [ -f "$candidate" ]; then
+        link_found="$candidate"
+        break
+      fi
+    done
+  fi
+  if [ -z "$link_found" ]; then
+    found=$(find "${TMPDIR:-/tmp}" -maxdepth 4 -type f -name "$name" 2>/dev/null | head -1 || true)
+    [ -n "$found" ] && link_found="$found"
+  fi
+
+  if [ -n "$link_found" ]; then
+    gl_found=$(dirname "$link_found")
+    if [ "$gl_found" != "$gl" ]; then
+      printf 'A saved git link exists under a different BENCH_GITLINK_DIR (%q); refusing without removal.\n' "$gl_found" >&2
+    fi
+    printf 'Recover it first, then run this script again:\n' >&2
+    target=$(sed -n 's/^gitdir: //p' "$link_found" | head -1)
     shared=${target%%/.git/worktrees/*}
     if [ -n "$shared" ] && [ "$shared" != "$target" ] && [ -f "$shared/scripts/bench-lib.sh" ]; then
-      echo "Recover it first, then run this script again:" >&2
       printf '  (cd %q && ROOT=%q BENCH_GITLINK_DIR=%q bash -c '\''source scripts/bench-lib.sh; bench_attach "$1"'\'' _ %q && git -C %q reset --hard HEAD && git -C %q clean -fdq)\n' \
-        "$shared" "$shared" "$gl" "$ROOT" "$ROOT" "$ROOT" >&2
+        "$shared" "$shared" "$gl_found" "$ROOT" "$ROOT" "$ROOT" >&2
       exit 2
     fi
+    printf '  %q: link does not name a usable shared repository; refusing without removal.\n' "$link_found" >&2
+    exit 2
   fi
-  echo "No stashed git link was found at $link; remove the hidden directory (rm -rf \"$ROOT\"), prune its shared repository (git worktree prune), and recreate the worktree from the shared repository (git worktree add <path> main)." >&2
+
+  shared_from_path=$(dirname "$(dirname "$ROOT")")
+  if [ -f "$shared_from_path/scripts/bench-lib.sh" ] && [ -d "$shared_from_path/.git" ]; then
+    printf 'No stashed git link was found for %q. Remove the hidden checkout and recreate it:\n' "$ROOT" >&2
+    printf '  rm -rf %q && git -C %q worktree prune && git -C %q worktree add --detach %q main\n' \
+      "$ROOT" "$shared_from_path" "$shared_from_path" "$ROOT" >&2
+  else
+    printf 'No stashed git link was found for %q. If the hide used another BENCH_GITLINK_DIR, set it and re-run instead of removing. Otherwise remove %q, prune its shared repository (git worktree prune), and recreate it with git worktree add --detach %q main.\n' \
+      "$ROOT" "$ROOT" "$ROOT" >&2
+  fi
   exit 2
 }
 

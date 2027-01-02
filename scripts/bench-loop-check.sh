@@ -369,11 +369,56 @@ if (cd "$LOOPROOT" && BENCH_ROOT="$WT4" BENCH_GITLINK_DIR="$S/gl-hidden-no-link"
 fi
 grep -q 'No stashed git link was found' "$S/hidden-no-link.err" ||
   fail "hidden no-link message"
-grep -q 'rm -rf' "$S/hidden-no-link.err" || fail "hidden no-link fallback advice"
+grep -q 'worktree add --detach' "$S/hidden-no-link.err" ||
+  fail "hidden no-link fallback lacks --detach advice"
 ! grep -q 'git worktree remove --force' "$S/hidden-no-link.err" ||
   fail "hidden no-link fallback still recommends git worktree remove"
-rm -rf "$WT4"
+advice=$(grep '^  rm -rf ' "$S/hidden-no-link.err" | sed 's/^  //')
+[ -n "$advice" ] || fail "hidden no-link runnable advice"
+eval "$advice" || fail "hidden no-link printed advice failed"
+[ -f "$WT4/.git" ] && [ -d "$WT4/harness/missions" ] || fail "printed advice did not recreate the worktree"
+git -C "$LOOPROOT" worktree remove --force "$WT4" >/dev/null 2>&1 || rm -rf "$WT4"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-hidden-no-link >/dev/null 2>&1 || true
+
+# 9. a saved link under another BENCH_GITLINK_DIR is found and blocks removal.
+WT5="$LOOPROOT/worktrees/hidden-other-gl"
+rm -rf "$WT5"
+git -C "$LOOPROOT" worktree add -q -B ws-hidden-other-gl "$WT5" main || fail "hidden-other-gl worktree"
+(
+  cd "$LOOPROOT" || exit 99
+  ROOT="$LOOPROOT" BENCH_GITLINK_DIR="$S/gl-hide-A" bash -c '
+    source "$1/scripts/bench-lib.sh"
+    bench_hide_and_baseline "$2" >/dev/null
+  ' _ "$LOOPROOT" "$WT5"
+) || fail "hide hidden-other-gl worktree"
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT5" BENCH_GITLINK_DIR="$S/gl-other-B" PATH="$S/stub:$PATH" \
+    timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+    > "$S/hidden-other-gl.out" 2> "$S/hidden-other-gl.err"); then
+  fail "baseline suite accepted a hidden checkout with another gitlink dir"
+fi
+grep -q 'different BENCH_GITLINK_DIR' "$S/hidden-other-gl.err" ||
+  fail "hidden other-gl message"
+grep -qF "$S/gl-hide-A" "$S/hidden-other-gl.err" || fail "hidden other-gl names the saved dir"
+! grep -q 'rm -rf' "$S/hidden-other-gl.err" || fail "hidden other-gl advises removal"
+rm -rf "$WT5"
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-hidden-other-gl >/dev/null 2>&1 || true
+
+# 10. a random directory with .git and no harness/missions is refused without removal advice.
+BAD="$S/not-baseline"
+mkdir -p "$BAD"
+git -C "$BAD" init -q -b main
+echo x > "$BAD/file"
+git -C "$BAD" add -A
+git -C "$BAD" -c user.name=t -c user.email=t@x commit -qm other
+if (cd "$LOOPROOT" && BENCH_ROOT="$BAD" PATH="$S/stub:$PATH" \
+    timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+    > "$S/not-baseline.out" 2> "$S/not-baseline.err"); then
+  fail "baseline suite accepted a non-hidden .git directory"
+fi
+grep -q 'not a hidden bench baseline checkout' "$S/not-baseline.err" ||
+  fail "non-baseline guard message"
+! grep -q 'rm -rf' "$S/not-baseline.err" || fail "non-baseline guard advises removal"
 
 echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + hidden guard)"
