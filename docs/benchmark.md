@@ -26,3 +26,9 @@ and the template set named by `HARNESS_PATTERNS_SET` (default
 with no usable set file the arm is refused. A protected-paths file supports `!`
 negation lines: an exemption names one exact file, and the last matching line
 decides, so a ticket can exempt one file under a protected prefix.
+
+## Already-hidden or half-recovered worktrees
+
+`scripts/bench-baseline-suite.sh` runs only in a clean linked worktree whose `.git` file points to the shared repository's `worktrees/` entry and back to the folder; it refuses main checkouts, hidden or half-recovered folders, and worktrees with uncommitted changes. It reports the folder, its own `.git`, any saved git link and where it was found, and uncommitted changes; it may be an ordinary repository. Move the folder aside by hand, inspect it, then recreate the worktree from the shared repository or saved link before running the suite again.
+
+When recovering by hand: keep any commits made on a detached HEAD on a branch before pruning; a plain `git worktree add` for a path whose admin entry remains answers "already registered", so prune that entry first; delete the saved link after recreating the worktree; and know that a run deletes ignored files under the hidden paths and `harness/tmp`.

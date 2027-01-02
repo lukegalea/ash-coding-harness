@@ -19,7 +19,106 @@
 #
 # Exit 0 when every ticket matches.
 set -uo pipefail
-ROOT="${BENCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)}"
+if [ -n "${BENCH_ROOT:-}" ]; then
+  if ! ROOT="$(cd "$BENCH_ROOT" 2>/dev/null && pwd -P)"; then
+    echo "FATAL: BENCH_ROOT is not a directory: $BENCH_ROOT" >&2
+    exit 2
+  fi
+else
+  ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+fi
+
+describe_checkout_refusal() {
+  local gl link name candidate found link_found gl_found git_finding changes
+  gl="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
+  name="$(basename "$ROOT")-$(printf '%s' "$ROOT" | sha256sum | cut -c1-12).gitlink"
+  link="$gl/$name"
+
+  if [ -L "$ROOT/.git" ]; then
+    git_finding="yes (symlink)"
+  elif [ -d "$ROOT/.git" ]; then
+    git_finding="yes (directory)"
+  elif [ -f "$ROOT/.git" ]; then
+    git_finding="yes (file)"
+  else
+    git_finding="no"
+  fi
+
+  link_found=""
+  if [ -f "$link" ]; then
+    link_found="$link"
+  else
+    for candidate in "${TMPDIR:-/tmp}/bench-gitlinks/$name" "$(dirname "$gl")"/*/"$name"; do
+      if [ -f "$candidate" ]; then
+        link_found="$candidate"
+        break
+      fi
+    done
+  fi
+  if [ -z "$link_found" ]; then
+    found=$(find "${TMPDIR:-/tmp}" -maxdepth 4 -type f -name "$name" 2>/dev/null | head -1 || true)
+    [ -n "$found" ] && link_found="$found"
+  fi
+
+  printf 'FATAL: refusing to run on folder %q.\n' "$ROOT" >&2
+  printf '  own .git: %s\n' "$git_finding" >&2
+  if [ -n "$link_found" ]; then
+    gl_found=$(dirname "$link_found")
+    if [ "$gl_found" != "$gl" ]; then
+      printf '  saved link: %q (under another BENCH_GITLINK_DIR: %q)\n' "$link_found" "$gl_found" >&2
+    else
+      printf '  saved link: %q\n' "$link_found" >&2
+    fi
+  else
+    printf '  saved link: none found (looked in %q and nearby; if the hide used another BENCH_GITLINK_DIR, set it and re-run)\n' "$gl" >&2
+  fi
+  if { [ -f "$ROOT/.git" ] && [ ! -L "$ROOT/.git" ]; } ||
+     { [ -d "$ROOT/.git" ] && [ ! -L "$ROOT/.git" ] && [ -n "$(ls -A "$ROOT/.git" 2>/dev/null)" ]; }; then
+    changes=$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null | head -5 || true)
+    if [ -n "$changes" ]; then
+      printf '  uncommitted changes: yes\n' >&2
+      printf '%s\n' "$changes" | sed 's/^/    /' >&2
+    else
+      printf '  uncommitted changes: none\n' >&2
+    fi
+  else
+    printf '  uncommitted changes: not checked (no usable .git of its own)\n' >&2
+  fi
+  printf '  This may be an ordinary repository, not a bench worktree.\n' >&2
+  printf '  See docs/benchmark.md, "Already-hidden or half-recovered worktrees": move the folder aside by hand, check it, then recreate the worktree.\n' >&2
+}
+
+check_linked_worktree() {
+  local gitfile="$ROOT/.git" target admin shared_git back abs_back abs_here
+  [ -f "$gitfile" ] && [ ! -L "$gitfile" ] || return 1
+  target=$(sed -n 's/^gitdir: //p' "$gitfile" | head -1)
+  [ -n "$target" ] || return 1
+  case "$target" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  admin=$(dirname "$target")
+  [ "$(basename "$admin")" = "worktrees" ] || return 1
+  shared_git=$(dirname "$admin")
+  [ "$(basename "$shared_git")" = ".git" ] || return 1
+  [ -d "$target" ] && [ -f "$target/gitdir" ] || return 1
+  back=$(head -1 "$target/gitdir" 2>/dev/null)
+  case "$back" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  abs_back=$(cd "$(dirname "$back")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename "$back")") || return 1
+  abs_here=$(cd "$ROOT" 2>/dev/null && printf '%s/.git' "$(pwd -P)") || return 1
+  [ "$abs_back" = "$abs_here" ] || return 1
+  [ -f "$ROOT/scripts/bench-lib.sh" ] || return 1
+  [ -z "$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null)" ] || return 1
+}
+
+if ! check_linked_worktree; then
+  describe_checkout_refusal
+  exit 2
+fi
+
 # shellcheck source=scripts/bench-lib.sh
 source "$ROOT/scripts/bench-lib.sh"
 MISSION="$ROOT/harness/missions/m1-ash-bench"
@@ -30,7 +129,17 @@ PRE=$(git -C "$ROOT" rev-parse HEAD)
 fails=0
 
 cleanup() {
-  bench_attach "$ROOT"; git -C "$ROOT" reset -q --hard "$PRE" 2>/dev/null; git -C "$ROOT" clean -fdq 2>/dev/null
+  local attach_ok=1
+  bench_attach "$ROOT" || attach_ok=0
+  if [ "$attach_ok" -eq 1 ] && [ -f "$ROOT/.git" ]; then
+    git -C "$ROOT" reset -q --hard "$PRE" 2>/dev/null
+    git -C "$ROOT" clean -fdq 2>/dev/null
+  else
+    if [ "$attach_ok" -eq 1 ]; then attach_state="succeeded"; else attach_state="failed"; fi
+    if [ -f "$ROOT/.git" ]; then git_state="present"; else git_state="missing"; fi
+    printf 'WARNING: baseline suite cleanup left %q as it is (bench_attach %s, .git %s); nothing was reset or cleaned.\n' \
+      "$ROOT" "$attach_state" "$git_state" >&2
+  fi
   dropdb --if-exists "$DB" >/dev/null 2>&1
 }
 trap cleanup EXIT
@@ -51,7 +160,13 @@ tickets=("$@")
 [ "${#tickets[@]}" -gt 0 ] || tickets=($(ls "$MISSION"/fixtures/*.patch | xargs -n1 basename | sed 's/\.patch$//') none)
 
 for t in "${tickets[@]}"; do
-  bench_attach "$ROOT"; git -C "$ROOT" reset -q --hard "$PRE"; git -C "$ROOT" clean -fdq
+  if ! bench_attach "$ROOT" || [ ! -f "$ROOT/.git" ]; then
+    echo "FAIL $t: bench_attach failed; leaving the worktree as it is"
+    fails=$((fails + 1))
+    break
+  fi
+  git -C "$ROOT" reset -q --hard "$PRE"
+  git -C "$ROOT" clean -fdq
   if [ "$t" != none ]; then
     git -C "$ROOT" apply "$MISSION/fixtures/$t.patch" || { echo "FAIL $t: fixture does not apply"; fails=$((fails + 1)); continue; }
   fi
