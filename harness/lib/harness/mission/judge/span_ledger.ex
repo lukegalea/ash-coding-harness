@@ -46,8 +46,9 @@ defmodule Harness.Mission.Judge.SpanLedger do
         :ok
 
       {:error, error} ->
-        Logger.warning("acceptance judge ledger: could not record span (#{error_cause(error)})")
-        {:error, error}
+        cause = error_cause(error)
+        Logger.warning("acceptance judge ledger: could not record span (#{cause})")
+        {:error, cause}
     end
   end
 
@@ -78,10 +79,24 @@ defmodule Harness.Mission.Judge.SpanLedger do
   defp postgres_code(text) when is_binary(text), do: postgres_code_from_text(text)
   defp postgres_code(_other), do: nil
 
+  @constraint_codes %{
+    "check_constraint" => "23514",
+    "unique_constraint" => "23505",
+    "exclusion_constraint" => "23P01",
+    "foreign_key_constraint" => "23503",
+    "not_null_constraint" => "23502"
+  }
+
   defp postgres_code_from_text(text) do
-    case Regex.run(~r/\(Postgrex\.Error\) ERROR ([0-9A-Za-z]+)/, text) do
-      [_, code] -> code
-      _other -> nil
+    case Regex.run(~r/\(Postgrex\.Error\) ERROR ([0-9A-Z]{5})\b/, text) do
+      [_, code] ->
+        code
+
+      _other ->
+        case Regex.run(~r/\(([a-z_]+_constraint)\)/, text) do
+          [_, kind] -> Map.get(@constraint_codes, kind)
+          _other -> nil
+        end
     end
   end
 

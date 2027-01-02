@@ -52,16 +52,21 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   @doc "The outcomes table: `%{{clauses, case} => outcome}` from a JSONL file."
   @spec read(String.t()) :: %{{[atom()], String.t()} => atom()}
   def read(path) when is_binary(path) do
-    rows =
-      path
-      |> File.stream!()
-      |> Enum.flat_map(fn line ->
-        case Jason.decode(line) do
-          {:ok, row} when is_map(row) -> [row]
-          _unreadable -> []
-        end
-      end)
+    path |> decode_rows() |> table_from_rows()
+  end
 
+  defp decode_rows(path) do
+    path
+    |> File.stream!()
+    |> Enum.flat_map(fn line ->
+      case Jason.decode(line) do
+        {:ok, row} when is_map(row) -> [row]
+        _unreadable -> []
+      end
+    end)
+  end
+
+  defp table_from_rows(rows) do
     rows
     |> newest_rows()
     |> Enum.flat_map(fn row ->
@@ -94,13 +99,16 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
 
   @doc """
   The outcomes table restricted to cases present under every clause set in it.
-  A case left without a comparison is not scored as a miss for any set.
+  A case left without a comparison is not scored as a miss for any set. Pass
+  `clause_sets` to keep the sets observed in the file before old versions were
+  dropped.
   """
-  @spec paired_table(%{{[atom()], String.t()} => atom()}) ::
+  @spec paired_table(%{{[atom()], String.t()} => atom()}, [[atom()]] | nil) ::
           %{{[atom()], String.t()} => atom()}
-  def paired_table(table) when is_map(table) do
+  def paired_table(table, clause_sets \\ nil) when is_map(table) do
     clause_sets =
-      table |> Map.keys() |> Enum.map(fn {clauses, _case} -> clauses end) |> Enum.uniq()
+      clause_sets ||
+        table |> Map.keys() |> Enum.map(fn {clauses, _case} -> clauses end) |> Enum.uniq()
 
     paired =
       table
@@ -126,13 +134,41 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
     |> Enum.uniq_by(& &1.id)
   end
 
+  @doc "The clause sets a file names, including rows whose case version was dropped."
+  @spec clause_sets(String.t()) :: [[atom()]]
+  def clause_sets(path) when is_binary(path) do
+    path
+    |> decode_rows()
+    |> Enum.flat_map(fn row ->
+      case parse(row) do
+        {:ok, clauses, _case, _outcome} -> [clauses]
+        :error -> []
+      end
+    end)
+    |> Enum.uniq()
+  end
+
   @doc """
   Run the judge-prompt IR over a recorded evidence file. Forwards `opts`
   (seed, split) to `Harness.Induction.Run`.
   """
   @spec propose(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def propose(path, opts \\ []) do
-    table = path |> read() |> paired_table()
-    JudgePrompts.propose(cases(table), Keyword.put(opts, :outcomes, table))
+    sets = clause_sets(path)
+    table = path |> read() |> paired_table(sets)
+
+    remaining_sets =
+      table |> Map.keys() |> Enum.map(fn {clauses, _case} -> clauses end) |> Enum.uniq()
+
+    cond do
+      table == %{} ->
+        {:error, :no_paired_cases}
+
+      length(sets) >= 2 and length(remaining_sets) < 2 ->
+        {:error, :fewer_than_two_clause_sets}
+
+      true ->
+        JudgePrompts.propose(cases(table), Keyword.put(opts, :outcomes, table))
+    end
   end
 end

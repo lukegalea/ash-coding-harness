@@ -342,7 +342,27 @@ defmodule Harness.Mission.SelfCheckTest do
       end)
 
     assert run != nil
+
+    partition_ids =
+      for part <- [:optimise, :calibration, :test, :audit],
+          case_id <- Map.fetch!(run.partition, part),
+          do: case_id
+
+    assert "unpaired/1" not in partition_ids
     assert Enum.all?(run.evaluations, &(&1.optimise["accuracy"] == "1"))
+    File.rm(path)
+  end
+
+  test "a file with no paired cases stops proposal with a reason" do
+    path = Harness.TestTmp.dir("self-check-no-pairs") <> ".jsonl"
+
+    rows = [
+      %{"clauses" => [:check_each], "case" => "a/1", "outcome" => "met"},
+      %{"clauses" => [:judged_by_hidden_checks], "case" => "b/1", "outcome" => "met"}
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+    assert {:error, :no_paired_cases} = Evidence.propose(path, seed: 7)
     File.rm(path)
   end
 

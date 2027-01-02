@@ -80,9 +80,7 @@ raw_rows =
 
 newest_case_rows = Evidence.newest_rows(decoded_rows)
 
-all_clause_sets =
-  raw_rows |> Enum.map(fn {clauses, _case, _outcome, _meta} -> clauses end) |> Enum.uniq()
-
+all_clause_sets = Evidence.clause_sets(path)
 needed_sets = max(2, length(all_clause_sets))
 
 comparison_sets =
@@ -145,19 +143,30 @@ case map_size(table) do
   n -> Logger.info("recorded outcomes: #{n}")
 end
 
-run =
-  Stream.iterate(1, &(&1 + 1))
-  |> Enum.find_value(fn n ->
-    case Evidence.propose(path,
-           seed: 7,
-           split: [salt: "clause-ab-#{n}", minimum_held_out: 1]
-         ) do
-      {:ok, %{partition: %{optimise: optimise}} = run} when optimise != [] -> run
-      _ -> nil
-    end
-  end)
+first = Evidence.propose(path, seed: 7, split: [salt: "clause-ab-1", minimum_held_out: 1])
 
-run || raise("no salt draws a usable split for the recorded cases")
+run =
+  case first do
+    {:error, reason} when reason in [:no_paired_cases, :fewer_than_two_clause_sets] ->
+      raise("no comparable clause sets: #{reason}")
+
+    _first ->
+      Enum.find_value(1..100, fn n ->
+        case Evidence.propose(path,
+               seed: 7,
+               split: [salt: "clause-ab-#{n}", minimum_held_out: 1]
+             ) do
+          {:ok, %{partition: %{optimise: optimise}} = run} when optimise != [] -> run
+          _ -> nil
+        end
+      end)
+  end
+
+run ||
+  raise(
+    "no salt draws a usable split after 100 tries " <>
+      "(#{length(all_clause_sets)} clause sets, #{length(comparison_sets)} cases without a comparison)"
+  )
 
 IO.puts("")
 

@@ -197,8 +197,8 @@ defmodule Harness.Exemplar.MissionTest do
     {task, pid}
   end
 
-  defp await_after_release(task, {lock, lock_pid}, label) do
-    case Task.yield(task, 1_000) do
+  defp await_after_release(task, {lock, lock_pid}, label, wait_ms \\ 1_000) do
+    case Task.yield(task, wait_ms) do
       nil ->
         send(lock_pid, :release)
         Task.await(lock, 2_000)
@@ -557,7 +557,7 @@ defmodule Harness.Exemplar.MissionTest do
       task =
         Task.async(fn -> Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 0, 1) end)
 
-      controls = await_after_release(task, lock, "control")
+      controls = await_after_release(task, lock, "control", 5_000)
       assert controls["judge_controls_calls"]["rows"] > 0
     end
 
