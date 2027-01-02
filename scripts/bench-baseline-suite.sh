@@ -67,7 +67,9 @@ for t in "${tickets[@]}"; do
   # `git add -A` below would commit those leftovers into the hidden baseline and hide the leak. A real bench
   # worktree is fresh, so its baseline never holds them.
   rm -rf "$ROOT/harness/tmp"
-  bench_hide_and_baseline "$ROOT" >/dev/null || { echo "FAIL $t: baseline"; fails=$((fails + 1)); continue; }
+  baseline_info=$(bench_hide_and_baseline "$ROOT") || { echo "FAIL $t: baseline"; fails=$((fails + 1)); continue; }
+  BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
+  BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
   suite; h_sum=$SUMMARY; h_failed=$FAILED
   # A full suite run must leave the worktree exactly as the baseline was committed. A test that writes
   # under the project directory (ExUnit's `@tag :tmp_dir` makes harness/tmp/<Module>/<test>) leaves
