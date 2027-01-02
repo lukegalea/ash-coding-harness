@@ -595,7 +595,7 @@ defmodule Harness.Exemplar.MissionTest do
       parent = self()
 
       judge_fun = fn _criterion, _run, _opts ->
-        {:ok, pid} =
+        {:ok, _pid} =
           Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fn ->
             send(parent, {:control_child_started, self()})
 
@@ -603,8 +603,6 @@ defmodule Harness.Exemplar.MissionTest do
               :release -> :ok
             end
           end)
-
-        send(parent, {:control_child_spawned, pid})
 
         %{"verdict" => "insufficient", "judged" => [%{}], "reasons" => []}
       end
@@ -620,9 +618,9 @@ defmodule Harness.Exemplar.MissionTest do
         end)
 
       assert_receive {:control_child_started, child1}, 5_000
-      assert_receive {:control_child_spawned, _pid1}, 5_000
+      on_exit(fn -> send(child1, :release) end)
       assert_receive {:control_child_started, child2}, 5_000
-      assert_receive {:control_child_spawned, _pid2}, 5_000
+      on_exit(fn -> send(child2, :release) end)
       assert Task.yield(task, 300) == nil
 
       send(child1, :release)
