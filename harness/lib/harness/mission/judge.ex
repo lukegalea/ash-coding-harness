@@ -52,9 +52,10 @@ defmodule Harness.Mission.Judge do
 
       {:ok, judge} ->
         id = if Keyword.get(opts, :record_run_id, true), do: run_id(run), else: nil
+        scope = Keyword.get(opts, :journal_scope)
 
-        if id do
-          Runs.put(id)
+        if id || scope do
+          Runs.put(id, scope)
 
           try do
             judge_over(judge, criterion, opts)

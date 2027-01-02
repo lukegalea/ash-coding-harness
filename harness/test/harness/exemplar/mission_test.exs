@@ -274,6 +274,60 @@ defmodule Harness.Exemplar.MissionTest do
     end
   end
 
+  defp configure_chat_judge do
+    model = "deepseek/deepseek-v4.1-flash-1017"
+
+    usage = %{
+      "prompt_tokens" => 1_000,
+      "completion_tokens" => 500,
+      "prompt_tokens_details" => %{"cached_tokens" => 0}
+    }
+
+    http = fn request ->
+      content =
+        case request.json["response_format"]["json_schema"]["name"] do
+          "decision" ->
+            Jason.encode!(%{"answer" => "supports", "confidence" => 0.9})
+
+          "verdict" ->
+            ids =
+              request.json["response_format"]["json_schema"]["schema"]["properties"]["cited_ids"][
+                "items"
+              ]["enum"]
+
+            Jason.encode!(%{
+              "reason" => "the dossier cites it",
+              "cited_ids" => Enum.take(ids, 1),
+              "verdict" => "supports"
+            })
+        end
+
+      {:ok,
+       %{
+         status: 200,
+         body: %{
+           "choices" => [%{"message" => %{"content" => content}}],
+           "usage" => usage,
+           "model" => model
+         }
+       }}
+    end
+
+    chat = {Harness.Exemplar.Judge.Chat, model: model, api_key_env: "PATH", http: http}
+
+    Application.put_env(:harness, Judge,
+      judge: [
+        embedder: {Harness.Exemplar.Judge.HashEmbedder, []},
+        reranker: {Harness.Mission.Judge.LexicalReranker, []},
+        decider: chat,
+        verdicter: chat,
+        ledger: {Harness.Mission.Judge.SpanLedger, []}
+      ]
+    )
+
+    Judge.reset()
+  end
+
   describe "the done-condition over a run" do
     setup ctx do
       {:ok, mission} = Missions.define_and_approve(ctx.invoice, ctx.version)
@@ -391,6 +445,34 @@ defmodule Harness.Exemplar.MissionTest do
 
       assert {:ok, verdict} = check(ctx.run, ctx.mission)
       assert %{"verdict" => "not_met"} = entries(verdict)["AC-scope"]
+    end
+
+    test "the runner reports repeats and controls separately with repeats on", ctx do
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+
+      assert {:ok, _verdict} = check(ctx.run, ctx.mission)
+      Harness.Exemplar.Judge.Chat.await_journal()
+      own = Harness.Exemplar.Runner.model_calls(ctx.run)
+      assert own["rows"] > 0
+
+      extras = Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 1)
+
+      assert length(extras["judge_repeats"]) == 1
+      assert length(extras["judge_controls"]) == 2
+      assert extras["judge_repeats_calls"]["rows"] > 0
+      assert extras["judge_controls_calls"]["rows"] > 0
+      assert extras["judge_repeats_calls"]["cost_micro_usd"] > 0
+      assert extras["judge_controls_calls"]["cost_micro_usd"] > 0
+
+      # The run's own verdict figure stays the verdict calls only.
+      assert Harness.Exemplar.Runner.model_calls(ctx.run)["rows"] == own["rows"]
+
+      assert Harness.Exemplar.Runner.model_calls(ctx.run, :repeat)["rows"] ==
+               extras["judge_repeats_calls"]["rows"]
+
+      assert Harness.Exemplar.Runner.model_calls(ctx.run, :control)["rows"] ==
+               extras["judge_controls_calls"]["rows"]
     end
 
     test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",

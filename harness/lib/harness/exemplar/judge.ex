@@ -156,8 +156,14 @@ defmodule Harness.Exemplar.Judge.Chat do
   defp journal(model, request, result) do
     case get_in(request, [:json, "response_format", "json_schema", "name"]) do
       name when is_binary(name) ->
+        caller =
+          case Harness.Mission.Judge.Runs.scope() do
+            nil -> "judge.#{name}"
+            scope -> "judge.#{scope}.#{name}"
+          end
+
         params = %{
-          caller: "judge.#{name}",
+          caller: caller,
           model: model,
           run_id: Harness.Mission.Judge.Runs.lookup(),
           input: Map.take(request.json, ["model", "max_tokens", "temperature", "messages"]),
@@ -184,11 +190,21 @@ defmodule Harness.Exemplar.Judge.Chat do
   end
 
   defp do_await_journal(deadline) do
-    if journal_children() == [] or System.monotonic_time(:millisecond) >= deadline do
-      :ok
-    else
-      Process.sleep(10)
-      do_await_journal(deadline)
+    case journal_children() do
+      [] ->
+        :ok
+
+      pending ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          Logger.warning(
+            "judge journal: gave up waiting for #{length(pending)} journal write(s) to finish"
+          )
+
+          :ok
+        else
+          Process.sleep(10)
+          do_await_journal(deadline)
+        end
     end
   end
 
@@ -297,7 +313,7 @@ defmodule Harness.Exemplar.Judge.Chat do
     input = usage["prompt_tokens"]
     output = usage["completion_tokens"]
 
-    if is_integer(input) or is_integer(output) do
+    if is_integer(input) and is_integer(output) do
       %{
         input_tokens: input,
         output_tokens: output,

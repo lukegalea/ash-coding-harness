@@ -57,8 +57,8 @@ defmodule Harness.Exemplar.JudgeChatTest do
     end
   end
 
-  defp configure(http, settings \\ []) do
-    chat = {Chat, model: "stub-judge", api_key_env: "PATH", http: http}
+  defp configure(http, settings \\ [], model \\ "stub-judge") do
+    chat = {Chat, model: model, api_key_env: "PATH", http: http}
 
     Application.put_env(:harness, Judge,
       judge:
@@ -274,34 +274,79 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert run.id in bindings
   end
 
-  test "judge repeats can be journaled without charging the run's verdict" do
-    configure(stub())
+  test "judge repeats and controls are reported separately from the run's verdict" do
+    model = "deepseek/deepseek-v4.1-flash-1017"
+
+    usage = %{
+      "prompt_tokens" => 1_000,
+      "completion_tokens" => 500,
+      "prompt_tokens_details" => %{"cached_tokens" => 0}
+    }
+
+    base = stub()
+
+    http = fn request ->
+      {:ok, %{status: 200, body: body}} = base.(request)
+      {:ok, %{status: 200, body: Map.merge(body, %{"usage" => usage, "model" => model})}}
+    end
+
+    configure(http, [], model)
     run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+
     assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+    Chat.await_journal()
+    verdict_report = Harness.Exemplar.Runner.model_calls(run)
+    assert verdict_report["rows"] > 0
 
     assert %{"verdict" => "review"} =
              Judge.verdict(@criterion, run,
                evidence: {:ok, record()},
-               record_run_id: false
+               journal_scope: "repeat"
+             )
+
+    assert %{"verdict" => "review"} =
+             Judge.verdict(@criterion, run,
+               evidence: {:ok, record()},
+               journal_scope: "control"
              )
 
     Chat.await_journal()
 
-    verdict_rows =
+    rows =
       Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
 
-    assert [_ | _] = verdict_rows
-    report = Harness.Exemplar.Runner.model_calls(run)
-    assert report["rows"] == length(verdict_rows)
+    assert Enum.any?(
+             rows,
+             &(&1.caller == "judge.repeat.decision" or &1.caller == "judge.repeat.verdict")
+           )
+
+    assert Enum.any?(
+             rows,
+             &(&1.caller == "judge.control.decision" or &1.caller == "judge.control.verdict")
+           )
+
+    assert Harness.Exemplar.Runner.model_calls(run)["rows"] == verdict_report["rows"]
+
+    repeat = Harness.Exemplar.Runner.model_calls(run, :repeat)
+    control = Harness.Exemplar.Runner.model_calls(run, :control)
+    assert repeat["rows"] > 0
+    assert control["rows"] > 0
+    assert repeat["cost_micro_usd"] == 120 * repeat["rows"]
+    assert control["cost_micro_usd"] == 120 * control["rows"]
+    assert verdict_report["rows"] + repeat["rows"] + control["rows"] == length(rows)
   end
 
   test "an empty usage is unknown, and the report counts the calls with no known cost" do
-    configure(fn request ->
-      {:ok, %{status: 200, body: body}} =
-        stub().(request)
+    model = "deepseek/deepseek-v4.1-flash-1017"
 
-      {:ok, %{status: 200, body: Map.put(body, "usage", %{})}}
-    end)
+    configure(
+      fn request ->
+        {:ok, %{status: 200, body: body}} = stub().(request)
+        {:ok, %{status: 200, body: Map.merge(body, %{"usage" => %{}, "model" => model})}}
+      end,
+      [],
+      model
+    )
 
     run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
     assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
@@ -317,6 +362,56 @@ defmodule Harness.Exemplar.JudgeChatTest do
     assert report["rows"] == length(rows)
     assert report["cost_micro_usd"] == nil
     assert report["unknown_cost_rows"] == length(rows)
+  end
+
+  test "a usage with only one token count is unknown" do
+    model = "deepseek/deepseek-v4.1-flash-1017"
+
+    for partial <- [
+          %{"prompt_tokens" => 1_000},
+          %{"completion_tokens" => 500}
+        ] do
+      configure(
+        fn request ->
+          {:ok, %{status: 200, body: body}} = stub().(request)
+          {:ok, %{status: 200, body: Map.merge(body, %{"usage" => partial, "model" => model})}}
+        end,
+        [],
+        model
+      )
+
+      Judge.reset()
+      run = %Harness.Execution.Run{id: Ecto.UUID.generate()}
+      assert %{"verdict" => "review"} = Judge.verdict(@criterion, run, evidence: {:ok, record()})
+      Chat.await_journal()
+
+      rows =
+        Harness.ModelCall |> Ash.Query.filter(run_id == ^run.id) |> Ash.read!(authorize?: false)
+
+      assert [_ | _] = rows
+
+      assert Enum.all?(rows, &(&1.cost_micro_usd == nil)),
+             "partial usage #{inspect(partial)} was priced"
+
+      report = Harness.Exemplar.Runner.model_calls(run)
+      assert report["cost_micro_usd"] == nil
+      assert report["unknown_cost_rows"] == length(rows)
+    end
+  end
+
+  test "await_journal logs when it gives up on pending writes" do
+    task =
+      Task.Supervisor.async_nolink(Harness.Exemplar.Judge.TaskSupervisor, fn ->
+        Process.sleep(150)
+      end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert Chat.await_journal(20) == :ok
+      end)
+
+    assert log =~ "gave up waiting"
+    Task.await(task, 1_000)
   end
 
   test "a verdict still answers when the journal task supervisor is not registered" do
