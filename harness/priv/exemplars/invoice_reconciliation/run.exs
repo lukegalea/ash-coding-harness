@@ -34,6 +34,16 @@ IO.puts("doer: #{inspect(Harness.Model.Registry.active())}")
 version = Harness.Exemplar.Agent.publish!()
 IO.puts("agent version #{version.key} #{version.id} published")
 
+format_calls = fn report ->
+  cost =
+    case report["cost_micro_usd"] do
+      n when is_integer(n) -> "#{n}uUSD"
+      _other -> "unknown"
+    end
+
+  "calls=#{report["rows"]} cost=#{cost} unknown_calls=#{report["unknown_cost_rows"]}"
+end
+
 for seed <- seeds do
   IO.puts("== seed #{seed}")
 
@@ -51,7 +61,12 @@ for seed <- seeds do
   IO.puts(
     "   run #{run["status"]}/#{run["blocked_on"]} verdict=#{run["verdict"]} repairs=#{run["repairs"]} " <>
       "calls=#{run["model_calls"]} tools=#{run["tool_calls"]} wall=#{div(run["wall_ms"], 1000)}s " <>
-      "cost=#{row["model_calls"]["cost_micro_usd"]}uUSD"
+      "model_calls=#{format_calls.(row["model_calls"])}"
+  )
+
+  IO.puts(
+    "   judge repeats: #{format_calls.(row["judge_repeats_calls"])}  " <>
+      "controls: #{format_calls.(row["judge_controls_calls"])}"
   )
 
   for c <- row["criteria"],
