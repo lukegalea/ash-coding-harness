@@ -30,6 +30,14 @@ defmodule Harness.Chaos.FaultsTest do
     end
   end
 
+  test ":after_mission_verdict fires when its location is reached, once" do
+    :ok = Faults.arm(:after_mission_verdict, action: {:send, self()})
+    Faults.point(:after_mission_verdict, %{verdict: "met"})
+    Faults.point(:after_mission_verdict, %{verdict: "met"})
+    assert_received {:fault, :after_mission_verdict, %{verdict: "met"}}
+    refute_received {:fault, :after_mission_verdict, _}
+  end
+
   test "nth: the point fires on the nth arrival only" do
     :ok = Faults.arm(:after_invocation_commit_before_wake, action: {:send, self()}, nth: 3)
     for n <- 1..5, do: Faults.point(:after_invocation_commit_before_wake, %{n: n})

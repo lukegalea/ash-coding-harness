@@ -450,6 +450,14 @@ defmodule Harness.Chaos.Scenario do
     2 * recovery_bound_ms(:generic)
   end
 
+  def recovery_bound_ms(:after_mission_verdict) do
+    # The stepper claims a mission run with the done-condition's lease: the vendor's default
+    # 300 s when the criteria read no checks, which is this scenario's locator criterion. The
+    # dead BEAM's lease therefore outlives the generic bound; the sweeps after it are the same.
+    t = Node.timings()
+    300_000 + 3 * 60_000 + 2 * t.peer_interval + 30_000
+  end
+
   def recovery_bound_ms(_point) do
     t = Node.timings()
     t.lease_ms + 3 * 60_000 + 2 * t.peer_interval + 30_000
@@ -570,6 +578,66 @@ defmodule Harness.Chaos.Scenario do
 
     IO.puts("CHAOS point=#{point} recovery_ms=#{recovery_ms} lease_epoch=#{journal.lease_epoch}")
     %{recovery_ms: recovery_ms, journal: journal}
+  end
+
+  @doc """
+  The mission mid-flight kill: a run under an approved mission is stopped at `point` inside the
+  done-condition (the verdict is in hand, the terminal write is not committed), and a successor
+  BEAM must land the mission's verdict alone — `completed`, verdict `met`, no invariant broken.
+  """
+  def kill_and_recover_mission(db, point) do
+    seeder = start!(:seeder, db, idle: true)
+    run_id = Node.call(seeder, Fixture, :start_mission_run!, [workspace!()])
+    Node.stop(seeder)
+
+    victim = start!(:victim, db, faults: [point])
+
+    Check.that(match?({:down, _}, Node.await_down(victim, @victim_bound_ms)), fn ->
+      "kill point #{point} was never reached: the victim is still running.\n#{Database.describe(db)}\n" <>
+        "victim log:\n#{Node.log_tail(victim)}"
+    end)
+
+    [[status]] =
+      Database.query!(db, "SELECT status::text FROM runs WHERE id::text = $1", [run_id])
+
+    Check.that(status not in ["completed", "failed"], fn ->
+      "the victim finished the run before kill point #{point} stopped it: nothing was interrupted.\n" <>
+        Database.describe(db)
+    end)
+
+    successor = start!(:successor, db)
+    t0 = System.monotonic_time(:millisecond)
+    bound = recovery_bound_ms(point)
+    result = Node.call(successor, Fixture, :await_terminal, [run_id, bound], bound + 10_000)
+    recovery_ms = System.monotonic_time(:millisecond) - t0
+    final = Node.call(successor, Fixture, :verdict, [run_id])
+    violations = Node.call(successor, Fixture, :violations, [run_id])
+
+    ctx = %{
+      point: point,
+      db: db,
+      successor: successor,
+      result: result,
+      violations: violations,
+      recovery_ms: recovery_ms,
+      bound: bound
+    }
+
+    ok? =
+      result == {:ok, :completed} and violations == [] and
+        is_map(final.verdict) and final.verdict["verdict"] == "met"
+
+    Check.that(ok?, fn ->
+      "the mission did not land its verdict after a kill at #{point}: #{inspect(result)} after " <>
+        "#{recovery_ms} ms (bound #{bound}); verdict #{inspect(final)}; violations " <>
+        "#{inspect(violations)}\n#{diagnostics(ctx)}"
+    end)
+
+    IO.puts(
+      "CHAOS point=#{point} recovery_ms=#{recovery_ms} verdict=#{inspect(final.verdict["verdict"])}"
+    )
+
+    %{recovery_ms: recovery_ms, verdict: final.verdict}
   end
 
   # Liveness and exactly-once, then accounting: the run completed, the killed model call left no
