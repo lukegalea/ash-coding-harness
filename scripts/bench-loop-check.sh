@@ -35,13 +35,13 @@ agent() {
 case "$a" in
   "ash_agent.serve"*) exec sleep 120 ;;
   "run priv/p3/workspace_setup.exs")
-    wt="$LOOPROOT/worktrees/$HARNESS_MISSION_KEY-1"
+    wt="$LOOPROOT/worktrees/${HARNESS_MISSION_KEY}-1"
     mkdir -p "$(dirname "$wt")"
     git -C "$LOOPROOT" worktree add -q -B "ws-$(basename "$wt")" "$wt" main >&2 || exit 1
     echo "WORKSPACE READY $wt"
     ;;
   "run priv/p3/teardown.exs")
-    wt="$LOOPROOT/worktrees/$HARNESS_MISSION_KEY-1"
+    wt="$LOOPROOT/worktrees/${HARNESS_MISSION_KEY}-1"
     if [ -d "$wt" ] && git -C "$LOOPROOT" worktree remove --force "$wt" >/dev/null 2>&1; then
       echo "TEARDOWN ok $(basename "$wt")" >> "$CALLS"
     elif [ -d "$wt" ]; then
