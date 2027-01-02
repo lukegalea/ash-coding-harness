@@ -514,6 +514,17 @@ defmodule Harness.Exemplar.MissionTest do
 
     test "the runner waits for judge journal writes before reading verdict, repeat and control figures",
          ctx do
+      # Keep the promotion seam from asking its own bounded wait; the test
+      # proves the runner's three waits hold until the journal lock is released.
+      saved_promotion = Application.get_env(:harness, Harness.Promotion.Judged)
+      Application.put_env(:harness, Harness.Promotion.Judged, enabled: false)
+
+      on_exit(fn ->
+        if saved_promotion,
+          do: Application.put_env(:harness, Harness.Promotion.Judged, saved_promotion),
+          else: Application.delete_env(:harness, Harness.Promotion.Judged)
+      end)
+
       configure_chat_judge()
       agent_work!(ctx, ctx.run)
       assert {:ok, _judge} = Judge.fetch()

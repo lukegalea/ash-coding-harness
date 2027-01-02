@@ -93,6 +93,29 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   def parse(_row), do: :error
 
   @doc """
+  The outcomes table restricted to cases present under every clause set in it.
+  A case left without a comparison is not scored as a miss for any set.
+  """
+  @spec paired_table(%{{[atom()], String.t()} => atom()}) ::
+          %{{[atom()], String.t()} => atom()}
+  def paired_table(table) when is_map(table) do
+    clause_sets =
+      table |> Map.keys() |> Enum.map(fn {clauses, _case} -> clauses end) |> Enum.uniq()
+
+    paired =
+      table
+      |> Map.keys()
+      |> Enum.map(fn {_clauses, case} -> case end)
+      |> Enum.uniq()
+      |> Enum.filter(fn case_id ->
+        Enum.all?(clause_sets, &Map.has_key?(table, {&1, case_id}))
+      end)
+      |> MapSet.new()
+
+    Map.filter(table, fn {{_clauses, case_id}, _outcome} -> MapSet.member?(paired, case_id) end)
+  end
+
+  @doc """
   The cases a table speaks of. The bench's ground truth is `:met`; pass
   `expected:` when a person-curated table says otherwise for some cases.
   """
@@ -109,7 +132,7 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   """
   @spec propose(String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def propose(path, opts \\ []) do
-    table = read(path)
+    table = path |> read() |> paired_table()
     JudgePrompts.propose(cases(table), Keyword.put(opts, :outcomes, table))
   end
 end

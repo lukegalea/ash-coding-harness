@@ -80,6 +80,11 @@ raw_rows =
 
 newest_case_rows = Evidence.newest_rows(decoded_rows)
 
+all_clause_sets =
+  raw_rows |> Enum.map(fn {clauses, _case, _outcome, _meta} -> clauses end) |> Enum.uniq()
+
+needed_sets = max(2, length(all_clause_sets))
+
 comparison_sets =
   newest_case_rows
   |> Enum.map(&Map.get(&1, "case"))
@@ -90,7 +95,7 @@ comparison_sets =
       for {clauses, ^case_id, _outcome, _meta} <- raw_rows,
           do: clauses
 
-    clauses |> Enum.uniq() |> length() < 2
+    clauses |> Enum.uniq() |> length() < needed_sets
   end)
   |> Enum.sort()
 
