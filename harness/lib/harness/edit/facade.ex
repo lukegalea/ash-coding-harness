@@ -52,17 +52,17 @@ defmodule Harness.Edit.Facade do
     name_path = fetch(args, "name_path")
 
     with {:ok, app_dir} <- app_dir(workspace_path) do
-      cond do
-        is_nil(name_path) or name_path == "" ->
-          {:error, {:missing_arguments, ["name_path"]}}
+      if is_nil(name_path) or name_path == "" do
+        {:error, {:missing_arguments, ["name_path"]}}
+      else
+        op = fetch(args, "op") || "replace"
 
-        op = fetch(args, "op") || "replace" ->
-          if op in @ops do
-            closed? = is_map(args) and args["__closed_view"] in [true, "closed", :closed]
-            run(workspace_path, app_dir, name_path, op, args, closed?)
-          else
-            {:error, {:invalid_op, op, "valid ops: #{Enum.join(@ops, ", ")}"}}
-          end
+        if op in @ops do
+          closed? = args["__closed_view"] in [true, "closed", :closed]
+          run(workspace_path, app_dir, name_path, op, args, closed?)
+        else
+          {:error, {:invalid_op, op, "valid ops: #{Enum.join(@ops, ", ")}"}}
+        end
       end
     end
   end

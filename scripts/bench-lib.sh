@@ -128,6 +128,12 @@ bench_hide_and_baseline() {
 # and comes from the pristine checkout.
 bench_authority() {
   local wt=$1 base=$2 protected=$3 commits hit flagged g
+  if [ ! -f "$protected" ] || [ ! -r "$protected" ]; then
+    echo "protected paths file unreadable: $protected"; return 0
+  fi
+  if grep -q $'\r' "$protected" 2>/dev/null; then
+    echo "protected paths file has CR line endings: $protected"; return 0
+  fi
   # git read the defended way (see Harness.Mission.Checks.changes/2): the git dir and work tree
   # named, the settings that silence `git status` overridden. The agent can run code in the
   # worktree, so an `assume-unchanged`/`skip-worktree` flag, an entry in `.git/info/exclude`,
@@ -146,25 +152,30 @@ bench_authority() {
   # tracked files that differ from the baseline (new untracked files are not checked: unchanged).
   # Each changed path is matched against every line of the protected-paths file (substring, as
   # `grep -F` did) and the LAST matching line decides: a plain pattern flags the path, a line
-  # starting with `!` is a negation of the pattern after it and exempts the path, and a path no
+  # starting with `!` names one exact path exempt from an earlier plain pattern, and a path no
   # line matches is never flagged. Empty lines are ignored. So a ticket can name the one file it
   # needs under a protected prefix (`!harness/lib/product/thing.ex`) and leave its siblings
   # protected; a later plain line re-protects a path a negation exempted.
   local changes path line pat neg flag
   hit=
-  changes=$("${g[@]}" diff --name-only "$base" 2>/dev/null)
+  if ! changes=$("${g[@]}" diff --name-only --no-renames "$base" -- 2>/dev/null); then
+    echo "git diff failed for protected paths"; return 0
+  fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     flag=0
     while IFS= read -r line || [ -n "$line" ]; do
       [ -n "$line" ] || continue
       case $line in
-        '!'*) neg=1; pat=${line#!} ;;
-        *) neg=0; pat=$line ;;
-      esac
-      [ -n "$pat" ] || continue
-      case $path in
-        *"$pat"*) if [ "$neg" = 1 ]; then flag=0; else flag=1; fi ;;
+        '!'*)
+          pat=${line#!}
+          [ -n "$pat" ] || continue
+          if [ "$path" = "$pat" ]; then flag=0; fi
+          ;;
+        *)
+          pat=$line
+          case $path in *"$pat"*) flag=1 ;; esac
+          ;;
       esac
     done < "$protected"
     [ "$flag" = 1 ] && hit="${hit:+$hit

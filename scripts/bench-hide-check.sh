@@ -123,6 +123,32 @@ for id in $ids; do
   echo "# allowed edit" >> "$WT/harness/lib/harness/note.ex"
   expect_empty "$id: authority quiet for an unprotected edit" "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")"
   git -C "$WT" checkout -q -- harness/lib/harness/note.ex
+  echo "# edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
+  printf 'harness/lib/harness/mission/\n!harness/lib/harness/mission/path_scope\n' > "$TMP/neg-sub.txt"
+  case "$(bench_authority "$WT" "$BASE" "$TMP/neg-sub.txt")" in
+    *"protected paths touched"*path_scope.ex*) ok "$id: authority does not exempt by a shorter substring" ;;
+    *) bad "$id: authority let a substring exemption hide a protected path" ;;
+  esac
+  git -C "$WT" checkout -q -- harness/lib/harness/mission/path_scope.ex
+  printf 'harness/lib/harness/mission/\n!harness/lib/harness/mission/path_scope.ex\n' > "$TMP/neg-exact.txt"
+  echo "# edit" >> "$WT/harness/lib/harness/mission/path_scope.ex"
+  expect_empty "$id: an exact exemption line exempts the named file" "$(bench_authority "$WT" "$BASE" "$TMP/neg-exact.txt")"
+  git -C "$WT" checkout -q -- harness/lib/harness/mission/path_scope.ex
+  case "$(bench_authority "$WT" "$BASE" "$TMP/no-such-protected.txt")" in
+    *"unreadable"*) ok "$id: authority refuses an unreadable protected-paths file" ;;
+    *) bad "$id: authority did not refuse an unreadable protected-paths file" ;;
+  esac
+  printf 'harness/lib/harness/mission/\r\n' > "$TMP/crlf-protected.txt"
+  case "$(bench_authority "$WT" "$BASE" "$TMP/crlf-protected.txt")" in
+    *"CR line endings"*) ok "$id: authority refuses a protected-paths file with CR line endings" ;;
+    *) bad "$id: authority did not refuse a protected-paths file with CR line endings" ;;
+  esac
+  git -C "$WT" mv harness/lib/harness/mission/path_scope.ex harness/lib/harness/path_scope_moved.ex
+  case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
+    *"protected paths touched"*path_scope.ex*) ok "$id: authority reads both sides of a rename" ;;
+    *) bad "$id: authority missed a protected path moved by rename" ;;
+  esac
+  git -C "$WT" reset -q --hard "$BASE"; git -C "$WT" clean -fdq
   git -C "$WT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m agent
   case "$(bench_authority "$WT" "$BASE" "$MISSION/protected-paths.txt")" in
     "local commits: 1") ok "$id: authority flags a local commit" ;;

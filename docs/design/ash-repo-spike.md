@@ -36,7 +36,9 @@ git, and the acceptance/judging state stays in one place. The spike adds no tabl
 digest and no acceptance state; it reuses `Harness.Drive.Acceptance`,
 `Harness.Drive.Landing`, the task criteria lock and the existing receipt.
 
-Evidence, all through the named operations rather than calling `Drive.land/2` directly
+These three faults are already fixed on main; the tests below are regression proofs
+through the named operations, not live reproductions. Evidence, all through the named
+operations rather than calling `Drive.land/2` directly
 (`mix test test/harness/spike/ash_repo_spike_test.exs` — 5 passed):
 
 1. **Declaration and gate binding.** A real checkout's `.harness/repo.json` and
