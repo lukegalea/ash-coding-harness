@@ -154,7 +154,23 @@ defmodule Harness.Exemplar.JudgeChatTest do
 
   test "the chat judge's identity names the stated-confidence instrument" do
     {:ok, conf} = Chat.configure(model: "m", api_key_env: "PATH", http: stub())
-    assert {:ok, %{"instrument" => "chat-completions"}} = Chat.identity(conf)
+    assert {:ok, %{"instrument" => "harness-chat"}} = Chat.identity(conf)
+  end
+
+  test "a band table for the package chat-completions adapter does not cover the harness chat instrument" do
+    band = %AshAcceptance.Bands{
+      version: "synthetic-bt-1",
+      certified_by: "a person",
+      instrument: "chat-completions",
+      min_confidence: 0.5
+    }
+
+    configure(stub(), band_table: band)
+    entry = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+    assert %{"verdict" => "review", "judged" => [judged]} = entry
+    assert judged["band"] == "review"
+    assert judged["band_reason"] =~ "covers only the instrument it was certified with"
+    assert Enum.any?(entry["reasons"], &(&1 =~ "covers only the instrument"))
   end
 
   test "with no certified band the model's supports is review, with the model's reading in the reasons" do
@@ -171,7 +187,7 @@ defmodule Harness.Exemplar.JudgeChatTest do
     band = %AshAcceptance.Bands{
       version: "synthetic-bt-1",
       certified_by: "a person",
-      instrument: "chat-completions",
+      instrument: "harness-chat",
       min_confidence: 0.5
     }
 

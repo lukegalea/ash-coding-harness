@@ -351,7 +351,7 @@ defmodule Harness.Exemplar.Judge.Chat do
     end)
   end
 
-  @instrument "chat-completions"
+  @instrument "harness-chat"
 
   @impl AshAcceptance.Judge.Component
   def identity(conf) do
