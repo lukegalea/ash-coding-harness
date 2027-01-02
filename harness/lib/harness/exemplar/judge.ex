@@ -108,9 +108,145 @@ defmodule Harness.Exemplar.Judge.Chat do
          api_key: key,
          timeout_ms: opts[:timeout_ms] || 120_000,
          concurrency: opts[:concurrency] || 4,
-         http: opts[:http]
+         http: journaled_http(opts[:model], opts[:http])
        }}
     end
+  end
+
+  # The judge's HTTP seam, wrapped: every chat call (a decision or a verdict) is
+  # journaled as a `Harness.ModelCall` row carrying the judge's purpose and, when it
+  # runs inside a run's judge call (`Harness.Mission.Judge` tags the run), the run id,
+  # so a mission's cost surface includes judging. When the judge is stubbed (`http:`),
+  # the stub's answer is journaled too. A journal failure never changes the answer.
+  defp journaled_http(model, stub) do
+    send = stub || (&raw/1)
+
+    fn request ->
+      result = send.(request)
+      journal(model, request, result)
+      result
+    end
+  end
+
+  defp raw(request) do
+    if Code.ensure_loaded?(Req) do
+      opts = [
+        method: request.method,
+        url: request.url,
+        headers: request.headers,
+        receive_timeout: request.timeout_ms,
+        retry: false
+      ]
+
+      opts = if request.json, do: Keyword.put(opts, :json, request.json), else: opts
+
+      case apply(Req, :request, [opts]) do
+        {:ok, %{status: status, body: body}} -> {:ok, %{status: status, body: body}}
+        {:error, e} -> {:error, e}
+      end
+    else
+      {:error, :req_not_loaded}
+    end
+  end
+
+  defp journal(model, request, result) do
+    case get_in(request, [:json, "response_format", "json_schema", "name"]) do
+      name when is_binary(name) -> write_journal(model, request.json, name, result)
+      _other -> :ok
+    end
+  rescue
+    _error -> :ok
+  catch
+    _kind, _reason -> :ok
+  end
+
+  defp write_journal(model, json, purpose, result) do
+    caller = "judge.#{purpose}"
+    input = Map.take(json, ["model", "max_tokens", "temperature", "messages"])
+
+    with {:ok, record} <-
+           Ash.create(
+             Harness.ModelCall,
+             %{caller: caller, model: model, input: input},
+             action: :open,
+             actor: Harness.Execution.Identity.owner_actor()
+           ) do
+      close_journal(record, model, result)
+    end
+  end
+
+  defp close_journal(record, model, {:ok, %{status: status, body: body}})
+       when status in 200..299 and is_map(body) do
+    usage = usage(body["usage"])
+    actor = Harness.Execution.Identity.owner_actor()
+
+    with {:ok, _} <-
+           Ash.update(record, %{status: :completed, output: body, usage: usage},
+             action: :finalize,
+             actor: actor
+           ) do
+      price = price(model)
+
+      cost =
+        Harness.Model.Cost.micro_usd(price, %{
+          input: usage[:input_tokens] || 0,
+          cached: usage[:cached_tokens] || 0,
+          output: usage[:output_tokens] || 0
+        })
+
+      Ash.update(
+        record,
+        %{
+          cost_micro_usd: cost,
+          served_model: body["model"],
+          served_provider: body["provider"],
+          finish_reason: finish_reason(body)
+        },
+        action: :record_usage,
+        actor: actor
+      )
+    end
+
+    :ok
+  end
+
+  defp close_journal(record, _model, result) do
+    Ash.update(
+      record,
+      %{status: :failed, error: String.slice(inspect(result), 0, 255)},
+      action: :finalize,
+      actor: Harness.Execution.Identity.owner_actor()
+    )
+
+    :ok
+  end
+
+  # The chat response's usage in the journal's shape (`record_usage`'s usage map).
+  defp usage(%{} = usage) do
+    %{
+      input_tokens: usage["prompt_tokens"],
+      output_tokens: usage["completion_tokens"],
+      cached_tokens: get_in(usage, ["prompt_tokens_details", "cached_tokens"]),
+      reasoning_tokens: get_in(usage, ["completion_tokens_details", "reasoning_tokens"])
+    }
+  end
+
+  defp usage(_none) do
+    %{input_tokens: nil, output_tokens: nil, cached_tokens: nil, reasoning_tokens: nil}
+  end
+
+  defp finish_reason(%{"choices" => [%{"finish_reason" => reason} | _]}) when is_binary(reason),
+    do: String.slice(reason, 0, 64)
+
+  defp finish_reason(_body), do: nil
+
+  # The registry entry whose model id is the judge model's (a judge model is named
+  # by its provider id, not by a registry key), and its list price.
+  defp price(model) do
+    Harness.Model.Registry.entries()
+    |> Enum.find_value(fn {_key, entry} ->
+      if Map.get(entry, :model) == model, do: Harness.Model.Registry.price(entry)
+    end)
   end
 
   @impl AshAcceptance.Judge.Component

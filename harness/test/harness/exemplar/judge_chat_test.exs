@@ -6,6 +6,8 @@ defmodule Harness.Exemplar.JudgeChatTest do
   """
   use ExUnit.Case, async: false
 
+  require Ash.Query
+
   alias AshAcceptance.AgentRun
   alias Harness.Exemplar.Judge.Chat
   alias Harness.Mission.Judge
@@ -159,6 +161,50 @@ defmodule Harness.Exemplar.JudgeChatTest do
              Judge.verdict(@criterion, nil, evidence: {:ok, record()})
 
     assert reason =~ "the judge is unavailable"
+  end
+
+  test "each judge chat call is journaled as a model call at list price" do
+    model = "deepseek/deepseek-v4.1-flash-1017"
+
+    usage = %{
+      "prompt_tokens" => 1_000,
+      "completion_tokens" => 500,
+      "prompt_tokens_details" => %{"cached_tokens" => 0}
+    }
+
+    base = stub()
+
+    http = fn request ->
+      {:ok, %{status: 200, body: body}} = base.(request)
+      {:ok, %{status: 200, body: Map.merge(body, %{"usage" => usage, "model" => model})}}
+    end
+
+    chat = {Chat, model: model, api_key_env: "PATH", http: http}
+
+    Application.put_env(:harness, Judge,
+      judge: [
+        embedder: {Harness.Exemplar.Judge.HashEmbedder, []},
+        reranker: {Harness.Mission.Judge.LexicalReranker, []},
+        decider: chat,
+        verdicter: chat,
+        ledger: {Harness.Mission.Judge.SpanLedger, []}
+      ]
+    )
+
+    assert %{"verdict" => "review"} = Judge.verdict(@criterion, nil, evidence: {:ok, record()})
+
+    rows =
+      Harness.ModelCall
+      |> Ash.Query.filter(contains(caller, "judge.") and model == ^model)
+      |> Ash.read!(authorize?: false)
+
+    assert [_ | _] = rows
+    assert Enum.all?(rows, &(&1.caller in ["judge.decision", "judge.verdict"]))
+    assert Enum.all?(rows, &(&1.status == :completed))
+    # 1,000 in at $0.02/M + 500 out at $0.20/M = 120 micro-dollars a call
+    assert Enum.all?(rows, &(&1.cost_micro_usd == 120))
+    assert Enum.any?(rows, &(&1.caller =~ "decision"))
+    assert Enum.any?(rows, &(&1.caller =~ "verdict"))
   end
 
   test "an unset key is refused at load, and the message names the variable, not a value" do
