@@ -71,10 +71,11 @@ defmodule Mix.Tasks.Harness.Acceptance do
 
   defp text(run_id, opts) do
     with {:ok, run} <- Harness.Drive.fetch(run_id),
-         {:ok, workspace} <- workspace_of(run) do
+         {:ok, workspace} <- workspace_of(run),
+         {:ok, %{digest: digest} = diff} <- Harness.Drive.diff(run.id),
+         :ok <- Harness.Drive.acceptance_gate(run, diff) do
       branch = Keyword.get(opts, :branch, "main")
       base = Keyword.get(opts, :base) || workspace.base
-      {:ok, %{digest: digest}} = Harness.Drive.diff(run.id)
 
       text =
         Harness.Drive.AcceptanceSignature.text(

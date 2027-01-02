@@ -5,11 +5,12 @@ defmodule Harness.Drive.NoFilesTest do
   signatures keep their behaviour. SYNTHETIC rows only.
   """
   use ExUnit.Case, async: false
+  import ExUnit.CaptureIO
 
   alias AshAgent.Run.Stepper
   alias Harness.Drive
   alias Harness.Execution.{AgentVersion, Identity, Run}
-  alias Harness.Mission.Workspace
+  alias Harness.Mission.{Catalogue, Delegation, Workspace}
   alias Harness.Repo
   alias Harness.TestSupport.ScriptedModel
 
@@ -119,8 +120,14 @@ defmodule Harness.Drive.NoFilesTest do
     assert message =~ "no files changed"
     assert message =~ "read_only: true"
 
-    assert {1, cli_json} = Harness.Drive.CLI.run(["accept", run_id, "--digest", digest])
-    assert cli_json =~ "no_files_changed"
+    stdout =
+      capture_io(fn ->
+        assert_raise Mix.Error, ~r/no_files_changed/, fn ->
+          Mix.Tasks.Harness.Acceptance.run(["text", run_id])
+        end
+      end)
+
+    assert stdout == ""
 
     # Reject and repair still work on an empty change.
     assert {:ok, %{status: :failed, decision: :reject}} =
@@ -185,7 +192,10 @@ defmodule Harness.Drive.NoFilesTest do
     key: key
   } do
     ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
-    {:ok, %{run_id: run_id, workspace_id: wid}} = Drive.submit(@task, repo: repo, agent: key)
+
+    {:ok, %{run_id: run_id, workspace_id: wid}} =
+      Drive.submit(@refactor_task, repo: repo, agent: key)
+
     workspace = Ash.get!(Workspace, wid, actor: @owner)
     path = Path.join(workspace.path, "lib/greeting.txt")
     File.write!(path, "hello\n")
@@ -222,6 +232,8 @@ defmodule Harness.Drive.NoFilesTest do
     File.rm_rf!(workspace.path)
 
     assert {:error, _unreadable} = Drive.diff(run_id)
+    assert {:ok, _first} = Stepper.step(Run, run_id, actor: @owner)
+    assert {:ok, _second} = Stepper.step(Run, run_id, actor: @owner)
 
     assert {:error, error} =
              Drive.decide(run_id, :accept, digest: digest, actor: @owner)
@@ -232,12 +244,116 @@ defmodule Harness.Drive.NoFilesTest do
     refute verdict.verdict == "review" and "no files changed" in verdict.reasons
   end
 
+  test "not_met with an empty diff keeps its repair turn while repairs remain", %{
+    repo: repo,
+    key: key
+  } do
+    ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done.", "SYNTHETIC: done."])
+    {:ok, %{run_id: run_id}} = Drive.submit(@task, repo: repo, agent: key)
+
+    assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+    assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+
+    assert {:ok, %{verdict: "not_met", criteria: criteria}} = Drive.verdict(run_id)
+
+    assert Enum.any?(
+             criteria,
+             &(&1.id == "no-files" and &1.verdict == "not_met" and
+                 "no files changed" in &1.reasons)
+           )
+  end
+
+  test "a non-empty diff list with equal trees is refused at accept", %{
+    repo: repo,
+    key: key
+  } do
+    ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
+
+    {:ok, %{run_id: run_id, workspace_id: wid}} =
+      Drive.submit(@refactor_task, repo: repo, agent: key)
+
+    workspace = Ash.get!(Workspace, wid, actor: @owner)
+    assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
+    assert {:ok, :waiting} = Stepper.step(Run, run_id, actor: @owner)
+    assert {:ok, %{verdict: "review", reasons: reasons}} = Drive.verdict(run_id)
+    assert "no files changed" in reasons
+
+    {_out, 0} =
+      System.cmd("git", [
+        "-C",
+        workspace.path,
+        "config",
+        "--local",
+        "core.excludesFile",
+        Path.join(System.tmp_dir!(), "no-files-ignore")
+      ])
+
+    assert {:ok, diff} = Drive.diff(run_id)
+    assert diff.tree == diff.base_tree
+    assert Enum.any?(diff.files, &String.starts_with?(&1["path"], ".git/tampered"))
+
+    assert {:error, {:tampered, _}} =
+             Drive.decide(run_id, :accept, digest: diff.digest, actor: @owner)
+  end
+
+  test "a child run whose mission cannot be read is refused", %{repo: repo, key: key} do
+    {:ok, %{run_id: parent_id, workspace_id: wid}} =
+      Drive.submit(@refactor_task, repo: repo, agent: key)
+
+    assert {:ok, %{digest: digest}} = Drive.diff(parent_id)
+
+    {:ok, child} =
+      Ash.create(
+        Run,
+        %{
+          agent: key,
+          input: "SYNTHETIC: child",
+          subject_type: "Harness.Mission.Workspace",
+          subject_id: wid
+        },
+        action: :start,
+        actor: @owner
+      )
+
+    Ecto.Adapters.SQL.query!(
+      Repo,
+      "UPDATE runs SET root_run_id = $1 WHERE id = $2",
+      [Ecto.UUID.dump!(Ecto.UUID.generate()), Ecto.UUID.dump!(child.id)]
+    )
+
+    assert {:error, {:no_files_changed, _}} =
+             Drive.decide(child.id, :accept, digest: digest, actor: @owner)
+  end
+
+  test "a read-only item split into children carries the read-only mark to every child" do
+    parent = %{
+      criteria: [
+        %{
+          "id" => "t1-question/AC-answer",
+          "version" => 1,
+          "wording" => "The answer names the file.",
+          "observe" => [%{"type" => "locator", "expected" => ["keep.txt"]}]
+        },
+        %{
+          "id" => "t1-question/AC-read-only",
+          "version" => 1,
+          "wording" => "No file changed: the task is a question.",
+          "observe" => [%{"type" => "footprint", "max_files" => 0}]
+        }
+      ]
+    }
+
+    {:ok, child} = Delegation.child_item(parent, ["t1-question/AC-answer"], 2, 0)
+    assert Catalogue.read_only_mission?(child)
+    assert Enum.any?(child.criteria, &Catalogue.read_only_criterion?/1)
+  end
+
   test "a read-only investigation is unchanged: it completes met and can be accepted empty", %{
     repo: repo,
     key: key
   } do
     ScriptedModel.script!(["SYNTHETIC: done.", "SYNTHETIC: done."])
-    {:ok, %{run_id: run_id}} = Drive.submit(@question, repo: repo, agent: key)
+    {:ok, %{run_id: run_id, workspace_id: wid}} = Drive.submit(@question, repo: repo, agent: key)
 
     assert {:ok, :queued} = Stepper.step(Run, run_id, actor: @owner)
     assert {:ok, :completed} = Stepper.step(Run, run_id, actor: @owner)
@@ -248,6 +364,12 @@ defmodule Harness.Drive.NoFilesTest do
 
     assert {:ok, %{status: :completed, decision: :accept}} =
              Drive.decide(run_id, :accept, digest: digest, actor: @owner)
+
+    workspace = Ash.get!(Workspace, wid, actor: @owner)
+    {_, 0} = System.cmd("git", ["-C", repo, "branch", "side", workspace.base])
+
+    assert {:error, reason} = Drive.land(run_id, task: @question, base_branch: "side")
+    assert reason =~ "no files changed"
   end
 
   test "a child run with an empty diff resolves its root mission and is refused", %{

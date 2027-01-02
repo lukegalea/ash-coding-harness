@@ -938,7 +938,7 @@ defmodule Harness.Drive do
          {:ok, run} <- fetch(run_id),
          {:ok, workspace} <- run_workspace(run),
          {:ok, accepted} <- bound_to_diff(run, opts[:digest]),
-         :ok <- no_files_changed(run, accepted.files),
+         :ok <- acceptance_gate(run, accepted),
          :ok <- no_submodule_changes(workspace),
          # The signature verifies first and the row is written only after the
          # vendor's accept succeeded: a refused accept leaves no acceptance row
@@ -1179,30 +1179,64 @@ defmodule Harness.Drive do
   defp bound_to_diff(_run, nil), do: {:error, :digest_required}
 
   defp bound_to_diff(run, digest) do
-    with {:ok, %{digest: current, tree: tree, files: files}} <- diff(run.id) do
+    with {:ok, %{digest: current, tree: tree, base_tree: base_tree, files: files}} <-
+           diff(run.id) do
       if current == digest,
-        do: {:ok, %{tree: tree, files: files}},
+        do: {:ok, %{tree: tree, base_tree: base_tree, files: files}},
         else: {:error, {:diff_changed, current}}
     end
   end
 
-  # A non-read-only change with no files is never accepted: the signature would cover
-  # an empty change (a documentation/refactoring task's visible check can have passed
-  # on the base already). A read-only question is expected to change nothing. The
-  # mission is resolved through the root run so a delegated child sees the same rule.
-  defp no_files_changed(_run, [_ | _]), do: :ok
-
-  defp no_files_changed(run, []) do
-    read_only? =
-      case RunMission.for_run(run) do
-        {:ok, mission} -> Catalogue.read_only_mission?(mission)
-        _error -> false
-      end
-
-    if read_only? do
+  @doc false
+  def acceptance_gate(run, %{files: files, tree: tree, base_tree: base_tree})
+      when is_list(files) do
+    with :ok <- refuse_hidden_change_rows(files),
+         :ok <- no_files_changed(run, tree, base_tree) do
       :ok
+    end
+  end
+
+  def acceptance_gate(_run, _diff), do: {:error, {:unreadable_diff, "the diff could not be read"}}
+
+  # A non-read-only change whose candidate tree equals its base tree is never signed or
+  # accepted: a documentation/refactoring task's visible check can have passed on the base
+  # already. A read-only question is expected to change nothing. The mission is resolved
+  # through the root run so a delegated child sees the same rule.
+  defp no_files_changed(run, tree, base_tree)
+       when is_binary(tree) and is_binary(base_tree) do
+    if String.trim(tree) == String.trim(base_tree) do
+      read_only? =
+        case RunMission.for_run(run) do
+          {:ok, mission} -> Catalogue.read_only_mission?(mission)
+          _error -> false
+        end
+
+      if read_only? do
+        :ok
+      else
+        {:error, {:no_files_changed, no_files_message()}}
+      end
     else
-      {:error, {:no_files_changed, no_files_message()}}
+      :ok
+    end
+  end
+
+  defp no_files_changed(_run, _tree, _base_tree), do: :ok
+
+  defp refuse_hidden_change_rows(files) do
+    hidden =
+      Enum.filter(files, fn
+        %{"path" => path} when is_binary(path) -> String.starts_with?(path, ".git/tampered")
+        _other -> false
+      end)
+
+    case hidden do
+      [] ->
+        :ok
+
+      rows ->
+        paths = Enum.map(rows, & &1["path"])
+        {:error, {:tampered, "the diff reports a hidden change: " <> Enum.join(paths, ", ")}}
     end
   end
 
