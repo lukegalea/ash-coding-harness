@@ -287,6 +287,18 @@ if [ "${1:-}" = --smoke ]; then
     is_harness_arm "$kind" && SMOKE_FAIL "omp-kind-$kind"
     n=$((n + 1))
   done
+  helper_count_in() {
+    awk -v fn="$1" '
+      $0 ~ "^" fn "\\(\\)" {inside=1}
+      inside && /is_harness_arm/ {count++}
+      inside && /^}/ {print count+0; exit}
+    ' "$SELF"
+  }
+  for pair in arm_prepare:1 arm_tickets:2 arm_finish:1; do
+    fn=${pair%%:*}; want=${pair#*:}; got=$(helper_count_in "$fn")
+    [ "${got:-0}" -ge "$want" ] || SMOKE_FAIL "helper-use-$fn"
+    n=$((n + 1))
+  done
   cat > "$S/set.json" <<'JSON'
 {"version":1,"templates":[{"key":"script:none","check":"script","files":"none","mechanisms":{},"mechanism_calls":0,"envelope":{},"runs":1,"provenance":[],"version":1}]}
 JSON

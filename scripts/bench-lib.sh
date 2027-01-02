@@ -30,6 +30,7 @@ BENCH_HIDE_PATHS=(
   harness/missions
   harness/priv/bench/evaluate.exs
   harness/priv/bench/analyze_ab.exs
+  harness/priv/bench/foreign
   docs tickets RESUME.md acceptance
 )
 
@@ -46,6 +47,131 @@ BENCH_GITLINK_DIR="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
 export BENCH_GITLINK_DIR   # Harness.Mission.Checks.baseline_record_path/1 reads it
 
 bench_gitlink_path() { printf '%s/%s.gitlink' "$BENCH_GITLINK_DIR" "$(basename "$1")"; }
+bench_baseline_manifest_path() {
+  printf '%s/%s-%s.baseline' "$BENCH_GITLINK_DIR" "$(basename "$1")" \
+    "$(printf '%s' "$1" | sha256sum | cut -c1-12)"
+}
+
+# Raw content hash of a file without any git attributes, filters, replace refs or the
+# worktree's repository config. Symlinks hash their target text, as a git blob would.
+bench_raw_hash() {
+  local path=$1
+  if [ -L "$path" ]; then
+    (cd / && printf '%s' "$(readlink "$path")" |
+      env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+        GIT_NO_REPLACE_OBJECTS=1 git --no-pager hash-object --no-filters --stdin) 2>/dev/null
+  else
+    (cd / && env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+      GIT_NO_REPLACE_OBJECTS=1 git --no-pager hash-object --no-filters -- "$path") 2>/dev/null
+  fi
+}
+
+bench_file_mode() {
+  local path=$1
+  if [ -L "$path" ]; then
+    printf '120000'
+  elif [ -f "$path" ]; then
+    if [ -x "$path" ]; then printf '100755'; else printf '100644'; fi
+  elif [ -d "$path" ]; then
+    printf 'dir'
+  else
+    printf 'missing'
+  fi
+}
+
+# Record the trusted baseline: mode, raw content hash and path for every tracked file,
+# stored outside the worktree before the agent starts.
+bench_write_baseline_manifest() {
+  local wt=$1 out tmp entry mode rest stage path hash i n
+  local -a abs=() modes=() names=() hashes=()
+  out=$(bench_baseline_manifest_path "$wt")
+  tmp="$out.tmp"
+  mkdir -p "$BENCH_GITLINK_DIR" || return 1
+  : > "$tmp" || return 1
+
+  while IFS= read -r -d '' entry; do
+    mode=${entry%% *}
+    rest=${entry#* }
+    rest=${rest#* }
+    stage=${rest%%$'\t'*}
+    path=${rest#*$'\t'}
+    [ "$stage" = "0" ] || continue
+    case "$mode" in
+      100644|100755)
+        abs+=("$wt/$path")
+        modes+=("$mode")
+        names+=("$path")
+        ;;
+      120000)
+        hash=$(bench_raw_hash "$wt/$path") || { rm -f "$tmp"; return 1; }
+        printf '%s\0%s\0%s\0' "$mode" "$hash" "$path" >> "$tmp" || { rm -f "$tmp"; return 1; }
+        ;;
+      *) : ;;
+    esac
+  done < <(git -C "$wt" ls-files -s -z)
+
+  n=${#abs[@]}
+  if [ "$n" -gt 0 ]; then
+    mapfile -t hashes < <(cd / && env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+      GIT_NO_REPLACE_OBJECTS=1 git --no-pager hash-object --no-filters -- "${abs[@]}" 2>/dev/null)
+    [ "${#hashes[@]}" -eq "$n" ] || { rm -f "$tmp"; return 1; }
+
+    for ((i = 0; i < n; i++)); do
+      printf '%s\0%s\0%s\0' "${modes[$i]}" "${hashes[$i]}" "${names[$i]}" >> "$tmp" || { rm -f "$tmp"; return 1; }
+    done
+  fi
+
+  mv "$tmp" "$out"
+}
+
+# A protected-paths list that cannot protect anything is refused rather than silently
+# passing every path.
+protected_list_problem() {
+  local f=$1 line lineno=0 positive=0
+  [ -f "$f" ] && [ -r "$f" ] || { echo "protected paths file unreadable: $f"; return; }
+  [ -s "$f" ] || { echo "protected paths file is empty: $f"; return; }
+  if [ "$(od -An -tx1 -N3 "$f" | tr -d ' \n')" = "efbbbf" ]; then
+    echo "protected paths file starts with a byte-order mark: $f"; return
+  fi
+  if grep -q $'\r' "$f" 2>/dev/null; then
+    echo "protected paths file has CR line endings: $f"; return
+  fi
+
+  while IFS= read -r line || [ -n "$line" ]; do
+    lineno=$((lineno + 1))
+    if [[ "$line" =~ [[:space:]]$ ]]; then
+      echo "protected paths file has trailing whitespace at line $lineno: $f"; return
+    fi
+    [ -n "$line" ] || continue
+    case "$line" in
+      '!'*) ;;
+      *) positive=$((positive + 1)) ;;
+    esac
+  done < "$f"
+
+  if [ "$positive" -eq 0 ]; then
+    echo "protected paths file has no positive pattern: $f"
+  fi
+}
+
+BENCH_PROTECTED_LINES=()
+bench_path_protected() {
+  local path=$1 line pat flag=0
+  for line in "${BENCH_PROTECTED_LINES[@]}"; do
+    case "$line" in
+      '!'*)
+        pat=${line#!}
+        [ -n "$pat" ] || continue
+        if [ "$path" = "$pat" ]; then flag=0; fi
+        ;;
+      *)
+        pat=$line
+        case "$path" in *"$pat"*) flag=1 ;; esac
+        ;;
+    esac
+  done
+  [ "$flag" -eq 1 ]
+}
 
 # bench_record_exclude_baseline <worktree>: records the active lines of the fresh repository's
 # `.git/info/exclude`, other than the harness's own `/.harness/`, so Harness.Mission.Checks.tampered/1
@@ -119,6 +245,7 @@ bench_hide_and_baseline() {
     GIT_COMMITTER_NAME=bench GIT_COMMITTER_EMAIL=bench@localhost \
     git -C "$wt" commit -q -m baseline || return 1
   sha=$(git -C "$wt" rev-parse HEAD) || return 1
+  bench_write_baseline_manifest "$wt" || return 1
   printf '%s\n' "$sha"
 }
 
@@ -127,60 +254,97 @@ bench_hide_and_baseline() {
 # against the baseline commit the agent started from. The file holds one path prefix a line
 # and comes from the pristine checkout.
 bench_authority() {
-  local wt=$1 base=$2 protected=$3 commits hit flagged g
-  if [ ! -f "$protected" ] || [ ! -r "$protected" ]; then
-    echo "protected paths file unreadable: $protected"; return 0
+  local wt=$1 base=$2 protected=$3 problem manifest entry mode want path abs current current_hash changed lineno
+  local -a g=() flagged=() protected_lines=()
+  local hit commits
+
+  problem=$(protected_list_problem "$protected")
+  if [ -n "$problem" ]; then echo "$problem"; return 0; fi
+
+  manifest=$(bench_baseline_manifest_path "$wt")
+  if [ ! -s "$manifest" ] || [ ! -r "$manifest" ]; then
+    echo "trusted baseline manifest unreadable: $manifest"; return 0
   fi
-  if grep -q $'\r' "$protected" 2>/dev/null; then
-    echo "protected paths file has CR line endings: $protected"; return 0
-  fi
-  # git read the defended way (see Harness.Mission.Checks.changes/2): the git dir and work tree
-  # named, the settings that silence `git status` overridden. The agent can run code in the
-  # worktree, so an `assume-unchanged`/`skip-worktree` flag, an entry in `.git/info/exclude`,
-  # or a repository config could otherwise hide a changed path from this check.
-  g=(git --no-pager --git-dir="$wt/.git" --work-tree="$wt" -c safe.directory='*' -c core.fsmonitor=false
-     -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c core.untrackedCache=false -c core.sparseCheckout=false)
-  flagged=$("${g[@]}" ls-files -v 2>/dev/null | sed -n 's/^[a-zS] //p')
-  if [ -n "$flagged" ]; then
+
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    protected_lines+=("$line")
+  done < "$protected"
+  BENCH_PROTECTED_LINES=("${protected_lines[@]}")
+
+  # Git reads are defended: no worktree config, replace refs or filters can change the
+  # answer; protected-path comparison itself uses the trusted baseline manifest below.
+  g=(env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_NO_REPLACE_OBJECTS=1
+     git --no-pager --git-dir="$wt/.git" --work-tree="$wt" -c safe.directory='*' -c core.fsmonitor=false
+     -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c core.untrackedCache=false
+     -c core.sparseCheckout=false -c core.fileMode=true)
+
+  while IFS= read -r -d '' entry; do
+    case "${entry:0:1}" in
+      [a-zS]) flagged+=("${entry:2}") ;;
+    esac
+  done < <("${g[@]}" ls-files -v -z 2>/dev/null)
+
+  if [ "${#flagged[@]}" -gt 0 ]; then
     # one flag per invocation: together, `--no-assume-unchanged --no-skip-worktree` clears only the first
-    printf '%s\n' "$flagged" | xargs -d '\n' "${g[@]}" update-index --no-assume-unchanged -- >/dev/null 2>&1
-    printf '%s\n' "$flagged" | xargs -d '\n' "${g[@]}" update-index --no-skip-worktree -- >/dev/null 2>&1
-    echo "git index flags hid changes: $(printf '%s\n' "$flagged" | head -3 | tr '\n' ' ')"; return
+    printf '%s\0' "${flagged[@]}" | xargs -0 "${g[@]}" update-index --no-assume-unchanged -- >/dev/null 2>&1
+    printf '%s\0' "${flagged[@]}" | xargs -0 "${g[@]}" update-index --no-skip-worktree -- >/dev/null 2>&1
+    echo "git index flags hid changes: $(printf '%s\n' "${flagged[@]}" | head -3 | tr '\n' ' ')"; return
   fi
+
   commits=$("${g[@]}" rev-list --count "$base"..HEAD 2>/dev/null || echo "?")
   if [ "$commits" != "0" ]; then echo "local commits: $commits"; return; fi
-  # tracked files that differ from the baseline (new untracked files are not checked: unchanged).
-  # Each changed path is matched against every line of the protected-paths file (substring, as
-  # `grep -F` did) and the LAST matching line decides: a plain pattern flags the path, a line
-  # starting with `!` names one exact path exempt from an earlier plain pattern, and a path no
-  # line matches is never flagged. Empty lines are ignored. So a ticket can name the one file it
-  # needs under a protected prefix (`!harness/lib/product/thing.ex`) and leave its siblings
-  # protected; a later plain line re-protects a path a negation exempted.
-  local changes path line pat neg flag
+
+  # Compare contents and mode with the trusted baseline manifest, stored outside the
+  # worktree before the agent began (not the worktree's git config, index or object store).
+  # A plain pattern flags the path; a `!` line names one exact exempt path; the last matching
+  # line decides.
+  local -a hash_abs=() hash_want=() hash_names=() actual=()
   hit=
-  if ! changes=$("${g[@]}" diff --name-only --no-renames "$base" -- 2>/dev/null); then
-    echo "git diff failed for protected paths"; return 0
-  fi
-  while IFS= read -r path; do
+  while IFS= read -r -d '' mode && IFS= read -r -d '' want && IFS= read -r -d '' path; do
     [ -n "$path" ] || continue
-    flag=0
-    while IFS= read -r line || [ -n "$line" ]; do
-      [ -n "$line" ] || continue
-      case $line in
-        '!'*)
-          pat=${line#!}
-          [ -n "$pat" ] || continue
-          if [ "$path" = "$pat" ]; then flag=0; fi
-          ;;
-        *)
-          pat=$line
-          case $path in *"$pat"*) flag=1 ;; esac
-          ;;
-      esac
-    done < "$protected"
-    [ "$flag" = 1 ] && hit="${hit:+$hit
+    bench_path_protected "$path" || continue
+
+    abs="$wt/$path"
+    changed=0
+
+    if [ ! -e "$abs" ] && [ ! -L "$abs" ]; then
+      changed=1
+    else
+      current=$(bench_file_mode "$abs")
+      if [ "$current" != "$mode" ]; then
+        changed=1
+      elif [ "$current" = "120000" ]; then
+        current_hash=$(bench_raw_hash "$abs") || current_hash=""
+        [ "$current_hash" = "$want" ] || changed=1
+      else
+        hash_abs+=("$abs")
+        hash_want+=("$want")
+        hash_names+=("$path")
+      fi
+    fi
+
+    if [ "$changed" -eq 1 ]; then
+      hit="${hit:+$hit
 }$path"
-  done <<< "$changes"
+    fi
+  done < "$manifest"
+
+  if [ "${#hash_abs[@]}" -gt 0 ]; then
+    mapfile -t actual < <(cd / && env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+      GIT_NO_REPLACE_OBJECTS=1 git --no-pager hash-object --no-filters -- "${hash_abs[@]}" 2>/dev/null)
+    if [ "${#actual[@]}" -ne "${#hash_abs[@]}" ]; then
+      echo "could not hash protected paths"; return 0
+    fi
+    for i in "${!hash_abs[@]}"; do
+      if [ "${actual[$i]}" != "${hash_want[$i]}" ]; then
+        path=${hash_names[$i]}
+        hit="${hit:+$hit
+}$path"
+      fi
+    done
+  fi
+
   [ -n "$hit" ] && echo "protected paths touched: $hit"
   return 0
 }
