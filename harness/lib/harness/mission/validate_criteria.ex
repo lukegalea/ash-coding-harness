@@ -21,7 +21,9 @@ defmodule Harness.Mission.ValidateCriteria do
   def change(changeset, _opts, _context) do
     action = changeset.action && changeset.action.name
 
-    if action == :define or Ash.Changeset.changing_attribute?(changeset, :criteria) do
+    if action == :define or
+         Ash.Changeset.changing_attribute?(changeset, :criteria) or
+         Ash.Changeset.changing_attribute?(changeset, :goal_item) do
       validate(changeset)
     else
       changeset
@@ -35,15 +37,37 @@ defmodule Harness.Mission.ValidateCriteria do
     if is_list(criteria) do
       catalogue_ticket_check? = catalogue_ticket_check?(goal_item, criteria)
 
-      criteria
-      |> Enum.with_index()
-      |> Enum.flat_map(&criterion_errors(&1, catalogue_ticket_check?))
+      duplicate_errors = duplicate_id_errors(criteria)
+
+      validation_errors =
+        criteria
+        |> Enum.with_index()
+        |> Enum.flat_map(&criterion_errors(&1, catalogue_ticket_check?))
+
+      (duplicate_errors ++ validation_errors)
       |> Enum.reduce(changeset, fn message, cs ->
         Ash.Changeset.add_error(cs, field: :criteria, message: message)
       end)
     else
       changeset
     end
+  end
+
+  defp duplicate_id_errors(criteria) do
+    criteria
+    |> Enum.flat_map(fn
+      criterion when is_map(criterion) ->
+        case Criterion.normalize(criterion)["id"] do
+          id when is_binary(id) and id != "" -> [id]
+          _other -> []
+        end
+
+      _other ->
+        []
+    end)
+    |> Enum.frequencies()
+    |> Enum.filter(fn {_id, count} -> count > 1 end)
+    |> Enum.map(fn {id, _count} -> "criteria contains a repeated id: #{id}" end)
   end
 
   defp catalogue_ticket_check?(goal_item, criteria) when is_binary(goal_item) do

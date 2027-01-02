@@ -380,6 +380,41 @@ defmodule Harness.Mission.MissionsTest do
       assert Exception.message(error) =~ "ticket-check is reserved"
     end
 
+    test "a mission with a repeated criterion id is refused", ctx do
+      c = %{
+        "id" => "SYNTHETIC-1/AC-answer",
+        "version" => 1,
+        "wording" => "w",
+        "observe" => [%{"type" => "locator", "expected" => ["SECRET"]}]
+      }
+
+      attrs = %{
+        goal_item: "SYNTHETIC-1",
+        goal_version: 1,
+        criteria: [c, c],
+        criteria_lock: Harness.Mission.Catalogue.criteria_lock([c, c]),
+        agent_key: ctx.key,
+        agent_version_id: ctx.version.id
+      }
+
+      assert {:error, error} =
+               Mission |> Ash.Changeset.for_create(:define, attrs, actor: @owner) |> Ash.create()
+
+      assert Exception.message(error) =~ "repeated id"
+    end
+
+    test "a revise that changes only the goal item is validated", ctx do
+      {:ok, item} = Harness.Mission.Catalogue.item("m1-ash-bench/f1-note-priority")
+      mission = mission!(ctx, item.criteria, %{goal_item: item.goal_item})
+
+      assert {:error, error} =
+               mission
+               |> Ash.Changeset.for_update(:revise, %{goal_item: "SYNTHETIC-1"}, actor: @owner)
+               |> Ash.update()
+
+      assert Exception.message(error) =~ "ticket-check is reserved"
+    end
+
     test "defining a mission without a goal item returns an error", ctx do
       attrs = %{
         goal_version: 1,

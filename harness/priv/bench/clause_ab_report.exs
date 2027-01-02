@@ -78,13 +78,20 @@ raw_rows =
     end
   end)
 
+newest_case_rows = Evidence.newest_rows(decoded_rows)
+
 comparison_sets =
-  raw_rows
-  |> Enum.group_by(fn {_clauses, case, _outcome, _meta} -> case end)
-  |> Enum.filter(fn {_case, rows} ->
-    rows |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> length() < 2
+  newest_case_rows
+  |> Enum.map(&Map.get(&1, "case"))
+  |> Enum.filter(&is_binary/1)
+  |> Enum.uniq()
+  |> Enum.filter(fn case_id ->
+    clauses =
+      for {clauses, ^case_id, _outcome, _meta} <- raw_rows,
+          do: clauses
+
+    clauses |> Enum.uniq() |> length() < 2
   end)
-  |> Enum.map(&elem(&1, 0))
   |> Enum.sort()
 
 pass_stats =

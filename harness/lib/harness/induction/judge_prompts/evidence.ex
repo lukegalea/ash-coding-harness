@@ -52,29 +52,26 @@ defmodule Harness.Induction.JudgePrompts.Evidence do
   @doc "The outcomes table: `%{{clauses, case} => outcome}` from a JSONL file."
   @spec read(String.t()) :: %{{[atom()], String.t()} => atom()}
   def read(path) when is_binary(path) do
-    path
-    |> File.stream!()
-    |> Enum.reduce([], fn line, rows ->
-      with {:ok, row} <- Jason.decode(line),
-           {:ok, clauses, case, outcome} <- parse(row) do
-        [{clauses, case, outcome, criterion_version(row)} | rows]
-      else
-        _unreadable -> rows
+    rows =
+      path
+      |> File.stream!()
+      |> Enum.flat_map(fn line ->
+        case Jason.decode(line) do
+          {:ok, row} when is_map(row) -> [row]
+          _unreadable -> []
+        end
+      end)
+
+    rows
+    |> newest_rows()
+    |> Enum.flat_map(fn row ->
+      case parse(row) do
+        {:ok, clauses, case, outcome} -> [{clauses, case, outcome}]
+        :error -> []
       end
     end)
-    |> then(fn parsed ->
-      newest =
-        Enum.reduce(parsed, %{}, fn {_clauses, case, _outcome, version}, acc ->
-          Map.update(acc, case, version, &max(&1, version))
-        end)
-
-      parsed
-      |> Enum.filter(fn {_clauses, case, _outcome, version} ->
-        version == Map.get(newest, case, 1)
-      end)
-      |> Enum.reduce(%{}, fn {clauses, case, outcome, _version}, table ->
-        Map.put(table, {clauses, case}, outcome)
-      end)
+    |> Enum.reduce(%{}, fn {clauses, case, outcome}, table ->
+      Map.put(table, {clauses, case}, outcome)
     end)
   end
 
