@@ -101,7 +101,7 @@ defmodule Harness.Execution.Identity do
         {:ok, %{id: id, type: :person, roles: roles(id)}}
 
       %{type: :automation, id: id} = principal when is_binary(id) ->
-        {:ok, automation_actor(principal)}
+        {:ok, service_actor(principal)}
 
       _other ->
         {:error, :no_principal}
