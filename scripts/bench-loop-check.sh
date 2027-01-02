@@ -5,7 +5,10 @@
 set -uo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && git rev-parse --show-toplevel)
-S=$(mktemp -d "${TMPDIR:-/tmp}/bench-loop-XXXXXX")
+if ! S=$(mktemp -d "${TMPDIR:-/tmp}/bench-loop-XXXXXX"); then
+  echo "BENCH LOOP FAIL: mktemp -d failed" >&2
+  exit 1
+fi
 [ -z "${BENCH_LOOP_KEEP:-}" ] || echo "scratch: $S"
 DAEMON_PID_FILE="$S/daemon.pid"
 DAEMON_LOG_FILE="$S/daemon.log"
@@ -125,6 +128,8 @@ git -C "$LOOPROOT" checkout -q -B main HEAD
 # what is being edited, not only the last commit.
 cp -a "$REPO/scripts/." "$LOOPROOT/scripts/"
 cp "$REPO/harness/missions/m1-ash-bench/protected-paths.txt" "$LOOPROOT/harness/missions/m1-ash-bench/protected-paths.txt"
+git -C "$LOOPROOT" add -A >/dev/null 2>&1 || true
+git -C "$LOOPROOT" -c user.name=loop -c user.email=loop@localhost commit -qm "loop working tree" >/dev/null 2>&1 || true
 mkdir -p "$LOOPROOT/worktrees"
 # Run the driver from outside the clone's name so H1's pattern does not see its parent.
 cp "$LOOPROOT/scripts/bench-ab.sh" "$S/driver.sh"
@@ -468,4 +473,166 @@ done
 cp "$S/main-doc.backup" "$MAIN_DOC"
 rm -rf "$EMPTY" "$NOGIT" "$NOSCRIPT"
 
-echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + hidden/ownership guard)"
+# 13. strict guard: only a clean linked worktree is accepted; every other folder is refused,
+# and an uncommitted edit in the shared repository survives.
+MAIN_DOC="$LOOPROOT/docs/benchmark.md"
+cp "$MAIN_DOC" "$S/main-doc.strict.backup"
+echo "STRICT_GUARD_MAIN_EDIT" >> "$MAIN_DOC"
+REAL_GIT=$(command -v git)
+
+guard_refused() { # <label> <root> <own-git-line> [DIR]
+  local label=$1 root=$2 own=$3 dir=${4:-$LOOPROOT}
+  if (cd "$dir" && BENCH_ROOT="$root" PATH="$S/stub:$PATH" \
+      timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+      > "$S/guard-$label.out" 2> "$S/guard-$label.err"); then
+    fail "strict guard accepted $label"
+  fi
+  grep -qF "refusing to run on folder" "$S/guard-$label.err" || fail "strict guard message $label"
+  grep -qF "$own" "$S/guard-$label.err" || fail "strict guard own-git $label"
+  grep -q 'may be an ordinary repository' "$S/guard-$label.err" || fail "strict guard ordinary $label"
+  grep -q 'docs/benchmark.md' "$S/guard-$label.err" || fail "strict guard docs $label"
+  grep -q 'STRICT_GUARD_MAIN_EDIT' "$MAIN_DOC" || fail "strict guard lost main edit for $label"
+}
+
+# a) dirty valid linked worktree
+WT6="$LOOPROOT/worktrees/strict-dirty"
+rm -rf "$WT6"
+git -C "$LOOPROOT" worktree add -q -B ws-strict-dirty "$WT6" main || fail "strict dirty worktree"
+echo "# dirty strict worktree" >> "$WT6/scripts/bench-loop-check.sh"
+echo "new strict work" > "$WT6/wip.txt"
+guard_refused dirty-wt "$WT6" "own .git: yes (file)"
+grep -q 'uncommitted changes: yes' "$S/guard-dirty-wt.err" || fail "dirty valid worktree changes not reported"
+git -C "$LOOPROOT" worktree remove --force "$WT6" >/dev/null 2>&1 || rm -rf "$WT6"
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-strict-dirty >/dev/null 2>&1 || true
+
+# b) .git is an empty directory inside the shared repository
+EMPTYGIT="$LOOPROOT/bad-empty-dotgit"
+rm -rf "$EMPTYGIT"
+mkdir -p "$EMPTYGIT/.git" "$EMPTYGIT/scripts" "$EMPTYGIT/harness/missions"
+cp "$LOOPROOT/scripts/bench-lib.sh" "$EMPTYGIT/scripts/bench-lib.sh"
+guard_refused empty-dotgit "$EMPTYGIT" "own .git: yes (directory)"
+rm -rf "$EMPTYGIT"
+
+# c) .git is a file pointing at the shared repository
+PTRDIR="$LOOPROOT/bad-pointer"
+rm -rf "$PTRDIR"
+mkdir -p "$PTRDIR/scripts" "$PTRDIR/harness/missions"
+cp "$LOOPROOT/scripts/bench-lib.sh" "$PTRDIR/scripts/bench-lib.sh"
+printf 'gitdir: %s\n' "$LOOPROOT/.git" > "$PTRDIR/.git"
+guard_refused pointer "$PTRDIR" "own .git: yes (file)"
+grep -qF "gitdir: $LOOPROOT/.git" "$PTRDIR/.git" || fail "pointer .git was modified"
+rm -rf "$PTRDIR"
+
+# d) .git is a symlink to the shared repository
+SYMDIR="$LOOPROOT/bad-symlink"
+rm -rf "$SYMDIR"
+mkdir -p "$SYMDIR/scripts" "$SYMDIR/harness/missions"
+cp "$LOOPROOT/scripts/bench-lib.sh" "$SYMDIR/scripts/bench-lib.sh"
+ln -s "$LOOPROOT/.git" "$SYMDIR/.git"
+guard_refused symlink "$SYMDIR" "own .git: yes (symlink)"
+[ -L "$SYMDIR/.git" ] || fail "symlink .git was replaced"
+rm -rf "$SYMDIR"
+
+# e) .git is a file pointing nowhere
+DANGLE="$S/dangling-dotgit"
+rm -rf "$DANGLE"
+mkdir -p "$DANGLE/scripts" "$DANGLE/harness/missions"
+cp "$LOOPROOT/scripts/bench-lib.sh" "$DANGLE/scripts/bench-lib.sh"
+printf 'gitdir: /nonexistent/bench/worktree\n' > "$DANGLE/.git"
+guard_refused dangling "$DANGLE" "own .git: yes (file)"
+[ -f "$DANGLE/scripts/bench-lib.sh" ] || fail "dangling folder contents removed"
+rm -rf "$DANGLE"
+
+# f) the main checkout, through BENCH_ROOT, ., .., a symlink and with BENCH_ROOT unset
+MAINLINK="$S/main-checkout-link"
+ln -sfn "$LOOPROOT" "$MAINLINK"
+refuse_main() { # <label> <dir> <root|UNSET>
+  local label=$1 dir=$2 root=$3 rc
+  if [ "$root" = UNSET ]; then
+    (cd "$dir" && PATH="$S/stub:$PATH" timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+      > "$S/guard-$label.out" 2> "$S/guard-$label.err")
+    rc=$?
+  else
+    (cd "$dir" && BENCH_ROOT="$root" PATH="$S/stub:$PATH" timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+      > "$S/guard-$label.out" 2> "$S/guard-$label.err")
+    rc=$?
+  fi
+  [ "$rc" -ne 0 ] || fail "main checkout accepted: $label"
+  grep -qF "refusing to run on folder" "$S/guard-$label.err" || fail "main refusal message $label"
+  grep -q 'STRICT_GUARD_MAIN_EDIT' "$MAIN_DOC" || fail "main checkout edit lost: $label"
+}
+refuse_main main-unset "$LOOPROOT" UNSET
+refuse_main main-root "$LOOPROOT" "$LOOPROOT"
+refuse_main main-dot "$LOOPROOT" "."
+refuse_main main-dotdot "$LOOPROOT/scripts" ".."
+refuse_main main-link "$LOOPROOT" "$MAINLINK"
+rm -f "$MAINLINK"
+
+# g) a full clone at a path that has a saved link: its .git and local commit survive
+CLONE="$S/clone-recovery"
+rm -rf "$CLONE"
+git clone --quiet --shared "$LOOPROOT" "$CLONE" || fail "clone recovery"
+echo local > "$CLONE/local.txt"
+git -C "$CLONE" add local.txt
+git -C "$CLONE" -c user.name=t -c user.email=t@x commit -qm local-commit
+CLONE_GL="$S/gl-clone"
+mkdir -p "$CLONE_GL"
+CLONE_LINK="$CLONE_GL/$(basename "$CLONE")-$(printf '%s' "$CLONE" | sha256sum | cut -c1-12).gitlink"
+printf 'gitdir: %s\n' "$LOOPROOT/.git/worktrees/ws-strict-dirty" > "$CLONE_LINK"
+if (cd "$LOOPROOT" && BENCH_ROOT="$CLONE" BENCH_GITLINK_DIR="$CLONE_GL" PATH="$S/stub:$PATH" \
+    timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+    > "$S/guard-clone.out" 2> "$S/guard-clone.err"); then
+  fail "full clone with saved link accepted"
+fi
+grep -q 'own .git: yes (directory)' "$S/guard-clone.err" || fail "clone own .git finding"
+[ -d "$CLONE/.git" ] || fail "clone .git directory replaced"
+[ "$(git -C "$CLONE" log -1 --format=%s)" = local-commit ] || fail "clone local commit lost"
+[ -f "$CLONE_LINK" ] || fail "clone saved link removed"
+grep -q 'STRICT_GUARD_MAIN_EDIT' "$MAIN_DOC" || fail "clone guard lost main edit"
+rm -rf "$CLONE" "$CLONE_GL"
+
+# 14. cleanup leaves the worktree untouched and warns when bench_attach fails after a partial hide.
+WT7="$LOOPROOT/worktrees/cleanup-wt"
+rm -rf "$WT7"
+git -C "$LOOPROOT" worktree add -q -B ws-cleanup "$WT7" main || fail "cleanup worktree"
+FAIL_GIT="$S/failgit"
+mkdir -p "$FAIL_GIT"
+cat > "$FAIL_GIT/git" <<FAILWRAP
+#!/usr/bin/env bash
+real_git="$REAL_GIT"
+marker="$S/fail-attach.marker"
+if [ "\${FAIL_CLEANUP_INIT:-0}" = 1 ]; then
+  case " \$* " in
+    *" init -q -b bench "*)
+      touch "\$marker"
+      echo "injected git init failure" >&2
+      exit 1
+      ;;
+  esac
+fi
+if [ -f "\$marker" ]; then
+  case " \$* " in
+    *" rev-parse --git-dir "*)
+      exit 1
+      ;;
+  esac
+fi
+exec "\$real_git" "\$@"
+FAILWRAP
+chmod +x "$FAIL_GIT/git"
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT7" FAIL_CLEANUP_INIT=1 CALLS="$S/calls" BENCH_GITLINK_DIR="$S/gl-cleanup" PATH="$FAIL_GIT:$S/stub:$PATH" \
+    timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none \
+    > "$S/cleanup.out" 2> "$S/cleanup.err"); then
+  fail "cleanup test unexpectedly succeeded"
+fi
+grep -q 'WARNING: baseline suite cleanup left' "$S/cleanup.err" || fail "cleanup warning missing"
+grep -q 'nothing was reset or cleaned' "$S/cleanup.err" || fail "cleanup warning does not say left"
+grep -q 'STRICT_GUARD_MAIN_EDIT' "$MAIN_DOC" || fail "failed-attach cleanup reset the shared repository"
+rm -f "$S/fail-attach.marker"
+rm -rf "$WT7"
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-cleanup >/dev/null 2>&1 || true
+cp "$S/main-doc.strict.backup" "$MAIN_DOC"
+
+echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + strict guard + cleanup)"
