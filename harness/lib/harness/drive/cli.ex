@@ -323,9 +323,14 @@ defmodule Harness.Drive.CLI do
 
   defp dispatch(["release", run], _opts), do: Drive.release(run)
 
-  defp dispatch(["accept", run | rest], _opts) do
-    with {:ok, flags} <- flags_or_usage(rest, ~w(digest note), "accept"),
-         do: Drive.decide(run, :accept, digest: flags["digest"], note: flags["note"])
+  defp dispatch(["accept", run | rest], opts) do
+    with {:ok, flags} <- flags_or_usage(rest, ~w(digest note), "accept") do
+      Drive.decide(run, :accept,
+        digest: flags["digest"],
+        note: flags["note"],
+        actor: Map.get(opts, :actor, Harness.Execution.Identity.owner_actor())
+      )
+    end
   end
 
   defp dispatch(["reject", run | rest], _opts) do

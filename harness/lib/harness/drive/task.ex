@@ -18,6 +18,9 @@ defmodule Harness.Drive.Task do
     * `test`: the command that must exit 0 on the result (run outside the agent's tools).
     * `scope`: path globs the run may change; a change outside them fails the footprint criterion.
     * `read_only`: `true` for a question; no file may change, and `test`/`scope` are not needed.
+      A task that changes files and ends with no files changed (an empty diff, including edits
+      reverted) waits for review as "no files changed" and cannot be accepted; a task that
+      rightly needs no edit must be marked `read_only: true`.
     * `model`: optional. The runtime runs one model (`HARNESS_MODEL_KEY`, chosen when it boots, a
       cloud model only with its approval variable). A task that names another is refused.
     * `title`: optional, shown in listings.

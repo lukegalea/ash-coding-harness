@@ -77,6 +77,7 @@ defmodule Harness.Mission.DoneCondition do
       end)
 
     verdict = submodule_guard(verdict, run)
+    verdict = no_files_guard(verdict, run, mission)
     # The verdict is decided and the stepper has not written the run's terminal state: a
     # kill point here is the mission mid-flight (Harness.Faults).
     Harness.Faults.point(:after_mission_verdict, %{verdict: verdict["verdict"]})
@@ -203,6 +204,56 @@ defmodule Harness.Mission.DoneCondition do
 
       _ ->
         verdict
+    end
+  end
+
+  # A file-changing run that ends with an empty diff cannot complete as met: its checks
+  # do not show work for an empty tree (a documentation/refactoring override's check
+  # already passed on the base). An unreadable diff is not empty and is refused at
+  # acceptance instead; a read-only question is expected to change nothing.
+  defp no_files_guard(verdict, run, mission) do
+    if Catalogue.read_only_mission?(mission) do
+      verdict
+    else
+      case changed_files(run) do
+        {:ok, []} ->
+          entry = %{
+            "id" => "no-files",
+            "version" => 1,
+            "stage" => "observed",
+            "verdict" => "review",
+            "reasons" => ["no files changed"]
+          }
+
+          verdict
+          |> Map.put("verdict", "review")
+          |> Map.put("reasons", ["no files changed"])
+          |> Map.update("criteria", [entry], fn criteria -> List.wrap(criteria) ++ [entry] end)
+
+        _changed_or_unreadable ->
+          verdict
+      end
+    end
+  end
+
+  defp changed_files(run) do
+    case workspace(run) do
+      %{path: path, base: base} = workspace when is_binary(path) and is_binary(base) ->
+        try do
+          case Harness.Drive.Diff.read(path, base,
+                 warm_exclude: Map.get(workspace, :warm_exclude) || []
+               ) do
+            {:ok, %{files: files}} when is_list(files) -> {:ok, files}
+            _unreadable -> :unreadable
+          end
+        rescue
+          _ -> :unreadable
+        catch
+          _, _ -> :unreadable
+        end
+
+      _other ->
+        :unreadable
     end
   end
 

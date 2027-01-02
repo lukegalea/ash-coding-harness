@@ -50,7 +50,10 @@ One markdown file per task: a front matter between two `---` lines, then the goa
 Unknown front matter keys are refused. A task that changes files needs a `test` command and a
 `scope`; without them "done" would be the agent's own word, so it is refused. A question is
 `read_only: true` and takes neither: its one criterion is that no file changed, and the reply is
-in `verdict`'s `answer`. The keys are `title`, `test`, `scope` (a list), `read_only`,
+in `verdict`'s `answer`. A file-changing task that ends with no files changed waits for review as
+"no files changed" and `accept` refuses it with `no_files_changed`; a task that rightly needs no
+edit must be marked `read_only: true`. A mode change or a deletion counts as a change; an
+unreadable diff is neither empty nor acceptable. The keys are `title`, `test`, `scope` (a list), `read_only`,
 `check_already_passes` and `model`; the goal is the text after the front matter, not a key.
 
 A submit is refused when the task's visible check already passes on the starting tree: it cannot

@@ -85,7 +85,11 @@ task may override that in the front matter with a written reason,
 `check_already_passes: refactoring: <why>` (or `documentation: <why>`); an empty reason or another
 kind is refused, and the override is part of the approved criterion and shown in status, the
 verdict and the acceptance text. A question is `read_only: true`: it takes neither, and no file may
-change. `model` is optional and must match the model the runtime runs; the runtime picks the model
+change. A file-changing run that ends with no files changed (including edits reverted) waits for
+review with reason "no files changed"; `accept` refuses it with `no_files_changed`, and a task that
+rightly needs no edit must be marked `read_only: true`. A mode change or a deletion counts as a
+change; a diff that cannot be read is neither empty nor acceptable. `model` is optional and must
+match the model the runtime runs; the runtime picks the model
 (`HARNESS_MODEL_KEY`, a cloud model only with its approval variable, checked when it boots).
 
 The mission judged is two criteria: the test command exits 0 (the command is part of the criterion, so
