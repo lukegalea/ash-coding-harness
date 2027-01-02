@@ -62,11 +62,9 @@ jobs:
       - name: Compile with no non-vendor warnings
         working-directory: harness
         run: |
+          set -o pipefail
           mix compile --force 2>&1 | tee "$RUNNER_TEMP/compile.log"
-          if grep -A2 '^warning:' "$RUNNER_TEMP/compile.log" | grep -E '(lib/harness/|lib/harness\.ex|test/harness/|config/|priv/)' | grep -v -E '(deps|vendor)/'; then
-            echo "non-vendor compile warnings above" >&2
-            exit 1
-          fi
+          bash ../scripts/compile-warnings-check.sh "$RUNNER_TEMP/compile.log"
 
       - name: Database
         working-directory: harness

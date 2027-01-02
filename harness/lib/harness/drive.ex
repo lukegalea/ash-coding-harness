@@ -1468,28 +1468,35 @@ defmodule Harness.Drive do
     end
   end
 
+  @max_refusal_chars 240
+
   # A refusal names its reasons ("not_resumable: not parked, or ..."), not the Ash
   # error's class render ("Invalid Error", "Bread Crumbs", file/line frames).
   # Wrapped causes are walked: a node with no message field of its own (a Splode
   # error around a database exception, a nested error list) names its cause, so
-  # a real failure is never hidden behind a bare "refused".
+  # a real failure is never hidden behind a bare "refused". Reasons and the final
+  # text are capped: a database error keeps only its code, message and constraint,
+  # never SQL, row values, file/line metadata or an unknown term's inspect.
   defp format(%{errors: errors}) when is_list(errors) do
     errors
     |> Enum.flat_map(&reasons/1)
     |> Enum.uniq()
     |> case do
       [] -> "refused"
-      reasons -> Enum.join(reasons, "; ")
+      reasons -> reasons |> Enum.join("; ") |> cap()
     end
   end
 
-  defp format(%{__exception__: true} = error), do: Exception.message(error)
-  defp format(other) when is_binary(other), do: other
-  defp format(other), do: inspect(other)
+  defp format(%{__exception__: true} = error), do: exception_reason(error)
+  defp format(other) when is_binary(other), do: cap(other)
+  defp format(other) when is_atom(other), do: inspect(other)
+  defp format(_other), do: "refused"
 
   # The reasons one error node names: its own message when it has one, else
   # what it wraps (`errors:` on a class, `error:` on a Splode error, or the
   # exception's own message).
+  defp reasons(%Postgrex.Error{} = error), do: [exception_reason(error)]
+
   defp reasons(%{errors: errors} = node) when is_list(errors) do
     case own_reason(node) do
       nil -> Enum.flat_map(errors, &reasons/1)
@@ -1511,10 +1518,68 @@ defmodule Harness.Drive do
   defp cause_reasons(%{error: %{errors: errors}}) when is_list(errors),
     do: Enum.flat_map(errors, &reasons/1)
 
-  defp cause_reasons(%{error: %{__exception__: true} = error}), do: [Exception.message(error)]
-  defp cause_reasons(%{error: message}) when is_binary(message) and message != "", do: [message]
-  defp cause_reasons(%{__exception__: true} = error), do: [Exception.message(error)]
+  defp cause_reasons(%{error: %{__exception__: true} = error}), do: [exception_reason(error)]
+
+  defp cause_reasons(%{error: message}) when is_binary(message) and message != "",
+    do: [cap(message)]
+
+  defp cause_reasons(%{__exception__: true} = error), do: [exception_reason(error)]
   defp cause_reasons(_), do: []
+
+  # A database error may carry SQL, row values and host paths in its fields and
+  # Exception.message/1. Keep only the PostgreSQL code, message and constraint.
+  defp exception_reason(%Postgrex.Error{postgres: postgres}) when is_map(postgres) do
+    pg_code = pg_text(postgres, :pg_code)
+    code_name = pg_text(postgres, :code)
+    message = pg_text(postgres, :message)
+    constraint = pg_text(postgres, :constraint)
+
+    header =
+      ["database error", pg_code, if(code_name && code_name != pg_code, do: "(#{code_name})")]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.join(" ")
+
+    text =
+      header <>
+        if(message, do: ": " <> message, else: "") <>
+        if(constraint, do: " (constraint #{constraint})", else: "")
+
+    cap(text)
+  end
+
+  defp exception_reason(%Postgrex.Error{}), do: "database error"
+
+  defp exception_reason(%Ash.Error.Unknown.UnknownError{error: message})
+       when is_binary(message) and message != "",
+       do: cap(message)
+
+  defp exception_reason(%Ash.Error.Unknown.UnknownError{}), do: "refused"
+
+  defp exception_reason(%{__exception__: true} = error) do
+    cap(Exception.message(error))
+  rescue
+    _ -> "refused"
+  catch
+    _, _ -> "refused"
+  end
+
+  defp pg_text(map, key) do
+    value = Map.get(map, key) || Map.get(map, Atom.to_string(key))
+
+    cond do
+      is_binary(value) and value != "" -> value
+      is_atom(value) and not is_nil(value) -> Atom.to_string(value)
+      true -> nil
+    end
+  end
+
+  defp cap(text) when is_binary(text) do
+    if String.length(text) <= @max_refusal_chars do
+      text
+    else
+      String.slice(text, 0, @max_refusal_chars - 3) <> "..."
+    end
+  end
 
   @doc false
   # The refusal text a caller sees for an error; exposed for the formatter's test.
