@@ -118,6 +118,23 @@ defmodule Harness.DriveCLITest do
     end
   end
 
+  test "unknown or unused flags are errors, not ignored" do
+    assert {1, json} =
+             CLI.run(["submit", "t.md", "--model", "x"], %{
+               task_text: "---\ntitle: x\ntest: true\nscope:\n  - lib/**\n---\nDo.\n"
+             })
+
+    assert Jason.decode!(json)["error"] =~ "--model"
+
+    assert {1, json} =
+             CLI.run(["work", "update", Ecto.UUID.generate(), "--note", "x"])
+
+    assert Jason.decode!(json)["error"] =~ "--note"
+
+    assert {1, json} = CLI.run(["runs", "--note", "x"])
+    assert Jason.decode!(json)["error"] =~ "--note"
+  end
+
   test "work verbs say what they need" do
     id = Ecto.UUID.generate()
 

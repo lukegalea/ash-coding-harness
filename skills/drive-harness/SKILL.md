@@ -162,7 +162,7 @@ verify the claim in the code before you pass it on.
 
 | Verb | What it does |
 |---|---|
-| `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>) [--agent <key>]` | prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused. `--repo` is the repository's top level (a subdirectory is refused). A flag `submit` does not know (`--model x`) is ignored without a word, so do not rely on one. Keep the `run_id` for the per-run verbs; `runs` lists what you did not submit |
+| `harness submit task.md (--repo <path> [--base <commit>] \| --workspace <id>) [--agent <key>]` | defines and approves the task's mission in the same call, then prints `{run_id, mission_id, workspace_id, branch}`, or the reasons the task was refused. `--repo` is the repository's top level (a subdirectory is refused). An unknown or unused flag is an error. Keep the `run_id` for the per-run verbs; `runs` lists what you did not submit |
 | `harness routines` | every standing Routine (`title`, `template`, `status` (`held`, `active`, `stopped`), `version`, `cadence_seconds`, `max_per_day`, `max_failures`, `last_cycle_at`, `stopped_reason`). A Routine only cycles while `active`; `held` waits for a person's `routine approve` |
 | `harness routine add <title> --template <t> [--params <json>] [--cadence-seconds <n>] [--max-per-day <n>] [--max-failures <n>]` | declare one; it starts `held` |
 | `harness routine edit <title> [--...]` | change the definition: re-holds and bumps the version, so `routine approve` is needed again |
@@ -296,7 +296,7 @@ you asked for are met, the footprint is inside the scope, and you read the diff.
   command's output or which tests failed. To learn more, read the `events` (tool calls and exit codes)
   and the `diff`, or ask the owner for the run's log.
 - **Zero-test detection.** A passing command that ran no tests is met; check it yourself (above).
-- **Choosing a model per task.** Submit has no `--model`; `model:` in the task file must equal the
+- **Choosing a model per task.** Submit has no `--model` (`--model` is an error); `model:` in the task file must equal the
   runtime's. Ask the owner to restart the runtime with another model.
 - **A guard-kill status.** There is none: such a run is `failed` with an `error_code`.
 - **Listing runs.** There is no verb for it; a run whose `run_id` you lost cannot be found again from the

@@ -4,8 +4,8 @@ test/harness/bench/call_level_test.exs:474
 test/harness/memory/extractor_test.exs:200
 test/harness/ai/guarded_req_llm_test.exs:953
 test/harness/memory/extractor_test.exs:25
-test/harness/drive_test.exs:3491
-test/harness/drive_test.exs:3501
+test/harness/drive_test.exs:3495
+test/harness/drive_test.exs:3505
 test/harness/drive/list_runs_test.exs:10
 test/properties/result_shape_properties_test.exs:25
 test/harness/bench/cap_census_test.exs:6
@@ -19,8 +19,8 @@ test/harness/mission/delegation_full_run_test.exs:15
 test/harness/mission/routine_test.exs:12
 test/properties/result_shape_properties_test.exs:238
 test/properties/result_shape_properties_test.exs:242
-test/harness/drive_test.exs:2777
-test/harness/drive_test.exs:2787
-test/harness/drive_test.exs:2799
+test/harness/drive_test.exs:2781
+test/harness/drive_test.exs:2791
 test/harness/drive_test.exs:2803
-test/harness/drive_test.exs:2809
+test/harness/drive_test.exs:2807
+test/harness/drive_test.exs:2813

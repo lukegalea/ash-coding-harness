@@ -1075,7 +1075,7 @@ defmodule Harness.Drive do
       {:ok, stored.accepted_commit}
     else
       {:error, %{__exception__: true} = error} ->
-        {:error, {:accepted_not_committed, Exception.message(error)}}
+        {:error, {:accepted_not_committed, format(error)}}
 
       {:error, reason} ->
         {:error, {:accepted_not_committed, reason}}
@@ -1300,7 +1300,7 @@ defmodule Harness.Drive do
                  {:error, reason} -> Harness.Repo.rollback(reason)
                end
              rescue
-               error -> Harness.Repo.rollback({:record_failed, Exception.message(error)})
+               error -> Harness.Repo.rollback({:record_failed, format(error)})
              catch
                kind, value -> Harness.Repo.rollback({:record_failed, {kind, value}})
              end
@@ -1468,28 +1468,37 @@ defmodule Harness.Drive do
     end
   end
 
+  @max_exception_chars 240
+
   # A refusal names its reasons ("not_resumable: not parked, or ..."), not the Ash
   # error's class render ("Invalid Error", "Bread Crumbs", file/line frames).
   # Wrapped causes are walked: a node with no message field of its own (a Splode
   # error around a database exception, a nested error list) names its cause, so
-  # a real failure is never hidden behind a bare "refused".
-  defp format(%{errors: errors}) when is_list(errors) do
+  # a real failure is never hidden behind a bare "refused". Only exception-derived
+  # text is capped and sanitized; the harness's own refusals (a failed setup tail,
+  # say) pass through unchanged. A database exception keeps only its PostgreSQL
+  # code, code name and constraint name, never its message, SQL, row values,
+  # file/line metadata or an unknown term's inspect.
+  defp format(%{errors: errors} = error) when is_list(errors) do
     errors
     |> Enum.flat_map(&reasons/1)
     |> Enum.uniq()
     |> case do
-      [] -> "refused"
+      [] -> if Map.get(error, :__exception__), do: exception_reason(error), else: "refused"
       reasons -> Enum.join(reasons, "; ")
     end
   end
 
-  defp format(%{__exception__: true} = error), do: Exception.message(error)
+  defp format(%{__exception__: true} = error), do: exception_reason(error)
   defp format(other) when is_binary(other), do: other
-  defp format(other), do: inspect(other)
+  defp format(other) when is_atom(other), do: inspect(other)
+  defp format(_other), do: "refused"
 
   # The reasons one error node names: its own message when it has one, else
   # what it wraps (`errors:` on a class, `error:` on a Splode error, or the
   # exception's own message).
+  defp reasons(%Postgrex.Error{} = error), do: [exception_reason(error)]
+
   defp reasons(%{errors: errors} = node) when is_list(errors) do
     case own_reason(node) do
       nil -> Enum.flat_map(errors, &reasons/1)
@@ -1511,10 +1520,219 @@ defmodule Harness.Drive do
   defp cause_reasons(%{error: %{errors: errors}}) when is_list(errors),
     do: Enum.flat_map(errors, &reasons/1)
 
-  defp cause_reasons(%{error: %{__exception__: true} = error}), do: [Exception.message(error)]
-  defp cause_reasons(%{error: message}) when is_binary(message) and message != "", do: [message]
-  defp cause_reasons(%{__exception__: true} = error), do: [Exception.message(error)]
+  defp cause_reasons(%{error: %{__exception__: true} = error}), do: [exception_reason(error)]
+
+  defp cause_reasons(%{error: message}) when is_binary(message) and message != "",
+    do: [safe_binary_reason(message)]
+
+  defp cause_reasons(%{__exception__: true} = error), do: [exception_reason(error)]
   defp cause_reasons(_), do: []
+
+  # Ash can render an exception to a "** (...) ..." string before it reaches us.
+  # Find that marker wherever it starts, and turn only known database shapes into
+  # a small fixed reason; every other rendered exception is "unknown exception".
+  defp safe_binary_reason(message) when is_binary(message) do
+    case :binary.match(message, "** (") do
+      {pos, _} ->
+        text = binary_part(message, pos, byte_size(message) - pos)
+        rendered_exception_reason(text)
+
+      :nomatch ->
+        message
+    end
+  end
+
+  defp rendered_exception_reason(text) do
+    cond do
+      String.starts_with?(text, "** (DBConnection.ConnectionError)") -> "database unreachable"
+      String.starts_with?(text, "** (Postgrex.Error)") -> postgres_text_reason(text)
+      String.starts_with?(text, "** (Ecto.ConstraintError)") -> ecto_constraint_text_reason(text)
+      true -> "unknown exception"
+    end
+  end
+
+  defp postgres_text_reason(text) do
+    line = text |> String.split("\n", parts: 2) |> hd()
+
+    case Regex.run(
+           ~r/^\*\* \(Postgrex\.Error\)\s+[A-Z]+\s+([0-9A-Z]{5})\s+\(([a-z0-9_]+)\)/,
+           line
+         ) do
+      [_, code, name] ->
+        cap(database_error_reason(code, name, constraint_from_text(text)))
+
+      _ ->
+        "database error"
+    end
+  end
+
+  defp ecto_constraint_text_reason(text) do
+    case Regex.run(~r/^\s*\*\s+:?["'`]?([A-Za-z0-9_.$-]+)["'`]?\s+\(([a-z_]+)\)/m, text) do
+      [_, constraint, type] -> cap(database_constraint_reason(constraint, type))
+      _ -> "database constraint error"
+    end
+  end
+
+  defp constraint_from_text(text) do
+    case Regex.run(~r/^\s*constraint:\s*([^\r\n]+)$/m, text) do
+      [_, value] ->
+        value = value |> String.trim() |> String.trim("\"")
+
+        if Regex.match?(~r/^[A-Za-z0-9_.$-]+$/, value), do: value, else: nil
+
+      _ ->
+        nil
+    end
+  end
+
+  defp exception_reason(%Postgrex.Error{postgres: nil}), do: "database unreachable"
+  defp exception_reason(%DBConnection.ConnectionError{}), do: "database unreachable"
+
+  defp exception_reason(%Postgrex.Error{postgres: postgres}) when is_map(postgres) do
+    cap(
+      database_error_reason(
+        pg_text(postgres, :pg_code),
+        pg_text(postgres, :code),
+        pg_text(postgres, :constraint)
+      )
+    )
+  end
+
+  defp exception_reason(%Postgrex.Error{}), do: "database error"
+
+  defp exception_reason(%Ecto.ConstraintError{type: type, constraint: constraint}) do
+    constraint = safe_name(constraint)
+    type = safe_name(type)
+
+    cond do
+      constraint && type -> cap(database_constraint_reason(constraint, "#{type}_constraint"))
+      constraint -> cap(database_constraint_reason(constraint, "constraint"))
+      true -> "database constraint error"
+    end
+  end
+
+  defp exception_reason(%Ash.Error.Unknown.UnknownError{error: message})
+       when is_binary(message) and message != "" do
+    rendered_or_capped(message)
+  end
+
+  defp exception_reason(%Ash.Error.Unknown.UnknownError{}), do: "refused"
+
+  defp exception_reason(%Ash.Error.Query.NotFound{}), do: "not found"
+
+  defp exception_reason(%AshStateMachine.Errors.NoMatchingTransition{
+         old_state: old_state,
+         target: target
+       }) do
+    cond do
+      old_state && target -> "cannot go from #{state_name(old_state)} to #{state_name(target)}"
+      old_state -> "cannot go from #{state_name(old_state)}"
+      target -> "cannot go to #{state_name(target)}"
+      true -> "transition not allowed"
+    end
+  end
+
+  defp exception_reason(%Ash.Error.Changes.Required{field: field}),
+    do: required_field_reason(field)
+
+  defp exception_reason(%Ash.Error.Query.Required{field: field}),
+    do: required_field_reason(field)
+
+  defp exception_reason(%Ash.Error.Invalid.NoSuchInput{input: input}) do
+    case safe_name(input) do
+      nil -> "unknown input"
+      name -> "unknown input #{name}"
+    end
+  end
+
+  defp exception_reason(%Ash.Error.Changes.StaleRecord{}), do: "changed since it was read"
+
+  defp exception_reason(%Ash.Error.Forbidden.Policy{}), do: "forbidden"
+  defp exception_reason(%Ash.Error.Forbidden.ForbiddenField{}), do: "forbidden"
+  defp exception_reason(%Ash.Error.Forbidden{}), do: "forbidden"
+  defp exception_reason(%{class: :forbidden}), do: "forbidden"
+  defp exception_reason(%{class: :invalid}), do: "invalid"
+
+  # Every other exception struct gets the same fixed shape as its rendered text:
+  # no message, term, host or port; the error type's short name is the safe part.
+  defp exception_reason(%{__exception__: true} = error) do
+    case Map.get(error, :__struct__) do
+      module when is_atom(module) and not is_nil(module) ->
+        module |> Module.split() |> List.last()
+
+      _ ->
+        "unknown exception"
+    end
+  rescue
+    _ -> "unknown exception"
+  end
+
+  defp state_name(value) when is_atom(value) or is_binary(value),
+    do: value |> to_string() |> safe_name() || "unknown"
+
+  defp state_name(value), do: to_string(value)
+
+  defp rendered_or_capped(message) do
+    case :binary.match(message, "** (") do
+      {pos, _} ->
+        text = binary_part(message, pos, byte_size(message) - pos)
+        rendered_exception_reason(text)
+
+      :nomatch ->
+        cap(message)
+    end
+  end
+
+  defp safe_name(value) when is_binary(value) do
+    if Regex.match?(~r/^[A-Za-z0-9_.$-]+$/, value), do: value, else: nil
+  end
+
+  defp safe_name(value) when is_atom(value) and not is_nil(value),
+    do: safe_name(Atom.to_string(value))
+
+  defp safe_name(_), do: nil
+
+  defp required_field_reason(field) do
+    case safe_name(field) do
+      nil -> "field is required"
+      name -> "#{name} is required"
+    end
+  end
+
+  defp database_constraint_reason(constraint, type) do
+    "database constraint error #{constraint} (#{type})"
+  end
+
+  defp database_error_reason(pg_code, code_name, constraint) do
+    header =
+      case {pg_code, code_name} do
+        {nil, nil} -> "database error"
+        {code, nil} -> "database error #{code}"
+        {nil, name} -> "database error (#{name})"
+        {code, name} when code == name -> "database error #{code}"
+        {code, name} -> "database error #{code} (#{name})"
+      end
+
+    if constraint, do: header <> " (constraint #{constraint})", else: header
+  end
+
+  defp pg_text(map, key) do
+    value = Map.get(map, key) || Map.get(map, Atom.to_string(key))
+
+    cond do
+      is_binary(value) and value != "" -> value
+      is_atom(value) and not is_nil(value) -> Atom.to_string(value)
+      true -> nil
+    end
+  end
+
+  defp cap(text) when is_binary(text) do
+    if String.length(text) <= @max_exception_chars do
+      text
+    else
+      String.slice(text, 0, @max_exception_chars - 3) <> "..."
+    end
+  end
 
   @doc false
   # The refusal text a caller sees for an error; exposed for the formatter's test.
