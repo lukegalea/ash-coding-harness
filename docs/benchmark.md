@@ -17,4 +17,12 @@ overlay and workbench checkout through the `AB_OMP_*` environment; the
 overlays in `harness/priv/bench/` (`omp-bench.yml`, `omp-profile/`,
 `omp-profile-or27/`) pin one model across every role so a same-model
 comparison stays same-model. `--check-arms` validates the arm tokens before
-anything runs.
+anything runs, and checks that an omp arm's profile pins its model; `--smoke`
+exercises the same validation path end to end without a fire.
+
+The `harness-patterns` arm runs the `harness` arm with `HARNESS_SUCCESS_PATTERNS=1`
+and the template set named by `HARNESS_PATTERNS_SET` (default
+`acceptance/ab/success-patterns-set-v1.json`) injected as `:success_patterns_set`;
+with no set file the arm is refused. A protected-paths file supports `!`
+negation lines: the last matching line decides, so a ticket can exempt one file
+under a protected prefix.
