@@ -442,7 +442,7 @@ bench_authority() {
     esac
     matched=0
     for p in "${manifest_paths[@]}"; do
-      case "$p" in *"$line"*) matched=1; break ;; esac
+      case "$p" in "$line"*) matched=1; break ;; esac
     done
     [ "$matched" -eq 1 ] || bench_pattern_hidden "$line" || {
       echo "protected paths pattern matched no baseline file: $line"; return 0
