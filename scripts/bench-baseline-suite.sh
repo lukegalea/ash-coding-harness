@@ -28,6 +28,26 @@ else
   ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 fi
 
+find_saved_link() {
+  local gl link name candidate found
+  gl="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
+  name="$(basename "$ROOT")-$(printf '%s' "$ROOT" | sha256sum | cut -c1-12).gitlink"
+  link="$gl/$name"
+  if [ -f "$link" ]; then
+    printf '%s\n' "$link"
+    return 0
+  fi
+  for candidate in "${TMPDIR:-/tmp}/bench-gitlinks/$name" "$(dirname "$gl")"/*/"$name"; do
+    if [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  found=$(find "${TMPDIR:-/tmp}" -maxdepth 4 -type f -name "$name" 2>/dev/null | head -1 || true)
+  [ -n "$found" ] || return 1
+  printf '%s\n' "$found"
+}
+
 describe_checkout_refusal() {
   local gl link name candidate found link_found gl_found git_finding changes
   gl="${BENCH_GITLINK_DIR:-${TMPDIR:-/tmp}/bench-gitlinks}"
@@ -44,21 +64,7 @@ describe_checkout_refusal() {
     git_finding="no"
   fi
 
-  link_found=""
-  if [ -f "$link" ]; then
-    link_found="$link"
-  else
-    for candidate in "${TMPDIR:-/tmp}/bench-gitlinks/$name" "$(dirname "$gl")"/*/"$name"; do
-      if [ -f "$candidate" ]; then
-        link_found="$candidate"
-        break
-      fi
-    done
-  fi
-  if [ -z "$link_found" ]; then
-    found=$(find "${TMPDIR:-/tmp}" -maxdepth 4 -type f -name "$name" 2>/dev/null | head -1 || true)
-    [ -n "$found" ] && link_found="$found"
-  fi
+  link_found=$(find_saved_link || true)
 
   printf 'FATAL: refusing to run on folder %q.\n' "$ROOT" >&2
   printf '  own .git: %s\n' "$git_finding" >&2
@@ -74,12 +80,16 @@ describe_checkout_refusal() {
   fi
   if { [ -f "$ROOT/.git" ] && [ ! -L "$ROOT/.git" ]; } ||
      { [ -d "$ROOT/.git" ] && [ ! -L "$ROOT/.git" ] && [ -n "$(ls -A "$ROOT/.git" 2>/dev/null)" ]; }; then
-    changes=$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null | head -5 || true)
-    if [ -n "$changes" ]; then
-      printf '  uncommitted changes: yes\n' >&2
-      printf '%s\n' "$changes" | sed 's/^/    /' >&2
+    if changes=$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null); then
+      changes=$(printf '%s\n' "$changes" | head -5)
+      if [ -n "$changes" ]; then
+        printf '  uncommitted changes: yes\n' >&2
+        printf '%s\n' "$changes" | sed 's/^/    /' >&2
+      else
+        printf '  uncommitted changes: none\n' >&2
+      fi
     else
-      printf '  uncommitted changes: none\n' >&2
+      printf '  uncommitted changes: could not read (git status failed)\n' >&2
     fi
   else
     printf '  uncommitted changes: not checked (no usable .git of its own)\n' >&2
@@ -111,7 +121,12 @@ check_linked_worktree() {
   abs_here=$(cd "$ROOT" 2>/dev/null && printf '%s/.git' "$(pwd -P)") || return 1
   [ "$abs_back" = "$abs_here" ] || return 1
   [ -f "$ROOT/scripts/bench-lib.sh" ] || return 1
-  [ -z "$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null)" ] || return 1
+  local saved status_out
+  if saved=$(find_saved_link); then
+    cmp -s "$saved" "$gitfile" || return 1
+  fi
+  status_out=$(git -C "$ROOT" status --porcelain=v1 -uall 2>/dev/null) || return 1
+  [ -z "$status_out" ] || return 1
 }
 
 if ! check_linked_worktree; then
@@ -127,22 +142,37 @@ DB="harness_test_baseline_$$"
 export PGDATABASE_TEST="$DB"
 PRE=$(git -C "$ROOT" rev-parse HEAD)
 fails=0
+STEP_PID=""
+STEP_OUT=""
 
 cleanup() {
-  local attach_ok=1
+  local status=$? attach_ok=1 cleanup_failed=0
+  trap - EXIT INT TERM
+  if [ -n "${STEP_PID:-}" ]; then
+    wait "$STEP_PID" 2>/dev/null || true
+    STEP_PID=""
+  fi
   bench_attach "$ROOT" || attach_ok=0
   if [ "$attach_ok" -eq 1 ] && [ -f "$ROOT/.git" ]; then
     git -C "$ROOT" reset -q --hard "$PRE" 2>/dev/null
     git -C "$ROOT" clean -fdq 2>/dev/null
   else
+    cleanup_failed=1
     if [ "$attach_ok" -eq 1 ]; then attach_state="succeeded"; else attach_state="failed"; fi
     if [ -f "$ROOT/.git" ]; then git_state="present"; else git_state="missing"; fi
     printf 'WARNING: baseline suite cleanup left %q as it is (bench_attach %s, .git %s); nothing was reset or cleaned.\n' \
       "$ROOT" "$attach_state" "$git_state" >&2
   fi
+  [ -n "${STEP_OUT:-}" ] && rm -f "$STEP_OUT"
   dropdb --if-exists "$DB" >/dev/null 2>&1
+  if [ "$cleanup_failed" -eq 1 ] && [ "$status" -eq 0 ]; then
+    exit 1
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 dropdb --if-exists "$DB" >/dev/null 2>&1; createdb "$DB" || { echo "FATAL: createdb"; exit 2; }
 (cd "$ROOT/harness" && MIX_ENV=test mix ecto.migrate >/dev/null 2>&1) || { echo "FATAL: migrate"; exit 2; }
 
@@ -182,7 +212,19 @@ for t in "${tickets[@]}"; do
   # `git add -A` below would commit those leftovers into the hidden baseline and hide the leak. A real bench
   # worktree is fresh, so its baseline never holds them.
   rm -rf "$ROOT/harness/tmp"
-  baseline_info=$(bench_hide_and_baseline "$ROOT") || { echo "FAIL $t: baseline"; fails=$((fails + 1)); continue; }
+  STEP_OUT=$(mktemp "${TMPDIR:-/tmp}/bench-baseline-step-XXXXXX") || {
+    echo "FATAL: mktemp failed"
+    exit 2
+  }
+  bench_hide_and_baseline "$ROOT" > "$STEP_OUT" 2>/dev/null &
+  STEP_PID=$!
+  wait "$STEP_PID"
+  step_rc=$?
+  STEP_PID=""
+  baseline_info=$(cat "$STEP_OUT")
+  rm -f "$STEP_OUT"
+  STEP_OUT=""
+  [ "$step_rc" -eq 0 ] || { echo "FAIL $t: baseline"; fails=$((fails + 1)); continue; }
   BENCH_MANIFEST_HASH=$(printf '%s\n' "$baseline_info" | sed -n '2p')
   BENCH_GITLINK_TEXT=$(printf '%s\n' "$baseline_info" | sed -n '3p')
   suite; h_sum=$SUMMARY; h_failed=$FAILED

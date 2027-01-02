@@ -633,6 +633,141 @@ rm -f "$S/fail-attach.marker"
 rm -rf "$WT7"
 git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
 git -C "$LOOPROOT" branch -D ws-cleanup >/dev/null 2>&1 || true
+# 15. guard follow-ups: saved link differs, copied worktree, clean no scripts, untracked only, status failure.
+WT_SAVED="$LOOPROOT/worktrees/saved-link-diff"
+git -C "$LOOPROOT" worktree add -q -B ws-saved "$WT_SAVED" main || fail "saved-link worktree"
+SAVED_GL="$S/gl-saved-diff"; mkdir -p "$SAVED_GL"
+SAVED_ROOT=$(cd "$WT_SAVED" && pwd -P)
+SAVED_NAME="$(basename "$SAVED_ROOT")-$(printf '%s' "$SAVED_ROOT" | sha256sum | cut -c1-12).gitlink"
+SAVED_LINK="$SAVED_GL/$SAVED_NAME"
+printf 'gitdir: /nonexistent/other/.git/worktrees/elsewhere\n' > "$SAVED_LINK"
+SAVED_BEFORE=$(cat "$WT_SAVED/.git")
+SAVED_HEAD=$(git -C "$WT_SAVED" rev-parse HEAD)
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT_SAVED" BENCH_GITLINK_DIR="$SAVED_GL" PATH="$S/stub:$PATH" timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none > "$S/saved-link.out" 2> "$S/saved-link.err"); then
+  fail "saved link mismatch accepted"
+fi
+grep -qF "refusing to run on folder" "$S/saved-link.err" || fail "saved link refusal message"
+grep -qF "own .git: yes (file)" "$S/saved-link.err" || fail "saved link own git finding"
+grep -qF "$SAVED_LINK" "$S/saved-link.err" || fail "saved link not named"
+[ "$(cat "$WT_SAVED/.git")" = "$SAVED_BEFORE" ] || fail "saved link refusal changed .git"
+[ "$(git -C "$WT_SAVED" rev-parse HEAD)" = "$SAVED_HEAD" ] || fail "saved link refusal moved branch"
+rm -f "$SAVED_LINK"
+git -C "$LOOPROOT" worktree remove --force "$WT_SAVED" >/dev/null 2>&1 || true
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-saved >/dev/null 2>&1 || true
+
+WT_COPY_SRC="$LOOPROOT/worktrees/copy-src"
+git -C "$LOOPROOT" worktree add -q -B ws-copy-src "$WT_COPY_SRC" main || fail "copied worktree source"
+WT_COPY="$S/copied-worktree"
+rm -rf "$WT_COPY"
+cp -a "$WT_COPY_SRC" "$WT_COPY"
+guard_refused copied "$WT_COPY" "own .git: yes (file)"
+rm -rf "$WT_COPY"
+git -C "$LOOPROOT" worktree remove --force "$WT_COPY_SRC" >/dev/null 2>&1 || true
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-copy-src >/dev/null 2>&1 || true
+
+WT_NOS="$LOOPROOT/worktrees/no-scripts"
+git -C "$LOOPROOT" worktree add -q -B ws-nos "$WT_NOS" main || fail "no-scripts worktree"
+git -C "$WT_NOS" rm -q scripts/bench-lib.sh
+git -C "$WT_NOS" -c user.name=t -c user.email=t@x commit -qm "remove scripts bench-lib" || fail "no-scripts commit"
+guard_refused no-scripts "$WT_NOS" "own .git: yes (file)"
+git -C "$LOOPROOT" worktree remove --force "$WT_NOS" >/dev/null 2>&1 || true
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-nos >/dev/null 2>&1 || true
+
+WT_UN="$LOOPROOT/worktrees/only-untracked"
+git -C "$LOOPROOT" worktree add -q -B ws-un "$WT_UN" main || fail "untracked worktree"
+echo untracked > "$WT_UN/untracked.txt"
+guard_refused untracked "$WT_UN" "own .git: yes (file)"
+[ -f "$WT_UN/untracked.txt" ] || fail "untracked file removed"
+git -C "$LOOPROOT" worktree remove --force "$WT_UN" >/dev/null 2>&1 || true
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-un >/dev/null 2>&1 || true
+
+STATUS_GIT="$S/statusgit"; mkdir -p "$STATUS_GIT"
+cat > "$STATUS_GIT/git" <<STATUSWRAP
+#!/usr/bin/env bash
+case " \$* " in
+  *" status "*) echo "injected status failure" >&2; exit 1 ;;
+esac
+exec "$REAL_GIT" "\$@"
+STATUSWRAP
+chmod +x "$STATUS_GIT/git"
+WT_STATUS="$LOOPROOT/worktrees/status-fail"
+git -C "$LOOPROOT" worktree add -q -B ws-status "$WT_STATUS" main || fail "status worktree"
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT_STATUS" PATH="$STATUS_GIT:$S/stub:$PATH" timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none > "$S/status-fail.out" 2> "$S/status-fail.err"); then
+  fail "git status failure accepted"
+fi
+grep -qF "refusing to run on folder" "$S/status-fail.err" || fail "status failure refusal message"
+grep -qF "could not read (git status failed)" "$S/status-fail.err" || fail "status failure diagnostic"
+grep -q 'STRICT_GUARD_MAIN_EDIT' "$MAIN_DOC" || fail "status failure lost main edit"
+git -C "$LOOPROOT" worktree remove --force "$WT_STATUS" >/dev/null 2>&1 || true
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-status >/dev/null 2>&1 || true
+
+# 16. cleanup waits for a running baseline build when TERM reaches the script alone.
+WT_WAIT="$LOOPROOT/worktrees/cleanup-wait"
+git -C "$LOOPROOT" worktree add -q -B ws-wait "$WT_WAIT" main || fail "wait worktree"
+PRE_WAIT=$(git -C "$WT_WAIT" rev-parse HEAD)
+SLOW_GIT="$S/slowgit"; mkdir -p "$SLOW_GIT"
+cat > "$SLOW_GIT/git" <<SLOWWRAP
+#!/usr/bin/env bash
+real_git="$REAL_GIT"
+marker="$S/slow-init.started"
+finished="$S/slow-init.finished"
+if [ "\${FAIL_SLOW_INIT:-0}" = 1 ]; then
+  case " \$* " in
+    *" init -q -b bench "*)
+      touch "\$marker"
+      sleep 6
+      touch "\$finished"
+      ;;
+  esac
+fi
+exec "\$real_git" "\$@"
+SLOWWRAP
+chmod +x "$SLOW_GIT/git"
+rm -f "$S/slow-init.started" "$S/slow-init.finished"
+(cd "$LOOPROOT" && exec env BENCH_ROOT="$WT_WAIT" CALLS="$S/calls.wait" BENCH_GITLINK_DIR="$S/gl-wait" FAIL_SLOW_INIT=1 PATH="$SLOW_GIT:$S/stub:$PATH" bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none > "$S/wait.out" 2> "$S/wait.err") &
+WPID=$!
+for _ in $(seq 1 200); do [ -f "$S/slow-init.started" ] && break; sleep 0.05; done
+[ -f "$S/slow-init.started" ] || fail "slow init never started"
+kill -TERM "$WPID" 2>/dev/null || true
+wait "$WPID"; wait_rc=$?
+[ "$wait_rc" -ne 0 ] || fail "TERM suite exited 0"
+[ -f "$S/slow-init.finished" ] || fail "cleanup did not wait for the running baseline step"
+[ -f "$WT_WAIT/.git" ] || fail "TERM cleanup lost .git link"
+[ "$(git -C "$WT_WAIT" rev-parse HEAD)" = "$PRE_WAIT" ] || fail "TERM cleanup left baseline commit"
+[ -z "$(git -C "$WT_WAIT" status --porcelain)" ] || fail "TERM cleanup left worktree dirty"
+grep -q 'STRICT_GUARD_MAIN_EDIT' "$MAIN_DOC" || fail "TERM cleanup lost main edit"
+rm -f "$S/slow-init.started" "$S/slow-init.finished"; rm -rf "$S/gl-wait"
+git -C "$LOOPROOT" worktree remove --force "$WT_WAIT" >/dev/null 2>&1 || true
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-wait >/dev/null 2>&1 || true
+
+# 17. a successful suite whose last cleanup cannot restore the link exits non-zero with a warning.
+WT_EXIT="$LOOPROOT/worktrees/cleanup-exit"
+git -C "$LOOPROOT" worktree add -q -B ws-exit "$WT_EXIT" main || fail "exit worktree"
+EXITMIX="$S/exitmix"; mkdir -p "$EXITMIX"
+cat > "$EXITMIX/mix" <<EXITMIXWRAP
+#!/usr/bin/env bash
+if [ "\$1" = "test" ]; then touch "$S/fail-attach.marker"; fi
+exec "$S/stub/mix" "\$@"
+EXITMIXWRAP
+chmod +x "$EXITMIX/mix"
+rm -f "$S/fail-attach.marker"
+if (cd "$LOOPROOT" && BENCH_ROOT="$WT_EXIT" CALLS="$S/calls.exit" BENCH_GITLINK_DIR="$S/gl-exit" PATH="$FAIL_GIT:$EXITMIX:$S/stub:$PATH" timeout 30 bash "$LOOPROOT/scripts/bench-baseline-suite.sh" none > "$S/exit.out" 2> "$S/exit.err"); then
+  fail "cleanup failure on successful run exited 0"
+fi
+grep -q 'baseline suites: hidden matches unhidden for every ticket' "$S/exit.out" || fail "cleanup-exit run did not reach success before cleanup"
+grep -q 'WARNING: baseline suite cleanup left' "$S/exit.err" || fail "cleanup-exit warning missing"
+grep -q 'STRICT_GUARD_MAIN_EDIT' "$MAIN_DOC" || fail "cleanup-exit reset shared repository"
+rm -f "$S/fail-attach.marker"
+git -C "$LOOPROOT" worktree remove --force "$WT_EXIT" >/dev/null 2>&1 || true
+git -C "$LOOPROOT" worktree prune >/dev/null 2>&1 || true
+git -C "$LOOPROOT" branch -D ws-exit >/dev/null 2>&1 || true
+
 cp "$S/main-doc.strict.backup" "$MAIN_DOC"
 
-echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + strict guard + cleanup)"
+echo "BENCH LOOP OK (4 scenarios + authority + no-row + start-rule + rogue gitdir + baseline suites + strict guard + cleanup + guard follow-ups)"
