@@ -563,6 +563,76 @@ defmodule Harness.Exemplar.MissionTest do
       assert control_calls["rows"] > 0
     end
 
+    test "judge_extras waits for pending repeat and control journal writes before reading its figures",
+         ctx do
+      saved_promotion = Application.get_env(:harness, Harness.Promotion.Judged)
+      Application.put_env(:harness, Harness.Promotion.Judged, enabled: false)
+
+      on_exit(fn ->
+        if saved_promotion,
+          do: Application.put_env(:harness, Harness.Promotion.Judged, saved_promotion),
+          else: Application.delete_env(:harness, Harness.Promotion.Judged)
+      end)
+
+      configure_chat_judge()
+      agent_work!(ctx, ctx.run)
+      assert {:ok, _verdict} = check(ctx.run, ctx.mission)
+      Harness.Exemplar.Judge.Chat.await_journal()
+
+      # The repeat figure inside judge_extras must wait for a pending repeat write.
+      lock = lock_model_calls_writes()
+
+      task =
+        Task.async(fn ->
+          Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 1, 0)
+        end)
+
+      repeats = await_after_release(task, lock, "judge_extras repeat")
+      assert repeats["judge_repeats_calls"]["rows"] > 0
+
+      # The control figure inside judge_extras must wait for a pending control child
+      # without using database connections.
+      parent = self()
+
+      judge_fun = fn _criterion, _run, _opts ->
+        {:ok, pid} =
+          Task.Supervisor.start_child(Harness.Exemplar.Judge.TaskSupervisor, fn ->
+            send(parent, {:control_child_started, self()})
+
+            receive do
+              :release -> :ok
+            end
+          end)
+
+        send(parent, {:control_child_spawned, pid})
+
+        %{"verdict" => "insufficient", "judged" => [%{}], "reasons" => []}
+      end
+
+      Application.put_env(:harness, Harness.Promotion.Judged,
+        enabled: false,
+        judge_fun: judge_fun
+      )
+
+      task =
+        Task.async(fn ->
+          Harness.Exemplar.Runner.judge_extras(ctx.run, ctx.mission, 0, 1)
+        end)
+
+      assert_receive {:control_child_started, child1}, 5_000
+      assert_receive {:control_child_spawned, _pid1}, 5_000
+      assert_receive {:control_child_started, child2}, 5_000
+      assert_receive {:control_child_spawned, _pid2}, 5_000
+      assert Task.yield(task, 300) == nil
+
+      send(child1, :release)
+      send(child2, :release)
+
+      controls = Task.await(task, 5_000)
+      assert is_list(controls["judge_controls"])
+      assert Enum.all?(controls["judge_controls"], &(&1["verdict"] == "insufficient"))
+    end
+
     test "finalize submits the proposal with the verdict: review is needs_review, awaiting a person",
          ctx do
       configure_judge()
