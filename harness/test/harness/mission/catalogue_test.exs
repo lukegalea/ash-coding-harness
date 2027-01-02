@@ -262,6 +262,40 @@ defmodule Harness.Mission.CatalogueTest do
     refute prompt =~ "mcp_base"
   end
 
+  test "a right answer in a mixed criterion is not called incomplete when only another observation fails" do
+    mixed = %{
+      "id" => "MIX-2/AC-mixed",
+      "version" => 1,
+      "wording" => "The answer responds completely to the ticket's question.",
+      "observe" => [
+        %{"type" => "locator", "expected" => ["SECRET-ANSWER"]},
+        %{"type" => "footprint", "max_files" => 0}
+      ]
+    }
+
+    verdict =
+      DoneCondition.neutral_answer_reasons(
+        %{
+          "verdict" => "not_met",
+          "criteria" => [
+            %{
+              "id" => mixed["id"],
+              "version" => 1,
+              "verdict" => "not_met",
+              "reasons" => ["footprint (1) is out in run r: 1 file changed, expected 0"]
+            }
+          ]
+        },
+        %{mixed["id"] => Catalogue.sensitive_observations(mixed)}
+      )
+
+    [entry] = verdict["criteria"]
+    reasons = Enum.join(entry["reasons"], " ")
+    assert reasons =~ "footprint (1) is out"
+    refute reasons =~ "respond"
+    refute reasons =~ "incomplete"
+  end
+
   test "a mixed criterion keeps another observation's reason in the repair turn" do
     mixed = %{
       "id" => "MIX-1/AC-mixed",

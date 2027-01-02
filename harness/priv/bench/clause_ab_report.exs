@@ -24,24 +24,68 @@ table = Evidence.read(path)
 # un-repaired behaviour, and every extra row is a repair pass. The stamp
 # (the bench run a row belongs to) keeps passes from mixing across runs;
 # older files without stamps read as one run.
-raw_rows =
+decoded_rows =
   File.stream!(path)
   |> Enum.flat_map(fn line ->
-    with {:ok, row} <- Jason.decode(line),
-         {:ok, clauses, case, outcome} <- Evidence.parse(row) do
+    case Jason.decode(line) do
+      {:ok, row} when is_map(row) -> [row]
+      _unreadable -> []
+    end
+  end)
+
+newest_versions =
+  Enum.reduce(decoded_rows, %{}, fn row, acc ->
+    case Map.get(row, "case") do
+      case_id when is_binary(case_id) ->
+        Map.update(
+          acc,
+          case_id,
+          Evidence.criterion_version(row),
+          &max(&1, Evidence.criterion_version(row))
+        )
+
+      _other ->
+        acc
+    end
+  end)
+
+dropped_cases =
+  decoded_rows
+  |> Enum.filter(fn row ->
+    case_id = Map.get(row, "case")
+    is_binary(case_id) and Evidence.criterion_version(row) < Map.get(newest_versions, case_id, 1)
+  end)
+  |> Enum.map(&Map.get(&1, "case"))
+  |> Enum.uniq()
+  |> Enum.sort()
+
+raw_rows =
+  Evidence.newest_rows(decoded_rows)
+  |> Enum.flat_map(fn row ->
+    with {:ok, clauses, case, outcome} <- Evidence.parse(row) do
       [
         {clauses, case, outcome,
          %{
            stamp: Map.get(row, "stamp", ""),
            stage: Map.get(row, "stage"),
            citation: Map.get(row, "citation"),
-           repairs: Map.get(row, "repairs")
+           repairs: Map.get(row, "repairs"),
+           criterion_version: Evidence.criterion_version(row)
          }}
       ]
     else
       _unreadable -> []
     end
   end)
+
+comparison_sets =
+  raw_rows
+  |> Enum.group_by(fn {_clauses, case, _outcome, _meta} -> case end)
+  |> Enum.filter(fn {_case, rows} ->
+    rows |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> length() < 2
+  end)
+  |> Enum.map(&elem(&1, 0))
+  |> Enum.sort()
 
 pass_stats =
   raw_rows
@@ -157,6 +201,14 @@ for {clauses, stats} <- Enum.sort(pass_stats) do
       "repair rows #{stats.repairs}"
   )
 end
+
+IO.puts("")
+
+dropped_label = if dropped_cases == [], do: "none", else: Enum.join(dropped_cases, ", ")
+IO.puts("cases with older criterion versions dropped: #{dropped_label}")
+
+comparison_label = if comparison_sets == [], do: "none", else: Enum.join(comparison_sets, ", ")
+IO.puts("cases left without a comparison after version filtering: #{comparison_label}")
 
 IO.puts("")
 

@@ -151,7 +151,7 @@ defmodule Harness.Mission.DoneCondition do
 
     cond do
       sensitive != [] -> [answer_reason(verdict) | other]
-      other != [] -> [answer_reason(verdict) | other]
+      other != [] -> other
       true -> [answer_reason(verdict)]
     end
   end

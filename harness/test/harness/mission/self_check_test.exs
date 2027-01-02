@@ -219,6 +219,46 @@ defmodule Harness.Mission.SelfCheckTest do
     File.rm(path)
   end
 
+  test "newest criterion version is chosen across clause sets and a missing version is 1" do
+    path = Harness.TestTmp.dir("self-check-versioned-clauses") <> ".jsonl"
+
+    rows = [
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-1",
+        "outcome" => "met",
+        "criterion_version" => 2
+      },
+      %{
+        "clauses" => ["check_each", "judged_by_hidden_checks"],
+        "case" => "T/AC-1",
+        "outcome" => "not_met",
+        "criterion_version" => 1
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-2",
+        "outcome" => "not_met"
+      },
+      %{
+        "clauses" => ["check_each"],
+        "case" => "T/AC-2",
+        "outcome" => "met",
+        "criterion_version" => 2
+      }
+    ]
+
+    File.write!(path, Enum.map_join(rows, "\n", &Jason.encode!/1) <> "\n")
+
+    assert Evidence.read(path) == %{
+             {[:check_each], "T/AC-1"} => :met,
+             {[:check_each], "T/AC-2"} => :met
+           }
+
+    assert Evidence.criterion_version(%{"case" => "x"}) == 1
+    File.rm(path)
+  end
+
   test "a recorded evidence file proposes and claims honestly" do
     path = Harness.TestTmp.dir("self-check-evidence") <> ".jsonl"
 

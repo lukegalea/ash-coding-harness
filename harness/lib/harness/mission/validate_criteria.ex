@@ -8,22 +8,32 @@ defmodule Harness.Mission.ValidateCriteria do
     * an `"observe"` that is a map rather than a list (the package's staged
       check would otherwise treat the criterion as judged instead of refusing it);
     * a check named `"ticket-check"` outside a catalogue mission, where that
-      name is reserved for the catalogue's hidden ticket check.
+      name is reserved for the catalogue's hidden ticket check. A catalogue goal
+      only counts when the criteria lock matches the catalogue item's.
+
+  Runs on `define`, and on `revise` only when the criteria change, so a stored
+  mission can still be revised, counted and retired.
   """
   use Ash.Resource.Change
   alias AshAcceptance.AgentRun.Criterion
 
   @impl true
   def change(changeset, _opts, _context) do
+    action = changeset.action && changeset.action.name
+
+    if action == :define or Ash.Changeset.changing_attribute?(changeset, :criteria) do
+      validate(changeset)
+    else
+      changeset
+    end
+  end
+
+  defp validate(changeset) do
     criteria = Ash.Changeset.get_attribute(changeset, :criteria)
     goal_item = Ash.Changeset.get_attribute(changeset, :goal_item)
 
     if is_list(criteria) do
-      catalogue_ticket_check? =
-        case Harness.Mission.Catalogue.item(goal_item) do
-          {:ok, item} -> Enum.any?(item.checks || [], &(&1["id"] == "ticket-check"))
-          _ -> false
-        end
+      catalogue_ticket_check? = catalogue_ticket_check?(goal_item, criteria)
 
       criteria
       |> Enum.with_index()
@@ -34,6 +44,25 @@ defmodule Harness.Mission.ValidateCriteria do
     else
       changeset
     end
+  end
+
+  defp catalogue_ticket_check?(goal_item, criteria) when is_binary(goal_item) do
+    case Harness.Mission.Catalogue.item(goal_item) do
+      {:ok, item} ->
+        Enum.any?(item.checks || [], &(&1["id"] == "ticket-check")) and
+          criteria_lock_matches?(criteria, item.criteria_lock)
+
+      _ ->
+        false
+    end
+  end
+
+  defp catalogue_ticket_check?(_goal_item, _criteria), do: false
+
+  defp criteria_lock_matches?(criteria, expected) do
+    Harness.Mission.Catalogue.criteria_lock(criteria) == expected
+  rescue
+    _error -> false
   end
 
   defp criterion_errors({criterion, index}, catalogue_ticket_check?) when is_map(criterion) do

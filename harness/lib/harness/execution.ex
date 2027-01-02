@@ -87,7 +87,8 @@ defmodule Harness.Execution do
     end
 
     changes do
-      change(Harness.Mission.ValidateCriteria)
+      change(Harness.Mission.ValidateCriteria, on: [:create], where: [action_is(:define)])
+      change(Harness.Mission.ValidateCriteria, on: [:update], where: [action_is(:revise)])
     end
   end
 
